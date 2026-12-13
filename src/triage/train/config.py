@@ -10,12 +10,28 @@ import yaml
 from pydantic import BaseModel, model_validator
 
 
-class WindowConfig(BaseModel):
-    """Calendar boundaries. Periods are half-open: [start, end)."""
+class Fold(BaseModel):
+    """One validation block, half-open: [val_start, val_end)."""
 
-    train_starts: list[date]
     val_start: date
     val_end: date
+
+    @model_validator(mode="after")
+    def _ordered(self) -> Self:
+        if self.val_start >= self.val_end:
+            raise ValueError("a fold needs val_start < val_end")
+        return self
+
+
+class WindowConfig(BaseModel):
+    """Calendar boundaries for expanding-window (rolling-origin) validation plus a final test.
+
+    For each fold the model trains on everything before the fold (from `train_start`, minus the
+    purge gap) and is validated on the fold. The test period is touched once, at the very end.
+    """
+
+    train_starts: list[date]
+    folds: list[Fold]
     test_start: date
     test_end: date | None = None
 
@@ -23,10 +39,15 @@ class WindowConfig(BaseModel):
     def _ordered(self) -> Self:
         if not self.train_starts:
             raise ValueError("train_starts must not be empty")
-        if any(s >= self.val_start for s in self.train_starts):
-            raise ValueError("every train start must be before val_start")
-        if not self.val_start < self.val_end <= self.test_start:
-            raise ValueError("need val_start < val_end <= test_start (periods must not overlap)")
+        if not self.folds:
+            raise ValueError("folds must not be empty")
+        if any(s >= self.folds[0].val_start for s in self.train_starts):
+            raise ValueError("every train start must be before the first fold")
+        for a, b in zip(self.folds, self.folds[1:], strict=False):
+            if b.val_start < a.val_end:
+                raise ValueError("folds must be in time order and must not overlap")
+        if self.folds[-1].val_end > self.test_start:
+            raise ValueError("the last fold must end on or before test_start (no overlap)")
         if self.test_end is not None and self.test_end <= self.test_start:
             raise ValueError("test_end must be after test_start")
         return self

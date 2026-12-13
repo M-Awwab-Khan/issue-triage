@@ -27,18 +27,29 @@ def cfg_with(**window: Any) -> dict[str, Any]:
 
 def test_shipped_config_loads() -> None:
     cfg = load_config(CONFIG)
-    assert cfg.task == "type" and cfg.window.train_starts[0] == date(2016, 1, 1)
-    assert cfg.window.test_end is None
+    w = cfg.window
+    assert cfg.task == "type" and w.train_starts[0] == date(2016, 1, 1)
+    assert len(w.folds) == 4 and w.test_start == date(2025, 1, 1) and w.test_end is None
+    assert w.folds[-1].val_end == w.test_start  # last fold ends where the test period begins
+
+
+def fold(a: str, b: str) -> dict[str, str]:
+    return {"val_start": a, "val_end": b}
 
 
 @pytest.mark.parametrize(
     "bad",
     [
         {"train_starts": []},
-        {"train_starts": [date(2025, 5, 1)]},  # after val_start
-        {"val_end": date(2025, 3, 1)},  # val ends before it starts
-        {"test_start": date(2025, 6, 1)},  # test overlaps validation
-        {"test_start": date(2025, 10, 1), "test_end": date(2025, 9, 1)},
+        {"train_starts": [date(2023, 3, 1)]},  # not before the first fold
+        {"folds": []},
+        {"folds": [fold("2024-01-01", "2023-07-01")]},  # fold ends before it starts
+        {"folds": [fold("2023-01-01", "2023-07-01"), fold("2023-06-01", "2024-01-01")]},  # overlap
+        {
+            "folds": [fold("2023-07-01", "2024-01-01"), fold("2023-01-01", "2023-07-01")]
+        },  # unordered
+        {"test_start": date(2024, 12, 1)},  # last fold runs past the start of the test period
+        {"test_start": date(2025, 1, 1), "test_end": date(2024, 12, 1)},
     ],
 )
 def test_misordered_windows_are_rejected(bad: dict[str, Any]) -> None:
@@ -65,26 +76,33 @@ def issues() -> pd.DataFrame:
     )
 
 
-def test_describe_windows_counts_and_applies_the_purge_gap() -> None:
+def test_describe_windows_counts_folds_and_applies_the_purge_gap() -> None:
     cfg = BaselineConfig.model_validate(
         cfg_with(
             train_starts=[date(2024, 6, 1)],
-            val_start=date(2025, 4, 1),
-            val_end=date(2025, 7, 1),
+            folds=[fold("2025-01-01", "2025-04-01"), fold("2025-04-01", "2025-07-01")],
             test_start=date(2025, 7, 1),
         )
     )
-    out = describe_windows(issues(), cfg).set_index("period")
-    # train: created 2024-06-01 .. 2025-03-29 inclusive. An issue created at 2025-03-29 00:00 has
-    # its cutoff exactly at val_start, which is allowed; later ones are purged.
+    out = describe_windows(issues(), cfg).set_index(["period", "fold"])
+    f1, f2 = "2025-01-01..2025-04-01", "2025-04-01..2025-07-01"
+    # Train for fold 1: created 2024-06-01 .. 2024-12-29 inclusive. An issue created at
+    # 2024-12-29 00:00 has its cutoff exactly at the fold start, which is allowed; later ones
+    # are purged.
     assert (
-        out.loc["train", "n"] == (pd.Timestamp("2025-03-29") - pd.Timestamp("2024-06-01")).days + 1
+        out.loc[("train", f1), "n"]
+        == (pd.Timestamp("2024-12-29") - pd.Timestamp("2024-06-01")).days + 1
     )
-    assert out.loc["val", "n"] == 91  # Apr 1 .. Jun 30
     assert (
-        out.loc["test", "n"] == (pd.Timestamp("2026-01-01") - pd.Timestamp("2025-07-01")).days + 1
+        out.loc[("train", f2), "n"]
+        == (pd.Timestamp("2025-03-29") - pd.Timestamp("2024-06-01")).days + 1
     )
-    assert out.loc["train", ["bug", "enhancement"]].sum() == out.loc["train", "n"]
+    assert out.loc[("val", f1), "n"] == 90 and out.loc[("val", f2), "n"] == 91
+    assert (
+        out.loc[("test", "-"), "n"]
+        == (pd.Timestamp("2026-01-01") - pd.Timestamp("2025-07-01")).days + 1
+    )
+    assert out.loc[("train", f1), ["bug", "enhancement"]].sum() == out.loc[("train", f1), "n"]
 
 
 def test_flatten_makes_dotted_keys() -> None:
@@ -124,7 +142,7 @@ def check_run_recorded(client: MlflowClient, run_id: str) -> None:
     assert len(tags["dvc_raw_md5"]) == 32 and len(tags["dvc_processed_md5"]) == 32
     assert tags["label_mapping_version"] == "1"
     assert run.data.params["task"] == "type" and run.data.params["train_start"] == "2016-01-01"
-    assert run.data.params["window.val_start"] == "2025-04-01"
+    assert run.data.params["window.test_start"] == "2025-01-01"
     assert "config.json" in [a.path for a in client.list_artifacts(run_id)]
 
 

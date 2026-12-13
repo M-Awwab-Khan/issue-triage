@@ -1,9 +1,10 @@
-# Phase 1 baseline experiment. One MLflow run per `train_starts` entry (training-window ablation),
-# all evaluated on the same validation and test periods so the numbers are comparable.
+# Phase 1 baseline experiment. One MLflow run per (training start, fold); every run is evaluated
+# on the same validation folds and the same final test period so the numbers are comparable.
 #
-# PROPOSED window values: confirm them in docs/decisions.md before reporting any result.
-# Rationale: validation and test are recent and fixed; test spans about 14 months so the small
-# classes (enhancement, documentation) have a few dozen examples at least (see docs/results.md).
+# PROPOSED window values (docs/decisions.md, results.md planning counts): confirm before reporting
+# any result. Rationale: the minority classes are small, so validation is rolling-origin: four
+# 6-month expanding-window folds pooled for model selection (284 documentation, 397 enhancement
+# examples in total), and a 2-year final test (99 documentation, 181 enhancement) touched once.
 experiment: issue-triage/phase1-baseline
 seed: 42
 task: type # exactly one type label; `none` is not a class (docs/decisions.md, untyped issues)
@@ -14,8 +15,11 @@ dataset:
   lock: dvc.lock # the dataset hashes logged with every run are read from here
 
 window:
-  train_starts: [2016-01-01, 2019-01-01, 2022-01-01] # ablation, one run each
-  val_start: 2025-04-01
-  val_end: 2025-10-01 # exclusive
-  test_start: 2025-10-01
+  train_starts: [2016-01-01, 2019-01-01, 2022-01-01] # ablation, one run each per fold
+  folds: # [val_start, val_end), expanding window: train on everything before the fold
+    - {val_start: 2023-01-01, val_end: 2023-07-01}
+    - {val_start: 2023-07-01, val_end: 2024-01-01}
+    - {val_start: 2024-01-01, val_end: 2024-07-01}
+    - {val_start: 2024-07-01, val_end: 2025-01-01}
+  test_start: 2025-01-01
   test_end: null # null = up to the latest issue whose labels have settled

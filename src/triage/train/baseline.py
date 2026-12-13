@@ -25,24 +25,31 @@ def dry_run(config_path: Path) -> pd.DataFrame:
 
 
 def run(config_path: Path) -> None:
+    """One run per (training start, fold). The test period is NOT touched here: it is scored once,
+    for the chosen configuration, after model selection on the folds."""
     cfg = load_config(config_path)
     df, mapping = load_task_frame(cfg)
     w = cfg.window
     for start in w.train_starts:
-        split = make_time_split(
-            df,
-            train_start=start,
-            val_start=w.val_start,
-            val_end=w.val_end,
-            test_start=w.test_start,
-            test_end=w.test_end,
-        )
-        with tracked_run(
-            cfg,
-            run_name=f"train-from-{start}",
-            extra_params={"train_start": str(start), "n_train": len(split.train)},
-            mapping_version=mapping.version,
-        ):
-            # Next Phase 1 steps go here: fit the baselines on split.train, evaluate on split.val,
-            # log metrics and the confusion matrix. Test is touched once, at the very end.
-            raise NotImplementedError("fit and evaluate are the next Phase 1 steps")
+        for fold in w.folds:
+            split = make_time_split(
+                df,
+                train_start=start,
+                val_start=fold.val_start,
+                val_end=fold.val_end,
+                test_start=w.test_start,
+                test_end=w.test_end,
+            )
+            with tracked_run(
+                cfg,
+                run_name=f"train-from-{start}-fold-{fold.val_start}",
+                extra_params={
+                    "train_start": str(start),
+                    "fold_val_start": str(fold.val_start),
+                    "n_train": len(split.train),
+                },
+                mapping_version=mapping.version,
+            ):
+                # Next Phase 1 steps: fit the baselines on split.train, evaluate on split.val, log
+                # metrics and the confusion matrix.
+                raise NotImplementedError("fit and evaluate are the next Phase 1 steps")
