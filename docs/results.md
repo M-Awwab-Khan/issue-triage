@@ -14,4 +14,86 @@ Format:
 
 ---
 
-_No results yet._
+## 2026-12-13 · Phase 0 · bot vs human label events, candidate repos
+- Metric: share of LABELED events applied by bot actors (latest ~300 issues per repo older than 30 days; GraphQL timeline)
+  - microsoft/vscode: 45.3% (671 events; top bot vs-code-engineering)
+  - kubernetes/kubernetes: 88.1% (1396 events; kubernetes-prow, which relays human `/kind` commands, so true human intent is not separable from this count alone)
+  - pytorch/pytorch: 85.1% (1983 events; github-actions, pytorch-bot)
+  - facebook/react: 23.9% (310 events)
+  - home-assistant/core: 54.0% (450 events; github-actions, home-assistant)
+- Metric: new issues per day over the 30 days before 2026-12-13 (search `is:issue created:>=`)
+  - vscode 76.7 · kubernetes 5.8 · pytorch 46.7 · react 0 (suspicious, unverified; check whether issues are enabled/moved) · home-assistant 45.5
+- Dataset: none (exploratory sample, not stored) · Commit: see PR · MLflow run: n/a
+- Notes: bot classification = GraphQL actor type Bot, or login ending `[bot]`/`-bot`. Sample is the latest issues, so it reflects current labeling practice, not 2-3 year history. Bot labels may have been later corrected by humans; not measured yet.
+
+## 2026-12-13 · Phase 0 · home-assistant/core label provenance and duplicate marking
+- Metric: label events by actor class, 636 issues created before 2026-11-13 (latest first; script `scripts/phase0/ha_label_check.py`)
+  - bot `home-assistant`: 304 events, almost all `integration: <name>` (area) labels
+  - human: 330 events: `no-stale` 16, `needs-more-information` 14, `custom integration` 11, plus `integration: <name>` corrections (e.g. alexa_devices 7, tuya 7), `question` 4
+  - bot `github-actions`: 125 events, `no-stale` 118 (stale-bot housekeeping, not a target)
+- Metric: repo-wide label counts: `bug` 218, `duplicate` 162, `integration: zha` 1974
+- Metric: duplicate marking: closed with stateReason DUPLICATE 812; closed issues with "duplicate of" in comments 3343 (search counts, overlap not removed)
+- Sample stateReasons: COMPLETED 298, open 293, NOT_PLANNED 25, DUPLICATE 18, REOPENED 2
+- Dataset: none · Commit: see PR · MLflow run: n/a
+- Notes: (1) No type labels (bug/feature/question/docs) appear in the sample; `bug` is rare repo-wide, so the PLAN.md 4-way type target is likely not available here. (2) Area labels are mostly bot-applied. Inference, not yet verified: the bot parses the issue form's integration field, which would make the area label a function of the body text, i.e. a weak, near-tautological target; humans only appear as corrections. (3) Duplicates are well marked via stateReason and comments, so duplicate-pair training data looks plentiful.
+
+## 2026-12-13 · Phase 0 · home-assistant area label is recoverable from the issue form
+- Metric: 99.8% (418/419) of bot-applied `integration:` labels match the integration slug in the form's docs link (`home-assistant.io/integrations/<slug>`); 75.7% match the free-text "Integration causing the issue" name (836 issues created before 2026-11-13; 655 (78.3%) use the bug form; 419 of those carry a bot area label; script `scripts/phase0/ha_area_leak_check.py`)
+- Dataset: none · Commit: see PR · MLflow run: n/a
+- Notes: confirms the area label is a near-deterministic function of text present at creation, so area accuracy on template issues measures form parsing, not triage skill. Fixing the bot's labelling workflow itself was not located in `.github/workflows` (it is an external bot). `detect-duplicate-issues.yml` runs AI duplicate detection after an `integration:` label is added and applies a `potential-duplicate` label, so that label must not be treated as human ground truth.
+
+## 2026-12-13 · Phase 0 · pytorch/pytorch label provenance
+- Metric: label events by actor, 618 issues created before 2026-11-13 (`scripts/phase0/pt_label_check.py`)
+  - bot `github-actions`: 2942 events (bot-triaged 553, triage review 280, triaged 244, oncall: pt2 144, module: correctness (silent) 140, enhancement 68, module: * many)
+  - bot `pytorch-bot`: 234 · human: 650 (triaged 157, actionable 95, module: xpu 51, high priority 39, `bot-mislabeled` 10)
+  - labels `bug` and `duplicate` do not exist on the repo (0 issues); closed with stateReason DUPLICATE 506; "duplicate of" in closed-issue comments 1341
+- Metric: bot share of label events by creation month, first 100 issues of each month (`scripts/phase0/pt_provenance_by_month.py`): 2025-12 15.5%, 2026-01 15.5%, 2026-02 73.5%, 03 85.2%, 04 81.6%, 05 88.1%, 06 83.5%, 07 95.2%, 08 79.4%, 09 94.5%, 10 92.3%, 11 81.6%
+- Dataset: none · Commit: see PR · MLflow run: n/a
+- Notes: labeling shifted from mostly human to mostly bot in Feb 2026. The repo's `issue-triage.yml` (first commit 2026-10-29) plus `issue-triage-pi.yml` run an LLM agent at issue creation that applies labels; earlier automation behind the Feb step is not identified. Bot labels are another model's predictions, not ground truth; humans only correct them (`bot-mislabeled`). Spot-checked 2 issues against the REST timeline API: counts match. Unexplained: 10 of 12 months total exactly 310 events (not truncation: no issue exceeded the 50-event window, 100 issues returned); treat monthly shares as indicative. Sample is the first 100 issues of each month, not random.
+
+## 2026-12-13 · Phase 0 · wider repo survey (volume, provenance, type labels, duplicates)
+- Method: `scripts/phase0/repo_survey.py`; ~200-240 latest issues older than 30 days per repo; volume = issues created in the 30 days before 2026-12-13; "type label" = label name matching bug/feature/enhancement/question/docs/regression/crash/C-bug/kind/type patterns; bot = GraphQL actor type Bot or login ending `[bot]`/`-bot` (relay accounts that are plain Users, e.g. `rustbot`, are NOT detected as bots).
+- Results (issues/day | labeled | bot share of label events | issues with a type label | duplicates: closed-as-duplicate / "duplicate of" in comments):
+  - rust-lang/rust: 12.7 | 100% | 0% (rustbot User = 405 of 1306 events) | 67% | 636 / 4234
+  - godotengine/godot: 13.1 | 100% | 0% | 79% | 829 / 6626
+  - flutter/flutter: 22.1 | 97% | 0% | 16% | 1595 / 9132
+  - microsoft/PowerToys: 13.9 | 97% | 12% (microsoft-github-policy-service, github-actions) | 56% | 2505 / 15418
+  - apache/airflow: 10.9 | 77% | 0% | 59% | 96 / 408
+  - bevyengine/bevy: 4.1 | 97% | 0% | 86% | 80 / 270
+  - tauri-apps/tauri: 1.9 | 77% | 0% | 71% | 113 / 278
+  - ollama/ollama: 7.7 | 60% | 0% | 51% | 724 / 113
+  - grafana/grafana: 9.3 | 100% | 44% (type labels mostly bot: 68 of 102) | 40% | 132 / 1694
+  - langchain-ai/langchain: 5.9 | 100% | 75% | 63% | 38 / 92
+  - huggingface/transformers: 8.1 | 45% | 7% | 41% | 18 / 240
+  - zed-industries/zed: 8.3 | 100% | 10% | 1% | 1736 / 2192
+  - vercel/next.js: 5.2 | 92% | 100% | 1% | 316 / 1136
+  - hashicorp/terraform: 0.7 | 95% | 1% | 89% | 76 / 865
+  - nodejs/node: 6.3 | 34% | 1% | 10% | 78 / 953
+  - denoland/deno: 2.0 | 2% | 0% | 0% | 92 / 779
+- Dataset: none · Commit: see PR · MLflow run: n/a
+- Notes: shortlist for deeper checks: godotengine/godot, rust-lang/rust, flutter/flutter, microsoft/PowerToys. Still unchecked for them: whether area labels are derivable from a form field (PowerToys' form has an area dropdown), what relay accounts like `rustbot` apply versus true human intent, and label latency. Volumes are below the PLAN.md 20+/day target except flutter (22.1); the target should be revisited in decisions.md. Not every repo in the survey was a candidate with a docs repo; docs availability not yet checked.
+
+## 2026-12-13 · Phase 0 · shortlist provenance, latency and form-derivability (godot, rust, flutter, PowerToys)
+- Method: `scripts/phase0/provenance_check.py`; ~250 latest issues older than 30 days per repo. Template-applied = label added by the issue author within 60 s of creation (GitHub issue-template `labels:`). Area regexes: godot `topic:*`, rust `T-*`, flutter `team-*|platform-*|framework|engine`, PowerToys `Product-*`. Body-derivability = share of area labels whose name token appears in the body, against a baseline pairing each issue with another issue's area label. GraphQL `body` is the current body (may be edited).
+- Results (label events: template-applied share | later-applied by other accounts; latency of first later label, median / p90):
+  - godotengine/godot, type: 5% | 95%, 5.4 h / 36.4 h; area: 5% | 95%, 5.1 h / 36.0 h; area token in body 47% (baseline 22%). One account (AThousandShips) applied 188 of 256 type and 230 of 301 area events.
+  - rust-lang/rust, type: 72% | 28%, 1.2 h / 15.0 h; area: 51% | 49%, 0.9 h / 10.9 h; area token in body 55% (baseline 33%). Later events dominated by `maxdexh` (35 type, 80 area).
+  - flutter/flutter, type: only 45 events in 260 issues, 29% | 71%; area: 22% | 78%, 5.1 h / 43.5 h; area token in body 70% (baseline 37%). `mbcorona` 125 of 426 area events.
+  - microsoft/PowerToys, type: 87% | 13%; area: 9% | 91%, 8.0 h / 656.6 h; area token in body 84% (baseline 7%). `jiripolasek` 101 and `niels9001` 45 of 165 area events.
+- Dataset: none · Commit: see PR · MLflow run: n/a
+- Notes: (1) rust and PowerToys type labels come from which issue template the author picked, so a type model there mostly learns the template. (2) PowerToys area labels are strongly present in the body (84% vs 7% baseline), consistent with its form's area dropdown, so they are largely derivable; not verified field by field. (3) godot has no template-applied labels and no bot, with both type and area labels added by maintainers a few hours after creation; the 47% vs 22% body signal is natural text, since its form has no area field. Risk: labeling concentrated in one account. (4) Sample is recent only and 250 issues per repo; taxonomy stability over 2-3 years is not yet checked. Bot detection still misses relay accounts such as `rustbot` (7 later events in rust sample, so a small effect here).
+
+## 2026-12-13 · Phase 0 · godotengine/godot label taxonomy over 12 quarters (2024-Q1 to 2026-Q4)
+- Method: exact GitHub search counts per quarter (`scripts/phase0/godot_taxonomy.py`, label list from `scripts/phase0/godot_labels.py`, 69 labels, 31 `topic:*`). 2026-Q4 is partial (to 2026-12-13) and its last 30 days may not be fully labeled yet. "Any topic" uses an OR over 28 topic labels (not cross-checked against a sum).
+- Volume: issues created per quarter 1661, 1786, 1952, 1442 (2024); 1926, 1314, 1380, 1445 (2025); 1514, 1116, 1168, 920 (2026-Q4 partial). Declining from about 20/day (2024) to about 12/day (2026-Q4).
+- Type labels, share of issues (2024-Q1 -> 2026-Q4): bug 65% -> 75%; enhancement 6% -> 3%; discussion 13% -> 5%; documentation 7% -> 2%; regression 11% -> 17%; crash 8% -> 8%; usability 3% -> 5%; performance 2% -> 3%. Any of bug/enhancement/discussion/documentation: 80-86% in every quarter.
+- Area labels: any `topic:*` label 85-93% of issues per quarter. Top topics shift: editor 29% -> 33% (peak 39% in 2026-Q3), platforms ~7% (2025-Q4) -> 15% (2026-Q4), 3d 14% -> 9%, rendering 15% -> 13%.
+- Taxonomy changes: no renames found among the 69 labels; additions topic:vfx (2024-06, 6 issues), topic:i18n (2025-02, 71), platform:visionos (2025-10, 6); `topic:visualscript` (347) dead since Godot 3; `feature proposal` (2265) is legacy because feature requests live in the separate godot-proposals repo. A cherrypick:* label is created per release with ~0 issues.
+- Dataset: none · Commit: see PR · MLflow run: n/a
+- Notes: (1) The type target is heavily imbalanced (bug about 70%, enhancement and documentation 2-7%), so macro-F1 and class weights matter. regression, crash, usability overlap with bug, so they are secondary multi-label flags, not mutually exclusive classes. (2) Label usage drifts moderately (platforms doubled, enhancement and discussion halved), which is a natural drift story for Phase 8 and a reason for the time-based split. (3) Labeler concentration over time (the single-account risk) has NOT been measured per quarter.
+
+## 2026-12-13 · Phase 0 · godot labeler concentration per quarter
+- Method: `scripts/phase0/godot_labelers.py`; first 60 issues created in each quarter (created-asc, so biased to quarter start); type + `topic:*` label events by actor, excluding the issue author's own labels within 60 s. 12 quarters, 2024-Q1 to 2026-Q4 (partial).
+- Results (events | distinct actors | top-1 share | top-3 share): 2024-Q1 138|8|36%|87%; Q2 112|11|57%|87%; Q3 145|8|62%|84%; Q4 121|13|60%|75%; 2025-Q1 128|11|79%|87%; Q2 139|8|45%|80%; Q3 129|12|56%|82%; Q4 126|15|45%|68%; 2026-Q1 108|10|31%|66%; Q2 132|12|35%|76%; Q3 117|8|56%|83%; Q4 125|8|55%|91%. AThousandShips is the top labeler in 10 of 12 quarters (matheusmdx in 2026-Q2, Calinou in 2024-Q1).
+- Dataset: none · Commit: see PR · MLflow run: n/a
+- Notes: concentration is long-standing, not a recent artifact, but 8-15 different people label each quarter. Small sample (about 110-145 events per quarter).
