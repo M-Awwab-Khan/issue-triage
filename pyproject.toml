@@ -42,6 +42,7 @@ train = [
     "lightgbm>=4.7.0",
     "mlflow-skinny>=3.18.1",
     "scikit-learn>=1.10.0",
+    "threadpoolctl>=3.8.0",
 ]
 
 [build-system]
@@ -67,7 +68,7 @@ strict = true
 plugins = ["pandera.mypy"]
 
 [[tool.mypy.overrides]]
-module = ["pyarrow", "pyarrow.*", "langdetect", "langdetect.*", "mlflow", "mlflow.*", "sklearn", "sklearn.*", "scipy", "scipy.*", "lightgbm", "lightgbm.*"]
+module = ["pyarrow", "pyarrow.*", "langdetect", "langdetect.*", "mlflow", "mlflow.*", "sklearn", "sklearn.*", "scipy", "scipy.*", "lightgbm", "lightgbm.*", "threadpoolctl"]
 ignore_missing_imports = true  # no type stubs shipped
 
 [[tool.mypy.overrides]]

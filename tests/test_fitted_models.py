@@ -198,3 +198,32 @@ def test_runner_models_are_fitted_on_training_rows_and_scored_on_validation_rows
 
 def test_shipped_config_lists_only_known_models() -> None:
     assert set(load_config(CONFIG).models) <= set(FACTORIES)
+
+
+def test_logistic_regression_fits_with_one_blas_thread(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Regression: multi-threaded BLAS made class-weighted fits differ by about 0.3% of predictions
+    between otherwise identical runs; the fit must pin the thread count."""
+    from contextlib import contextmanager
+
+    import triage.models.fitted as fitted
+
+    seen: list[int] = []
+
+    @contextmanager
+    def recording(limits: int):  # type: ignore[no-untyped-def]
+        seen.append(limits)
+        yield
+
+    monkeypatch.setattr(fitted, "threadpool_limits", recording)
+    train = corpus(n=120, seed=11)
+    x, _ = featurize(train, train, SMALL)
+    TfidfLogReg(class_weight="balanced", text_features=SMALL).fit(train, x)
+    assert seen == [1]
+
+
+def test_two_fits_on_the_same_data_are_identical() -> None:
+    train, val = corpus(seed=7), corpus(seed=8)
+    xt, xv = featurize(train, val, SMALL)
+    a = TfidfLogReg(class_weight="balanced", text_features=SMALL).fit(train, xt).predict(val, xv)
+    b = TfidfLogReg(class_weight="balanced", text_features=SMALL).fit(train, xt).predict(val, xv)
+    assert a.tolist() == b.tolist()

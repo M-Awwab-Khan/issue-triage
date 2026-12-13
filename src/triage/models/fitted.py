@@ -17,6 +17,7 @@ import pandas as pd
 import scipy.sparse as sp
 from lightgbm import LGBMClassifier
 from sklearn.linear_model import LogisticRegression
+from threadpoolctl import threadpool_limits
 
 from triage.features.simple import simple_features
 from triage.features.text import TextFeatureConfig
@@ -57,16 +58,24 @@ class TfidfLogReg:
             "alpha": 1.0 / self.C,
             "max_iter": self.max_iter,
             "solver": "lbfgs",
+            "blas_threads": 1,
         }
 
     def fit(self, df: pd.DataFrame, X: sp.csr_matrix | None = None) -> TfidfLogReg:
         # scikit-learn 1.10 renamed the penalty strength: alpha = 1 / C gives identical results
-        self._model = LogisticRegression(
+        model = LogisticRegression(
             alpha=1.0 / self.C,
             max_iter=self.max_iter,
             class_weight=self.class_weight,
             random_state=self.seed,
-        ).fit(_require(X), df["type"].to_numpy())
+        )
+        # One BLAS thread: with several, the order in which floating-point sums are added depends
+        # on thread scheduling, the optimizer stops at slightly different points, and about 0.3% of
+        # predictions flip (about 0.003 macro-F1) between otherwise identical runs. Fits are
+        # bit-identical for a fixed thread count, so pin it. Costs about 15% more fit time.
+        with threadpool_limits(limits=1):
+            model.fit(_require(X), df["type"].to_numpy())
+        self._model = model
         return self
 
     def predict(self, df: pd.DataFrame, X: sp.csr_matrix | None = None) -> np.ndarray:
