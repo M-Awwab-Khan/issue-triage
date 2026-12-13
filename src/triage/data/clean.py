@@ -31,6 +31,7 @@ from dotenv import load_dotenv
 
 from triage.data.mapping import LabelMapping, load_mapping
 from triage.data.schemas import validate
+from triage.ingest.export_raw import read_payloads
 from triage.ingest.label_actors import is_bot
 
 DELETED = "deleted"
@@ -148,24 +149,32 @@ def stream_nodes(conn: psycopg.Connection[Any], repo: str) -> Iterable[dict[str,
             yield payload
 
 
+def stream_raw_parquet(path: Path) -> Iterable[dict[str, Any]]:
+    """Issue nodes from the DVC-tracked raw export (the pipeline's input)."""
+    for payload in read_payloads(path):
+        yield json.loads(payload)
+
+
 def file_sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Build the cleaned issues Parquet")
+    parser = argparse.ArgumentParser(description="Build the cleaned issues Parquet from raw")
+    parser.add_argument("--raw", type=Path, default=Path("data/raw/issues.parquet"))
     parser.add_argument("--out", type=Path, default=Path("data/processed/issues.parquet"))
+    parser.add_argument("--report", type=Path, default=Path("data/processed/report.json"))
     parser.add_argument("--mapping", type=Path, default=Path("configs/label_mapping.yaml"))
     args = parser.parse_args()
     load_dotenv()
     salt = os.environ["HASH_SALT"]
     mapping = load_mapping(args.mapping)
-    with psycopg.connect(os.environ["DATABASE_URL"]) as conn:
-        df, report = build_frame(stream_nodes(conn, mapping.repo), mapping, salt, datetime.now(UTC))
+    df, report = build_frame(stream_raw_parquet(args.raw), mapping, salt, datetime.now(UTC))
     df = validate(df, mapping)
     args.out.parent.mkdir(parents=True, exist_ok=True)
     df.to_parquet(args.out, index=False)
     report["parquet_sha256"] = file_sha256(args.out)
+    args.report.write_text(json.dumps(report, indent=2, sort_keys=True), encoding="utf-8")
     print(json.dumps(report, indent=2))
 
 

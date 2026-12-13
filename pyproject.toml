@@ -15,7 +15,14 @@ dependencies = [
 ]
 
 [dependency-groups]
-dev = ["pytest>=8", "ruff>=0.6", "mypy>=1.11", "pandas-stubs", "types-pyyaml"]
+dev = [
+    "pytest>=8",
+    "ruff>=0.6",
+    "mypy>=1.11",
+    "pandas-stubs",
+    "types-pyyaml",
+    "dvc>=3.67.1",
+]
 
 [build-system]
 requires = ["hatchling"]
@@ -38,6 +45,10 @@ select = ["E", "F", "I", "UP", "B", "S"]
 [tool.mypy]
 strict = true
 plugins = ["pandera.mypy"]
+
+[[tool.mypy.overrides]]
+module = ["pyarrow", "pyarrow.*"]
+ignore_missing_imports = true  # pyarrow ships no type stubs
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

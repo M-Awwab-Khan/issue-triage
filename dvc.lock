@@ -1,0 +1,46 @@
+schema: '2.0'
+stages:
+  export_raw:
+    cmd: python -m triage.ingest.export_raw --out data/raw/issues.parquet
+    outs:
+    - path: data/raw/issues.parquet
+      hash: md5
+      md5: 4ee7520a0f784a3d5ad55be30649f2aa
+      size: 44125305
+  clean:
+    cmd: python -m triage.data.clean --raw data/raw/issues.parquet --out 
+      data/processed/issues.parquet --report data/processed/report.json
+    deps:
+    - path: configs/label_mapping.yaml
+      hash: md5
+      md5: df4988de87563797779fa67d2cb4b90d
+      size: 1591
+    - path: data/raw/issues.parquet
+      hash: md5
+      md5: 4ee7520a0f784a3d5ad55be30649f2aa
+      size: 44125305
+    - path: src/triage/data/clean.py
+      hash: md5
+      md5: deb0c2df40e05ac5a4bacab3787232de
+      size: 7756
+    - path: src/triage/data/mapping.py
+      hash: md5
+      md5: 52540e93500cb8e44206f32c2511c305
+      size: 1043
+    - path: src/triage/data/schemas.py
+      hash: md5
+      md5: 73f3b486c00f90127caec8aede3cf0ac
+      size: 2911
+    - path: src/triage/ingest/export_raw.py
+      hash: md5
+      md5: 3df96cb7558ff568c6e7b776dfe90d3a
+      size: 2711
+    outs:
+    - path: data/processed/issues.parquet
+      hash: md5
+      md5: c80acc882df3a094a553d780971b8cf6
+      size: 48747028
+    - path: data/processed/report.json
+      hash: md5
+      md5: 6ec0aee87b1d9082840b6eac11af003f
+      size: 512
