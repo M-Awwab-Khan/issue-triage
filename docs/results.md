@@ -91,3 +91,9 @@ Format:
 - Taxonomy changes: no renames found among the 69 labels; additions topic:vfx (2024-06, 6 issues), topic:i18n (2025-02, 71), platform:visionos (2025-10, 6); `topic:visualscript` (347) dead since Godot 3; `feature proposal` (2265) is legacy because feature requests live in the separate godot-proposals repo. A cherrypick:* label is created per release with ~0 issues.
 - Dataset: none · Commit: see PR · MLflow run: n/a
 - Notes: (1) The type target is heavily imbalanced (bug about 70%, enhancement and documentation 2-7%), so macro-F1 and class weights matter. regression, crash, usability overlap with bug, so they are secondary multi-label flags, not mutually exclusive classes. (2) Label usage drifts moderately (platforms doubled, enhancement and discussion halved), which is a natural drift story for Phase 8 and a reason for the time-based split. (3) Labeler concentration over time (the single-account risk) has NOT been measured per quarter.
+
+## 2026-12-13 · Phase 0 · godot labeler concentration per quarter
+- Method: `scripts/phase0/godot_labelers.py`; first 60 issues created in each quarter (created-asc, so biased to quarter start); type + `topic:*` label events by actor, excluding the issue author's own labels within 60 s. 12 quarters, 2024-Q1 to 2026-Q4 (partial).
+- Results (events | distinct actors | top-1 share | top-3 share): 2024-Q1 138|8|36%|87%; Q2 112|11|57%|87%; Q3 145|8|62%|84%; Q4 121|13|60%|75%; 2025-Q1 128|11|79%|87%; Q2 139|8|45%|80%; Q3 129|12|56%|82%; Q4 126|15|45%|68%; 2026-Q1 108|10|31%|66%; Q2 132|12|35%|76%; Q3 117|8|56%|83%; Q4 125|8|55%|91%. AThousandShips is the top labeler in 10 of 12 quarters (matheusmdx in 2026-Q2, Calinou in 2024-Q1).
+- Dataset: none · Commit: see PR · MLflow run: n/a
+- Notes: concentration is long-standing, not a recent artifact, but 8-15 different people label each quarter. Small sample (about 110-145 events per quarter).
