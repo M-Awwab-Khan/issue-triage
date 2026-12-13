@@ -1,12 +1,11 @@
-"""Load the cleaned issues for a task, and count what each window would contain.
+"""Load the cleaned issues for a task, and count what each window contains.
 
-`describe_windows` is for PLANNING ONLY: it gives class counts per training window so the window
-and test period can be chosen with eyes open. The actual split is `splits.make_time_split`.
+`describe_windows` calls `splits.make_time_split`, so the planning counts are exactly what the
+training runs will see (one implementation of the split rules, not two).
 """
 
 from __future__ import annotations
 
-from datetime import date
 from pathlib import Path
 
 import pandas as pd
@@ -14,10 +13,7 @@ import pandas as pd
 from triage.data.mapping import LabelMapping, load_mapping
 from triage.data.schemas import load_processed
 from triage.train.config import BaselineConfig
-
-
-def ts(d: date) -> pd.Timestamp:
-    return pd.Timestamp(d, tz="UTC")
+from triage.train.splits import make_time_split
 
 
 def load_task_frame(
@@ -31,15 +27,11 @@ def load_task_frame(
 
 
 def describe_windows(df: pd.DataFrame, cfg: BaselineConfig) -> pd.DataFrame:
-    """Rows per (train start, fold) with class counts, applying the purge gap, plus the test period.
+    """Rows per (train start, fold) with class counts, plus the final test period.
 
-    A training issue counts only if its label cutoff (creation + ground-truth window) falls on or
-    before the fold's validation start, so no training label was set during the validation period.
-    The final test period is the same for every training start and fold.
+    The test period is the same for every training start and fold.
     """
     w = cfg.window
-    test_a = ts(w.test_start)
-    test_b = ts(w.test_end) if w.test_end else None
     classes = sorted(df["type"].unique())
 
     def counts(sub: pd.DataFrame) -> dict[str, int]:
@@ -47,13 +39,21 @@ def describe_windows(df: pd.DataFrame, cfg: BaselineConfig) -> pd.DataFrame:
 
     rows = []
     for start in w.train_starts:
+        split = None
         for fold in w.folds:
-            val_a, val_b = ts(fold.val_start), ts(fold.val_end)
+            split = make_time_split(
+                df,
+                train_start=start,
+                val_start=fold.val_start,
+                val_end=fold.val_end,
+                test_start=w.test_start,
+                test_end=w.test_end,
+            )
             label = f"{fold.val_start}..{fold.val_end}"
-            train = df[(df["created_at"] >= ts(start)) & (df["cutoff_at"] <= val_a)]
-            val = df[(df["created_at"] >= val_a) & (df["created_at"] < val_b)]
-            rows.append({"train_start": start, "period": "train", "fold": label} | counts(train))
-            rows.append({"train_start": start, "period": "val", "fold": label} | counts(val))
-        test = df[(df["created_at"] >= test_a) & ((df["created_at"] < test_b) if test_b else True)]
-        rows.append({"train_start": start, "period": "test", "fold": "-"} | counts(test))
+            rows.append(
+                {"train_start": start, "period": "train", "fold": label} | counts(split.train)
+            )
+            rows.append({"train_start": start, "period": "val", "fold": label} | counts(split.val))
+        if split is not None:
+            rows.append({"train_start": start, "period": "test", "fold": "-"} | counts(split.test))
     return pd.DataFrame(rows)
