@@ -19,6 +19,11 @@ Format:
 - Hosting provider for the server
 - LLM provider for summaries and the agent
 
+## 2026-12-13 · Raw storage: Postgres 17 + pgvector in Docker Compose from Phase 0
+- Why: the plan's final stack is Postgres + pgvector, the pgvector/pgvector:pg17 image was already available locally, and starting there avoids a later SQLite-to-Postgres migration. Raw layer = one JSONB row per issue plus a per-repo sync watermark.
+- Alternatives considered: SQLite + Parquet until Phase 6 (simpler, but a migration later).
+- Consequences: DB bound to 127.0.0.1 only, password in `.env`; schema applied by `ensure_schema` (plain SQL, `CREATE IF NOT EXISTS`); a migration tool is deferred until the schema starts changing.
+
 ## 2026-12-13 · Ground-truth window N = 3 days (provisional)
 - Why: on godot the first human type/area label arrives a median ~5 h after creation, p90 ~36 h (results.md, provenance check). 3 days covers the p90 with margin. Not yet measured: later label changes and the full-history latency distribution.
 - Alternatives considered: 7 days (safer for slow labels, but delays Phase 8 live evaluation); 1 day (misses the p90).
