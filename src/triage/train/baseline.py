@@ -13,7 +13,8 @@ scored once, for the chosen configuration, after model selection on the folds.
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
+import time
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -22,7 +23,8 @@ import numpy as np
 import pandas as pd
 
 from triage.eval.metrics import Evaluation, evaluate
-from triage.models.baselines import MODELS
+from triage.features.text import TextFeatureConfig, TextFeaturizer
+from triage.models.registry import FACTORIES
 from triage.train.config import BaselineConfig, load_config
 from triage.train.data import describe_windows, load_task_frame
 from triage.train.splits import make_time_split
@@ -38,6 +40,11 @@ class FoldPrediction:
     y_true: np.ndarray
     y_pred: np.ndarray
     groups: np.ndarray  # ISO week of each validation issue, resampled as a unit by the bootstrap
+    fit_seconds: float = 0.0  # model.fit only
+    featurize_seconds: float = 0.0  # TF-IDF fit + transform for this model's feature set
+    predict_seconds: float = 0.0
+    n_features: int = 0
+    params: dict[str, object] = field(default_factory=dict)  # hyperparameters, logged to MLflow
 
 
 def week_groups(created_at: pd.Series) -> np.ndarray:
@@ -48,7 +55,11 @@ def week_groups(created_at: pd.Series) -> np.ndarray:
 
 def predict_folds(df: pd.DataFrame, cfg: BaselineConfig) -> list[FoldPrediction]:
     """Fit every configured model on each fold's training rows and predict that fold's validation
-    rows. Pure (no MLflow, no I/O). Never reads the test period."""
+    rows. Pure (no MLflow). Never reads the test period.
+
+    Models that want TF-IDF features get a featurizer FITTED ON THE TRAINING ROWS ONLY; models that
+    ask for the same feature configuration share one featurizer, so the expensive step runs once.
+    """
     w = cfg.window
     out: list[FoldPrediction] = []
     for start in w.train_starts:
@@ -61,8 +72,28 @@ def predict_folds(df: pd.DataFrame, cfg: BaselineConfig) -> list[FoldPrediction]
                 test_start=w.test_start,
                 test_end=w.test_end,
             )
-            for name in cfg.models:
-                model = MODELS[name]().fit(split.train)
+            models = {name: FACTORIES[name]() for name in cfg.models}
+            wanted = {m.text_features for m in models.values() if m.text_features is not None}
+            feats: dict[TextFeatureConfig, tuple[TextFeaturizer, object, object, float]] = {}
+            for tf_cfg in wanted:
+                t0 = time.perf_counter()
+                featurizer = TextFeaturizer(tf_cfg).fit(split.train)
+                x_train, x_val = featurizer.transform(split.train), featurizer.transform(split.val)
+                feats[tf_cfg] = (featurizer, x_train, x_val, time.perf_counter() - t0)
+            groups = week_groups(split.val["created_at"])
+            for name, model in models.items():
+                tf = feats.get(model.text_features) if model.text_features is not None else None
+                x_train = tf[1] if tf else None
+                x_val = tf[2] if tf else None
+                t0 = time.perf_counter()
+                model.fit(split.train, x_train)
+                fit_s = time.perf_counter() - t0
+                t0 = time.perf_counter()
+                y_pred = model.predict(split.val, x_val)
+                pred_s = time.perf_counter() - t0
+                params = model.params()
+                if tf:
+                    params = params | tf[0].params()
                 out.append(
                     FoldPrediction(
                         model=name,
@@ -70,8 +101,13 @@ def predict_folds(df: pd.DataFrame, cfg: BaselineConfig) -> list[FoldPrediction]
                         fold=f"{fold.val_start}..{fold.val_end}",
                         n_train=len(split.train),
                         y_true=split.val["type"].to_numpy(),
-                        y_pred=model.predict(split.val),
-                        groups=week_groups(split.val["created_at"]),
+                        y_pred=y_pred,
+                        groups=groups,
+                        fit_seconds=fit_s,
+                        featurize_seconds=tf[3] if tf else 0.0,
+                        predict_seconds=pred_s,
+                        n_features=tf[0].n_features if tf else 0,
+                        params=params,
                     )
                 )
     return out
@@ -88,6 +124,11 @@ def pool(preds: list[FoldPrediction]) -> FoldPrediction:
         y_true=np.concatenate([p.y_true for p in preds]),
         y_pred=np.concatenate([p.y_pred for p in preds]),
         groups=np.concatenate([p.groups for p in preds]),
+        fit_seconds=sum(p.fit_seconds for p in preds),
+        featurize_seconds=sum(p.featurize_seconds for p in preds),
+        predict_seconds=sum(p.predict_seconds for p in preds),
+        n_features=max(p.n_features for p in preds),
+        params=first.params,
     )
 
 
@@ -103,9 +144,19 @@ def score(p: FoldPrediction, classes: list[str], cfg: BaselineConfig) -> Evaluat
     )
 
 
-def log_evaluation(ev: Evaluation) -> None:
+def log_evaluation(ev: Evaluation, p: FoldPrediction | None = None) -> None:
     """Metrics, per-class table and confusion matrix for the active MLflow run."""
     mlflow.log_metrics(ev.to_metrics("val_"))
+    if p is not None:
+        mlflow.log_params({f"model.{k}": v for k, v in p.params.items()})
+        mlflow.log_metrics(
+            {
+                "fit_seconds": p.fit_seconds,
+                "featurize_seconds": p.featurize_seconds,
+                "predict_seconds": p.predict_seconds,
+                "n_features": float(p.n_features),
+            }
+        )
     conf = pd.DataFrame(ev.confusion, index=list(ev.classes), columns=list(ev.classes))
     mlflow.log_text(conf.to_csv(), "confusion_matrix.csv")  # rows = true, columns = predicted
     mlflow.log_text(ev.per_class.round(4).to_csv(), "per_class.csv")
@@ -149,7 +200,7 @@ def run(
             mapping_version=mapping.version,
             tracking_uri=tracking_uri,
         ) as active:
-            log_evaluation(ev)
+            log_evaluation(ev, p)
             rows.append(
                 {
                     "run_id": active.info.run_id,

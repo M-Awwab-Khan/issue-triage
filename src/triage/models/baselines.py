@@ -18,29 +18,46 @@ seeing any validation or test result. Words with fewer than 30 occurrences were 
 from __future__ import annotations
 
 from collections import Counter
-from typing import Literal, Protocol
+from typing import Any, Literal, Protocol
 
 import numpy as np
 import pandas as pd
+import scipy.sparse as sp
+
+from triage.features.text import TextFeatureConfig
 
 
 class Classifier(Protocol):
+    """What the runner needs from a model.
+
+    `text_features` says which TF-IDF features the model wants (None = it reads the raw title and
+    body itself, or nothing). The runner fits that featurizer on the TRAINING rows only and passes
+    the resulting sparse matrix `X` for the rows being fitted or predicted.
+    """
+
     name: str
+    text_features: TextFeatureConfig | None
 
-    def fit(self, df: pd.DataFrame) -> Classifier: ...
+    def fit(self, df: pd.DataFrame, X: sp.csr_matrix | None = None) -> Classifier: ...
 
-    def predict(self, df: pd.DataFrame) -> np.ndarray: ...
+    def predict(self, df: pd.DataFrame, X: sp.csr_matrix | None = None) -> np.ndarray: ...
+
+    def params(self) -> dict[str, Any]: ...
 
 
 class MajorityClass:
     """Always predicts the most frequent class of the training rows (ties: alphabetical)."""
 
     name = "majority"
+    text_features: TextFeatureConfig | None = None
 
     def __init__(self) -> None:
         self.label_: str | None = None
 
-    def fit(self, df: pd.DataFrame) -> MajorityClass:
+    def params(self) -> dict[str, Any]:
+        return {}
+
+    def fit(self, df: pd.DataFrame, X: sp.csr_matrix | None = None) -> MajorityClass:
         if df.empty:
             raise ValueError("cannot fit on an empty training set")
         counts = Counter(df["type"])
@@ -48,7 +65,7 @@ class MajorityClass:
         self.label_ = sorted(c for c, n in counts.items() if n == top)[0]
         return self
 
-    def predict(self, df: pd.DataFrame) -> np.ndarray:
+    def predict(self, df: pd.DataFrame, X: sp.csr_matrix | None = None) -> np.ndarray:
         if self.label_ is None:
             raise RuntimeError("call fit before predict")
         return np.full(len(df), self.label_, dtype=object)
@@ -80,12 +97,16 @@ class KeywordRules:
     """Hand-written first-match-wins cue-word rules (see RULES). Nothing is learned."""
 
     name = "keywords"
+    text_features: TextFeatureConfig | None = None
 
     def __init__(self, rules: tuple[Rule, ...] = RULES, default: str = DEFAULT_LABEL) -> None:
         self.rules = rules
         self.default = default
 
-    def fit(self, df: pd.DataFrame) -> KeywordRules:
+    def params(self) -> dict[str, Any]:
+        return {"n_rules": len(self.rules), "default": self.default}
+
+    def fit(self, df: pd.DataFrame, X: sp.csr_matrix | None = None) -> KeywordRules:
         return self  # nothing to learn
 
     def predict_with_rule(self, df: pd.DataFrame) -> tuple[np.ndarray, np.ndarray]:
@@ -106,11 +127,13 @@ class KeywordRules:
             open_ &= ~take
         return labels, fired
 
-    def predict(self, df: pd.DataFrame) -> np.ndarray:
+    def predict(self, df: pd.DataFrame, X: sp.csr_matrix | None = None) -> np.ndarray:
         return self.predict_with_rule(df)[0]
 
 
-MODELS: dict[str, type[MajorityClass] | type[KeywordRules]] = {
-    "majority": MajorityClass,
-    "keywords": KeywordRules,
-}
+def make_majority() -> Classifier:
+    return MajorityClass()
+
+
+def make_keywords() -> Classifier:
+    return KeywordRules()

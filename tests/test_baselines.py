@@ -121,6 +121,7 @@ def synthetic(poison_test: bool = True) -> pd.DataFrame:
 
 def small_config(**over: Any) -> BaselineConfig:
     raw = yaml.safe_load(CONFIG.read_text(encoding="utf-8"))
+    raw["models"] = ["majority", "keywords"]  # independent of the shipped config
     raw["window"] = {
         "train_starts": ["2022-01-01", "2023-01-01"],
         "folds": [
@@ -236,5 +237,6 @@ def test_config_requires_known_models() -> None:
         BaselineConfig.model_validate(
             {**yaml.safe_load(CONFIG.read_text(encoding="utf-8")), "models": ["gpt"]}
         )
-    assert load_config(CONFIG).models == ["majority", "keywords"]
+    assert load_config(CONFIG).models == ["majority", "keywords", "tfidf_lr", "tfidf_lr_balanced"]
+    assert load_config(Path("configs/baseline_lgbm.yaml")).models == ["lgbm", "lgbm_balanced"]
     _ = mlflow  # imported so the tracking dependency is exercised by this module

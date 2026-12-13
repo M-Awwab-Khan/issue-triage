@@ -54,7 +54,7 @@ def main(argv: list[str] | None = None) -> int:
             print(baseline.dry_run(args.config).to_string(index=False))
             return 0
         try:
-            out = Path("data/interim/baseline_results.json")
+            out = Path(f"data/interim/{args.config.stem}_results.json")
             rows = baseline.run(args.config, results_path=out)
             print(summary(rows))
         except NotImplementedError as e:
