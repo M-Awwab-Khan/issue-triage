@@ -76,6 +76,15 @@ class TextFeaturizer:
         self.fitted_ = True
         return self
 
+    def fit_transform(self, df: pd.DataFrame) -> sp.csr_matrix:
+        """Fit on `df` and return its features in ONE pass over the text (fit then transform would
+        tokenize every document twice, which dominated the cost). Same result as fit + transform."""
+        parts = [self._word.fit_transform(_texts(df, self.config.word_body_chars))]
+        if self._char is not None:
+            parts.append(self._char.fit_transform(_texts(df, self.config.char_body_chars)))
+        self.fitted_ = True
+        return sp.hstack(parts).tocsr()
+
     def transform(self, df: pd.DataFrame) -> sp.csr_matrix:
         if not self.fitted_:
             raise RuntimeError("call fit before transform")

@@ -83,3 +83,21 @@ def test_missing_text_is_treated_as_empty() -> None:
 def test_params_are_exposed_for_logging() -> None:
     p = TextFeaturizer(SMALL).params()
     assert p["text.word_min_df"] == 1 and p["text.use_char"] is True
+
+
+def test_fit_transform_equals_fit_then_transform() -> None:
+    """The one-pass path used by the runner must give exactly the same features."""
+    df = frame(
+        ["editor crashes", "feature request", "docs typo"],
+        ["opening a scene", "add a thing", "oops"],
+    )
+    a = TextFeaturizer(SMALL).fit_transform(df)
+    f = TextFeaturizer(SMALL).fit(df)
+    b = f.transform(df)
+    assert a.shape == b.shape and (a != b).nnz == 0
+
+
+def test_fit_transform_marks_the_featurizer_as_fitted() -> None:
+    f = TextFeaturizer(SMALL)
+    f.fit_transform(frame(["editor crashes"], ["opening a scene"]))
+    f.transform(frame(["unseen words"], ["here"]))  # must not raise

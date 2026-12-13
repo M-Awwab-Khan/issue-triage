@@ -199,7 +199,7 @@ def test_run_is_recorded_on_the_real_mlflow_server() -> None:
 def test_cli_reports_unimplemented_split_with_exit_code_2(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    def boom(_: Path, results_path: Path | None = None) -> None:
+    def boom(_: Path, **kwargs: Any) -> None:
         raise NotImplementedError("Implement make_time_split")
 
     monkeypatch.setattr(baseline, "run", boom)

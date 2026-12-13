@@ -170,13 +170,13 @@ def test_models_with_the_same_features_share_one_featurizer(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     calls: list[int] = []
-    original = TextFeaturizer.fit
+    original = TextFeaturizer.fit_transform
 
-    def counting_fit(self: TextFeaturizer, df: pd.DataFrame) -> TextFeaturizer:
+    def counting(self: TextFeaturizer, df: pd.DataFrame) -> Any:
         calls.append(len(df))
         return original(self, df)
 
-    monkeypatch.setattr(TextFeaturizer, "fit", counting_fit)
+    monkeypatch.setattr(TextFeaturizer, "fit_transform", counting)
     cfg = small_config(["tfidf_lr", "tfidf_lr_balanced", "majority", "keywords"])
     preds = baseline.predict_folds(synthetic(), cfg)
     assert len(preds) == 4

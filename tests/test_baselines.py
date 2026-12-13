@@ -240,3 +240,59 @@ def test_config_requires_known_models() -> None:
     assert load_config(CONFIG).models == ["majority", "keywords", "tfidf_lr", "tfidf_lr_balanced"]
     assert load_config(Path("configs/baseline_lgbm.yaml")).models == ["lgbm", "lgbm_balanced"]
     _ = mlflow  # imported so the tracking dependency is exercised by this module
+
+
+# --- saved predictions, no-MLflow mode, start filter, progress -------------------------------
+
+
+def run_small(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, **kwargs: Any
+) -> list[dict[str, Any]]:
+    mapping = load_mapping(Path("configs/label_mapping.yaml"))
+    cfg = small_config()
+    cfg_path = tmp_path / "cfg.yaml"
+    cfg_path.write_text(yaml.safe_dump(cfg.model_dump(mode="json")), encoding="utf-8")
+    monkeypatch.setattr(
+        baseline, "load_task_frame", lambda c: (synthetic(poison_test=False), mapping)
+    )
+    return baseline.run(cfg_path, **kwargs)
+
+
+def test_no_mlflow_mode_saves_predictions_and_never_touches_mlflow(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def forbidden(*a: Any, **k: Any) -> None:
+        raise AssertionError("MLflow must not be used with log_to_mlflow=False")
+
+    monkeypatch.setattr(baseline, "tracked_run", forbidden)
+    pred_dir = tmp_path / "pred"
+    rows = run_small(tmp_path, monkeypatch, log_to_mlflow=False, predictions_dir=pred_dir)
+    assert len(rows) == 12 and all(r["run_id"] is None for r in rows)
+    assert len(list(pred_dir.glob("*.parquet"))) == 2 * 2 * 2  # 2 models x 2 starts x 2 folds
+    out = capsys.readouterr().out
+    assert "split 4/4" in out and "majority" in out  # progress is printed as splits finish
+
+
+def test_saved_predictions_reproduce_the_pooled_metrics(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pred_dir = tmp_path / "pred"
+    rows = run_small(tmp_path, monkeypatch, log_to_mlflow=False, predictions_dir=pred_dir)
+    cfg = small_config()
+    pooled = baseline.load_pooled_predictions(pred_dir, "keywords", "2022-01-01", cfg.window.folds)
+    expected = next(
+        r
+        for r in rows
+        if r["model"] == "keywords" and r["train_start"] == "2022-01-01" and r["fold"] == "pooled"
+    )
+    ev = baseline.score(pooled, ["bug", "discussion", "enhancement"], cfg)
+    assert ev.macro_f1 == pytest.approx(expected["macro_f1"])
+    assert len(pooled.issue_numbers) == expected["n_val"] == len(set(pooled.issue_numbers))
+
+
+def test_only_starts_runs_a_single_training_start(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rows = run_small(tmp_path, monkeypatch, log_to_mlflow=False, only_starts=["2023-01-01"])
+    assert {r["train_start"] for r in rows} == {"2023-01-01"}
+    assert len(rows) == 2 * (2 + 1)  # 2 models x (2 folds + pooled)
