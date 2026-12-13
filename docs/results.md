@@ -50,3 +50,25 @@ Format:
 - Metric: bot share of label events by creation month, first 100 issues of each month (`scripts/phase0/pt_provenance_by_month.py`): 2025-12 15.5%, 2026-01 15.5%, 2026-02 73.5%, 03 85.2%, 04 81.6%, 05 88.1%, 06 83.5%, 07 95.2%, 08 79.4%, 09 94.5%, 10 92.3%, 11 81.6%
 - Dataset: none · Commit: see PR · MLflow run: n/a
 - Notes: labeling shifted from mostly human to mostly bot in Feb 2026. The repo's `issue-triage.yml` (first commit 2026-10-29) plus `issue-triage-pi.yml` run an LLM agent at issue creation that applies labels; earlier automation behind the Feb step is not identified. Bot labels are another model's predictions, not ground truth; humans only correct them (`bot-mislabeled`). Spot-checked 2 issues against the REST timeline API: counts match. Unexplained: 10 of 12 months total exactly 310 events (not truncation: no issue exceeded the 50-event window, 100 issues returned); treat monthly shares as indicative. Sample is the first 100 issues of each month, not random.
+
+## 2026-12-13 · Phase 0 · wider repo survey (volume, provenance, type labels, duplicates)
+- Method: `scripts/phase0/repo_survey.py`; ~200-240 latest issues older than 30 days per repo; volume = issues created in the 30 days before 2026-12-13; "type label" = label name matching bug/feature/enhancement/question/docs/regression/crash/C-bug/kind/type patterns; bot = GraphQL actor type Bot or login ending `[bot]`/`-bot` (relay accounts that are plain Users, e.g. `rustbot`, are NOT detected as bots).
+- Results (issues/day | labeled | bot share of label events | issues with a type label | duplicates: closed-as-duplicate / "duplicate of" in comments):
+  - rust-lang/rust: 12.7 | 100% | 0% (rustbot User = 405 of 1306 events) | 67% | 636 / 4234
+  - godotengine/godot: 13.1 | 100% | 0% | 79% | 829 / 6626
+  - flutter/flutter: 22.1 | 97% | 0% | 16% | 1595 / 9132
+  - microsoft/PowerToys: 13.9 | 97% | 12% (microsoft-github-policy-service, github-actions) | 56% | 2505 / 15418
+  - apache/airflow: 10.9 | 77% | 0% | 59% | 96 / 408
+  - bevyengine/bevy: 4.1 | 97% | 0% | 86% | 80 / 270
+  - tauri-apps/tauri: 1.9 | 77% | 0% | 71% | 113 / 278
+  - ollama/ollama: 7.7 | 60% | 0% | 51% | 724 / 113
+  - grafana/grafana: 9.3 | 100% | 44% (type labels mostly bot: 68 of 102) | 40% | 132 / 1694
+  - langchain-ai/langchain: 5.9 | 100% | 75% | 63% | 38 / 92
+  - huggingface/transformers: 8.1 | 45% | 7% | 41% | 18 / 240
+  - zed-industries/zed: 8.3 | 100% | 10% | 1% | 1736 / 2192
+  - vercel/next.js: 5.2 | 92% | 100% | 1% | 316 / 1136
+  - hashicorp/terraform: 0.7 | 95% | 1% | 89% | 76 / 865
+  - nodejs/node: 6.3 | 34% | 1% | 10% | 78 / 953
+  - denoland/deno: 2.0 | 2% | 0% | 0% | 92 / 779
+- Dataset: none · Commit: see PR · MLflow run: n/a
+- Notes: shortlist for deeper checks: godotengine/godot, rust-lang/rust, flutter/flutter, microsoft/PowerToys. Still unchecked for them: whether area labels are derivable from a form field (PowerToys' form has an area dropdown), what relay accounts like `rustbot` apply versus true human intent, and label latency. Volumes are below the PLAN.md 20+/day target except flutter (22.1); the target should be revisited in decisions.md. Not every repo in the survey was a candidate with a docs repo; docs availability not yet checked.
