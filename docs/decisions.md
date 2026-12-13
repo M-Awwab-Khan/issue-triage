@@ -24,10 +24,11 @@ Format:
 - Alternatives considered: SQLite + Parquet until Phase 6 (simpler, but a migration later).
 - Consequences: DB bound to 127.0.0.1 only, password in `.env`; schema applied by `ensure_schema` (plain SQL, `CREATE IF NOT EXISTS`); a migration tool is deferred until the schema starts changing.
 
-## 2026-12-13 · Ground-truth window N = 3 days (provisional)
+## 2026-12-13 · Ground-truth window N = 3 days (confirmed by sensitivity check)
 - Why: on godot the first human type/area label arrives a median ~5 h after creation, p90 ~36 h (results.md, provenance check). 3 days covers the p90 with margin. Not yet measured: later label changes and the full-history latency distribution.
 - Alternatives considered: 7 days (safer for slow labels, but delays Phase 8 live evaluation); 1 day (misses the p90).
-- Consequences: Phase 8 evaluates predictions against labels as of 3 days after creation. Re-check with the EDA label-latency analysis on the full dataset and revise here if the tail is longer.
+- Sensitivity (issues created 2024+, n=17,059; results.md): reading labels at N=3 captures 93% of the final single-type coverage (71.2% of 76.4%) and 94% of area coverage (83.4% of 89.0%). N=7 adds about 2 points more (73.3%, 85.8%) but delays every live evaluation by 4 more days; N=1 loses 12 points of type coverage (63.8%).
+- Consequences: Phase 8 evaluates predictions against labels as of 3 days after creation. About 7% of issues get their type label after day 3 and are treated as unlabeled; this is a stated limitation, not hidden. Revisit if the full EDA shows the tail changing.
 
 ## 2026-12-13 · Target repository: godotengine/godot
 - Why: it is the only candidate where type and area labels are human-applied after creation, with no bot and no template-applied or form-derivable label. Type labels 95% and area labels 95% added by maintainers after the author files the issue, median ~5 h (results.md). Taxonomy stable over 12 quarters with no renames; 80-86% of issues have a type label and 85-93% an area (`topic:*`) label. Duplicates well marked (829 closed as duplicate, 6,626 with "duplicate of" in comments). The bug form has version and system-information fields for NER silver labels, and godot-docs is a public docs repo for RAG.

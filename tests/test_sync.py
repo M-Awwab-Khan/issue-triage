@@ -106,7 +106,8 @@ def test_sync_is_incremental_and_idempotent(conn: psycopg.Connection[Any]) -> No
     assert sync.sync_repo(first, conn, "test/repo") == 2
     assert sync.get_watermark(conn, "test/repo") == datetime(2026, 1, 3, tzinfo=UTC)
     stored = conn.execute(
-        "SELECT payload->'timelineItems'->'nodes' FROM raw_issues WHERE number = 2"
+        "SELECT payload->'timelineItems'->'nodes' FROM raw_issues "
+        "WHERE repo = 'test/repo' AND number = 2"
     ).fetchone()
     assert stored is not None and len(stored[0]) == 2  # truncated timeline was completed
 
