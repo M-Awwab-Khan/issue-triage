@@ -19,6 +19,11 @@ Format:
 - Hosting provider for the server
 - LLM provider for summaries and the agent
 
+## 2026-12-13 · Dataset versioning: DVC with a local remote, pipeline stages instead of pointer files
+- Why: every number in results.md must point to a restorable dataset hash. DVC records `data/raw` and `data/processed` as stage outputs in `dvc.yaml` and `dvc.lock`; the data stays out of git. The remote is a local folder (`C:/Users/mawwa/dvc-remote/issue-triage`, configured in the uncommitted `.dvc/config.local`) because Phase 0-1 needs no cloud access.
+- Alternatives considered: S3-compatible remote now (Cloudflare R2, Backblaze B2; needs account and keys); Google Drive remote (fiddly auth from notebooks); `dvc add` pointer files (DVC silently collected no stages once `data/` was re-included in `.gitignore`, so I kept the strict blanket `/data/` ignore and used stages).
+- Consequences: a cloud remote is required before Phase 2 (Kaggle/Colab cannot reach a local folder); switching is `dvc remote add` plus `dvc push`, hashes do not change. DVC analytics are disabled. `HASH_SALT` is not a tracked input, so changing it changes author hashes without DVC noticing. Refresh the raw export after a sync with `dvc repro -f export_raw`.
+
 ## 2026-12-13 · Raw storage: Postgres 17 + pgvector in Docker Compose from Phase 0
 - Why: the plan's final stack is Postgres + pgvector, the pgvector/pgvector:pg17 image was already available locally, and starting there avoids a later SQLite-to-Postgres migration. Raw layer = one JSONB row per issue plus a per-repo sync watermark.
 - Alternatives considered: SQLite + Parquet until Phase 6 (simpler, but a migration later).

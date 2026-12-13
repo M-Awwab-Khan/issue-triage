@@ -1,0 +1,23 @@
+# Dataset pipeline. Outputs live in data/ (git-ignored, versioned by DVC through dvc.lock).
+#   dvc repro               rebuild what is out of date (raw is only re-exported if missing)
+#   dvc repro -f export_raw refresh the raw export from Postgres after a sync (needs DATABASE_URL)
+# Not tracked as inputs: HASH_SALT (changing it changes author hashes without DVC noticing).
+stages:
+  export_raw:
+    cmd: python -m triage.ingest.export_raw --out data/raw/issues.parquet
+    outs:
+      - data/raw/issues.parquet
+  clean:
+    cmd: >-
+      python -m triage.data.clean --raw data/raw/issues.parquet
+      --out data/processed/issues.parquet --report data/processed/report.json
+    deps:
+      - data/raw/issues.parquet
+      - src/triage/data/clean.py
+      - src/triage/data/mapping.py
+      - src/triage/data/schemas.py
+      - src/triage/ingest/export_raw.py
+      - configs/label_mapping.yaml
+    outs:
+      - data/processed/issues.parquet
+      - data/processed/report.json

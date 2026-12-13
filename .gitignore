@@ -4,6 +4,7 @@ __pycache__/
 .ruff_cache/
 .mypy_cache/
 .env
+# Private data never goes in git. DVC tracks data/ through dvc.yaml and dvc.lock instead.
 /data/
 mlruns/
 *.parquet
