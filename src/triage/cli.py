@@ -10,6 +10,15 @@ from typing import Any
 from triage.train import baseline
 
 
+def force_utf8() -> None:
+    """MLflow prints an emoji when a run ends, and the Windows console (cp1252) cannot encode it,
+    which crashed a run. Make stdout and stderr UTF-8 (replacing anything unencodable)."""
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if reconfigure is not None:
+            reconfigure(encoding="utf-8", errors="replace")
+
+
 def summary(rows: list[dict[str, Any]]) -> str:
     """Pooled validation results, one line per (model, training start)."""
     lines = []
@@ -26,6 +35,7 @@ def summary(rows: list[dict[str, Any]]) -> str:
 
 
 def main(argv: list[str] | None = None) -> int:
+    force_utf8()
     parser = argparse.ArgumentParser(prog="triage")
     sub = parser.add_subparsers(dest="command", required=True)
     train = sub.add_parser("train", help="train a model")
