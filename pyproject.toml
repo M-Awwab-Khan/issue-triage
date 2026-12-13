@@ -67,8 +67,12 @@ strict = true
 plugins = ["pandera.mypy"]
 
 [[tool.mypy.overrides]]
-module = ["pyarrow", "pyarrow.*", "langdetect", "langdetect.*", "mlflow", "mlflow.*"]
+module = ["pyarrow", "pyarrow.*", "langdetect", "langdetect.*", "mlflow", "mlflow.*", "sklearn", "sklearn.*"]
 ignore_missing_imports = true  # no type stubs shipped
+
+[[tool.mypy.overrides]]
+module = ["test_metrics"]
+disallow_untyped_calls = false  # scikit-learn is used as a reference implementation only
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

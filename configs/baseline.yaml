@@ -8,6 +8,10 @@
 experiment: issue-triage/phase1-baseline
 seed: 42
 task: type # exactly one type label; `none` is not a class (docs/decisions.md, untyped issues)
+models: [majority, keywords] # trivial baselines first; fitted models are added as they are built
+evaluation:
+  n_boot: 1000 # bootstrap resamples; whole ISO weeks are resampled, not single issues
+  ci_level: 0.95
 
 dataset:
   processed: data/processed/issues.parquet

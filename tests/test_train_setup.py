@@ -199,7 +199,7 @@ def test_run_is_recorded_on_the_real_mlflow_server() -> None:
 def test_cli_reports_unimplemented_split_with_exit_code_2(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    def boom(_: Path) -> None:
+    def boom(_: Path, results_path: Path | None = None) -> None:
         raise NotImplementedError("Implement make_time_split")
 
     monkeypatch.setattr(baseline, "run", boom)
@@ -239,3 +239,20 @@ def test_planning_counts_are_exactly_what_the_split_returns() -> None:
     assert out.loc[(w.train_starts[0], "train", label), "n"] == len(split.train)
     assert out.loc[(w.train_starts[0], "val", label), "n"] == len(split.val)
     assert out.loc[(w.train_starts[0], "test", "-"), "n"] == len(split.test)
+
+
+def test_force_utf8_lets_a_cp1252_console_print_mlflows_emoji(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Regression: on Windows, MLflow's end-of-run emoji crashed with a UnicodeEncodeError."""
+    import io
+    import sys
+
+    raw = io.BytesIO()
+    console = io.TextIOWrapper(raw, encoding="cp1252", write_through=True)
+    with pytest.raises(UnicodeEncodeError):
+        console.write("🏃 View run")  # the failure we are guarding against
+    console = io.TextIOWrapper(io.BytesIO(), encoding="cp1252", write_through=True)
+    monkeypatch.setattr(sys, "stdout", console)
+    cli.force_utf8()
+    sys.stdout.write("🏃 View run")  # must not raise now

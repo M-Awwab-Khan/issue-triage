@@ -1,35 +1,56 @@
-"""Phase 1 baseline training entry point (scaffold).
+"""Phase 1 baselines: fit on each fold's training set, score the validation fold, log to MLflow.
 
-Flow per training-window start: load -> split (YOU write `splits.make_time_split`) -> fit ->
-evaluate -> log to MLflow. Only the first two steps exist so far; fitting and evaluation are the
-Phase 1 work (trivial baselines, TF-IDF + logistic regression, LightGBM), written step by step.
+Flow, for every training start x fold x model:
+    split (make_time_split) -> fit on the training rows -> predict the validation rows -> metrics.
+Then, per training start x model, all four folds are POOLED into one larger validation set
+(about 10k issues) for model selection, because a single fold has only about 50 documentation
+issues and its per-class numbers are very noisy.
+
+THE TEST PERIOD IS NEVER USED HERE. `split.test` is deliberately not touched: the test set is
+scored once, for the chosen configuration, after model selection on the folds.
 """
 
 from __future__ import annotations
 
+import json
+from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
+import mlflow
+import numpy as np
 import pandas as pd
 
-from triage.train.config import load_config
+from triage.eval.metrics import Evaluation, evaluate
+from triage.models.baselines import MODELS
+from triage.train.config import BaselineConfig, load_config
 from triage.train.data import describe_windows, load_task_frame
 from triage.train.splits import make_time_split
 from triage.train.tracking import tracked_run
 
 
-def dry_run(config_path: Path) -> pd.DataFrame:
-    """Class counts per window for the configured ablation. Reads data, logs nothing."""
-    cfg = load_config(config_path)
-    df, _ = load_task_frame(cfg)
-    return describe_windows(df, cfg)
+@dataclass(frozen=True)
+class FoldPrediction:
+    model: str
+    train_start: str
+    fold: str  # validation block, e.g. "2023-01-01..2023-07-01"
+    n_train: int
+    y_true: np.ndarray
+    y_pred: np.ndarray
+    groups: np.ndarray  # ISO week of each validation issue, resampled as a unit by the bootstrap
 
 
-def run(config_path: Path) -> None:
-    """One run per (training start, fold). The test period is NOT touched here: it is scored once,
-    for the chosen configuration, after model selection on the folds."""
-    cfg = load_config(config_path)
-    df, mapping = load_task_frame(cfg)
+def week_groups(created_at: pd.Series) -> np.ndarray:
+    """ISO year-week label per issue. Issues in one week are not independent (releases bring
+    bursts of similar reports), so the bootstrap resamples whole weeks."""
+    return np.asarray(created_at.dt.strftime("%G-W%V").to_numpy())
+
+
+def predict_folds(df: pd.DataFrame, cfg: BaselineConfig) -> list[FoldPrediction]:
+    """Fit every configured model on each fold's training rows and predict that fold's validation
+    rows. Pure (no MLflow, no I/O). Never reads the test period."""
     w = cfg.window
+    out: list[FoldPrediction] = []
     for start in w.train_starts:
         for fold in w.folds:
             split = make_time_split(
@@ -40,16 +61,114 @@ def run(config_path: Path) -> None:
                 test_start=w.test_start,
                 test_end=w.test_end,
             )
-            with tracked_run(
-                cfg,
-                run_name=f"train-from-{start}-fold-{fold.val_start}",
-                extra_params={
-                    "train_start": str(start),
-                    "fold_val_start": str(fold.val_start),
-                    "n_train": len(split.train),
-                },
-                mapping_version=mapping.version,
-            ):
-                # Next Phase 1 steps: fit the baselines on split.train, evaluate on split.val, log
-                # metrics and the confusion matrix.
-                raise NotImplementedError("fit and evaluate are the next Phase 1 steps")
+            for name in cfg.models:
+                model = MODELS[name]().fit(split.train)
+                out.append(
+                    FoldPrediction(
+                        model=name,
+                        train_start=str(start),
+                        fold=f"{fold.val_start}..{fold.val_end}",
+                        n_train=len(split.train),
+                        y_true=split.val["type"].to_numpy(),
+                        y_pred=model.predict(split.val),
+                        groups=week_groups(split.val["created_at"]),
+                    )
+                )
+    return out
+
+
+def pool(preds: list[FoldPrediction]) -> FoldPrediction:
+    """Concatenate the folds of one (model, train start) into a single evaluation set."""
+    first = preds[0]
+    return FoldPrediction(
+        model=first.model,
+        train_start=first.train_start,
+        fold="pooled",
+        n_train=0,
+        y_true=np.concatenate([p.y_true for p in preds]),
+        y_pred=np.concatenate([p.y_pred for p in preds]),
+        groups=np.concatenate([p.groups for p in preds]),
+    )
+
+
+def score(p: FoldPrediction, classes: list[str], cfg: BaselineConfig) -> Evaluation:
+    return evaluate(
+        p.y_true,
+        p.y_pred,
+        classes,
+        groups=p.groups,
+        n_boot=cfg.evaluation.n_boot,
+        ci_level=cfg.evaluation.ci_level,
+        seed=cfg.seed,
+    )
+
+
+def log_evaluation(ev: Evaluation) -> None:
+    """Metrics, per-class table and confusion matrix for the active MLflow run."""
+    mlflow.log_metrics(ev.to_metrics("val_"))
+    conf = pd.DataFrame(ev.confusion, index=list(ev.classes), columns=list(ev.classes))
+    mlflow.log_text(conf.to_csv(), "confusion_matrix.csv")  # rows = true, columns = predicted
+    mlflow.log_text(ev.per_class.round(4).to_csv(), "per_class.csv")
+
+
+def dry_run(config_path: Path) -> pd.DataFrame:
+    """Class counts per window for the configured ablation. Reads data, logs nothing."""
+    cfg = load_config(config_path)
+    df, _ = load_task_frame(cfg)
+    return describe_windows(df, cfg)
+
+
+def run(
+    config_path: Path, results_path: Path | None = None, tracking_uri: str | None = None
+) -> list[dict[str, Any]]:
+    """Run all configured baselines and log them. Returns one summary row per MLflow run."""
+    cfg = load_config(config_path)
+    df, mapping = load_task_frame(cfg)
+    classes = sorted(df["type"].unique())
+    preds = predict_folds(df, cfg)
+
+    rows: list[dict[str, Any]] = []
+    groups: dict[tuple[str, str], list[FoldPrediction]] = {}
+    for p in preds:
+        groups.setdefault((p.model, p.train_start), []).append(p)
+    to_log = [(p, False) for p in preds] + [(pool(g), True) for g in groups.values()]
+
+    for p, pooled in to_log:
+        ev = score(p, classes, cfg)
+        run_name = f"{p.model}-from-{p.train_start}-{'pooled' if pooled else p.fold}"
+        with tracked_run(
+            cfg,
+            run_name=run_name,
+            extra_params={
+                "model": p.model,
+                "train_start": p.train_start,
+                "fold": p.fold,
+                "n_train": p.n_train,
+                "n_val": len(p.y_true),
+            },
+            mapping_version=mapping.version,
+            tracking_uri=tracking_uri,
+        ) as active:
+            log_evaluation(ev)
+            rows.append(
+                {
+                    "run_id": active.info.run_id,
+                    "model": p.model,
+                    "train_start": p.train_start,
+                    "fold": p.fold,
+                    "n_val": len(p.y_true),
+                    "macro_f1": ev.macro_f1,
+                    "macro_f1_ci": [ev.ci["macro_f1"].low, ev.ci["macro_f1"].high],
+                    "accuracy": ev.accuracy,
+                    "per_class_f1": dict(
+                        zip(classes, map(float, ev.per_class["f1"].to_numpy()), strict=True)
+                    ),
+                    "per_class_f1_ci": {
+                        c: [ev.ci[f"f1_{c}"].low, ev.ci[f"f1_{c}"].high] for c in classes
+                    },
+                }
+            )
+    if results_path is not None:
+        results_path.parent.mkdir(parents=True, exist_ok=True)
+        results_path.write_text(json.dumps(rows, indent=1), encoding="utf-8")
+    return rows

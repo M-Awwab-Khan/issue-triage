@@ -5,11 +5,37 @@ from __future__ import annotations
 import argparse
 import sys
 from pathlib import Path
+from typing import Any
 
 from triage.train import baseline
 
 
+def force_utf8() -> None:
+    """MLflow prints an emoji when a run ends, and the Windows console (cp1252) cannot encode it,
+    which crashed a run. Make stdout and stderr UTF-8 (replacing anything unencodable)."""
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if reconfigure is not None:
+            reconfigure(encoding="utf-8", errors="replace")
+
+
+def summary(rows: list[dict[str, Any]]) -> str:
+    """Pooled validation results, one line per (model, training start)."""
+    lines = []
+    for r in rows:
+        if r["fold"] != "pooled":
+            continue
+        lo, hi = r["macro_f1_ci"]
+        f1 = " ".join(f"{c[:4]}={v:.2f}" for c, v in r["per_class_f1"].items())
+        lines.append(
+            f"{r['model']:9s} from {r['train_start']}  macro-F1 {r['macro_f1']:.3f} "
+            f"[{lo:.3f}, {hi:.3f}]  accuracy {r['accuracy']:.3f}  F1: {f1}"
+        )
+    return "\n".join(lines)
+
+
 def main(argv: list[str] | None = None) -> int:
+    force_utf8()
     parser = argparse.ArgumentParser(prog="triage")
     sub = parser.add_subparsers(dest="command", required=True)
     train = sub.add_parser("train", help="train a model")
@@ -28,7 +54,9 @@ def main(argv: list[str] | None = None) -> int:
             print(baseline.dry_run(args.config).to_string(index=False))
             return 0
         try:
-            baseline.run(args.config)
+            out = Path("data/interim/baseline_results.json")
+            rows = baseline.run(args.config, results_path=out)
+            print(summary(rows))
         except NotImplementedError as e:
             print(f"not implemented yet: {e}", file=sys.stderr)
             return 2
