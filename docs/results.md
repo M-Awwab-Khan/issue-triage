@@ -117,4 +117,5 @@ Format:
 - Dataset hashes (DVC md5, `dvc.lock`): raw `data/raw/issues.parquet` 4ee7520a0f784a3d5ad55be30649f2aa (44125305 bytes, 64,807 issues); cleaned `data/processed/issues.parquet` c80acc882df3a094a553d780971b8cf6 (48747028 bytes, 64,806 rows); report.json 6ec0aee87b1d9082840b6eac11af003f. These supersede the sha256 recorded in the cleaned-layer entry.
 - Reproducibility checks: forcing `dvc repro -f export_raw` re-exported the raw layer from Postgres to the identical md5, and `dvc status` then reported up to date. The cleaned Parquet built from the raw file has the same sha256 as the one built straight from Postgres (6ef2dee5362903be9d158fca9a4e0c384e91e17667519295ce5f389703e8a1fa).
 - Commit: see PR · MLflow run: n/a
-- Notes: remote is a local folder, see decisions.md. Not verified here: a restore on a second machine (done separately before merging, see PR).
+- Restore check: a fresh `git clone` of the branch had no `data/`; after pointing it at the remote, `dvc pull` fetched all 3 files, their md5s matched `dvc.lock`, and `dvc status` reported up to date. Same machine and same local-folder remote, so this does not test a different machine or a cloud remote.
+- Notes: remote is a local folder, see decisions.md.
