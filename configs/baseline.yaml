@@ -1,0 +1,21 @@
+# Phase 1 baseline experiment. One MLflow run per `train_starts` entry (training-window ablation),
+# all evaluated on the same validation and test periods so the numbers are comparable.
+#
+# PROPOSED window values: confirm them in docs/decisions.md before reporting any result.
+# Rationale: validation and test are recent and fixed; test spans about 14 months so the small
+# classes (enhancement, documentation) have a few dozen examples at least (see docs/results.md).
+experiment: issue-triage/phase1-baseline
+seed: 42
+task: type # exactly one type label; `none` is not a class (docs/decisions.md, untyped issues)
+
+dataset:
+  processed: data/processed/issues.parquet
+  mapping: configs/label_mapping.yaml
+  lock: dvc.lock # the dataset hashes logged with every run are read from here
+
+window:
+  train_starts: [2016-01-01, 2019-01-01, 2022-01-01] # ablation, one run each
+  val_start: 2025-04-01
+  val_end: 2025-10-01 # exclusive
+  test_start: 2025-10-01
+  test_end: null # null = up to the latest issue whose labels have settled

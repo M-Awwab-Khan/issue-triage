@@ -152,3 +152,10 @@ Format:
 - The 6,585 that never got a type: 52.6% completed, 28.3% not planned, 12.1% open, 6.8% duplicate; 67.1% were closed within 1 day; only 4.4% have zero comments.
 - Dataset: DVC hashes in the duplicate-correction entry · Commit: see PR · MLflow run: n/a
 - Notes: most untyped issues are not forgotten labels. They are issues maintainers closed quickly (not planned, duplicate, archived old-version reports) without needing a type, so hand-labeling them would assign types the maintainers never judged. About a quarter did get a type later (about 2,400 issues), which is recoverable for free by reading labels later for old training rows. The 2023-2024 peak looks like a labeling backlog that was partly filled in afterwards. `archived` is the repository's label for old-version issues; its exact policy was not checked.
+
+## 2026-12-13 · Phase 1 planning · class counts per window (type task, proposed windows)
+- Method: `triage train baseline --dry-run` (planning counts only, not a result): settled issues with exactly one type, purge gap applied (training issues need their label cutoff on or before the validation start). Proposed windows: val 2025-04-01 to 2025-10-01, test 2025-10-01 to the latest settled issue.
+- Training window, issues (bug / discussion / documentation / enhancement): from 2016-01-01: 36,442 (30,430 / 2,298 / 709 / 3,005); from 2019-01-01: 29,151 (25,117 / 1,761 / 635 / 1,638); from 2022-01-01: 17,443 (15,156 / 1,146 / 439 / 702).
+- Validation (same for every training window): 1,896 (bug 1,705, discussion 122, documentation 25, enhancement 44). Test: 4,643 (bug 4,305, discussion 196, documentation 51, enhancement 91).
+- Dataset: DVC hashes in the duplicate-correction entry · Commit: see PR · MLflow run: n/a
+- Notes: starting in 2022 instead of 2016 halves the training set (17.4k vs 36.4k) and cuts enhancement 4.3x (702 vs 3,005), because enhancement was far more common before feature requests moved to the proposals repo, so the old data is also a different distribution. The proposed validation period is too small for the minority classes (see decisions.md). Counts exclude issues without exactly one type.

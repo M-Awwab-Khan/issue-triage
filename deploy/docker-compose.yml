@@ -17,5 +17,26 @@ services:
       timeout: 3s
       retries: 10
 
+  # Experiment tracking. SQLite backend + artifacts on a volume for Phase 1; moves to Postgres
+  # when the stack is deployed (Phase 6). Artifacts are served through the server (HTTP), so
+  # clients need no access to the volume.
+  mlflow:
+    build:
+      context: ./mlflow
+    command: >
+      mlflow server --host 0.0.0.0 --port 5000
+      --backend-store-uri sqlite:////mlflow/mlflow.db
+      --artifacts-destination /mlflow/artifacts --serve-artifacts
+    ports:
+      - "127.0.0.1:5000:5000" # localhost only
+    volumes:
+      - mlflowdata:/mlflow
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:5000/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
 volumes:
   pgdata:
+  mlflowdata:
