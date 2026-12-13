@@ -148,6 +148,7 @@ def sync_repo(
                 with conn.cursor() as cur:
                     cur.executemany(UPSERT, [to_row(repo, n) for n in nodes])
                 conn.execute(WATERMARK, (repo, datetime.fromisoformat(nodes[-1]["updatedAt"])))
+            conn.commit()  # make the page durable: outside autocommit, transaction() is a savepoint
             total += len(nodes)
         pages += 1
         if not data["pageInfo"]["hasNextPage"]:
@@ -164,7 +165,7 @@ def main() -> None:
     parser.add_argument("--page-size", type=int, default=25)
     args = parser.parse_args()
     load_dotenv()
-    with psycopg.connect(os.environ["DATABASE_URL"]) as conn:
+    with psycopg.connect(os.environ["DATABASE_URL"], autocommit=True) as conn:
         ensure_schema(conn)
         n = sync_repo(
             GitHubClient(),

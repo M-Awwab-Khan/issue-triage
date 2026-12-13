@@ -117,3 +117,28 @@ def test_sync_is_incremental_and_idempotent(conn: psycopg.Connection[Any]) -> No
     count = conn.execute("SELECT count(*) FROM raw_issues WHERE repo = 'test/repo'").fetchone()
     assert count is not None and count[0] == 3
     assert sync.get_watermark(conn, "test/repo") == datetime(2026, 1, 4, tzinfo=UTC)
+
+
+@pytest.mark.integration
+def test_each_page_is_committed_and_visible_to_other_connections(
+    conn: psycopg.Connection[Any],
+) -> None:
+    """A crash after page 1 must keep page 1: read through a second connection, not the writer."""
+
+    class DiesOnSecondPage(FakeClient):
+        def graphql(self, query: str, variables: dict[str, Any] | None = None) -> dict[str, Any]:
+            if self.i == 1 and "node(id" not in query:
+                raise RuntimeError("simulated crash")
+            return super().graphql(query, variables)
+
+    client = DiesOnSecondPage(
+        [[node(1, "2026-01-02T00:00:00Z")], [node(2, "2026-01-03T00:00:00Z")]]
+    )
+    with pytest.raises(RuntimeError):
+        sync.sync_repo(client, conn, "test/repo")
+    other = psycopg.connect(os.environ["DATABASE_URL"])
+    with other:
+        rows = other.execute("SELECT number FROM raw_issues WHERE repo = 'test/repo'").fetchall()
+        mark = sync.get_watermark(other, "test/repo")
+    assert rows == [(1,)]
+    assert mark == datetime(2026, 1, 2, tzinfo=UTC)
