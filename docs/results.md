@@ -97,3 +97,9 @@ Format:
 - Results (events | distinct actors | top-1 share | top-3 share): 2024-Q1 138|8|36%|87%; Q2 112|11|57%|87%; Q3 145|8|62%|84%; Q4 121|13|60%|75%; 2025-Q1 128|11|79%|87%; Q2 139|8|45%|80%; Q3 129|12|56%|82%; Q4 126|15|45%|68%; 2026-Q1 108|10|31%|66%; Q2 132|12|35%|76%; Q3 117|8|56%|83%; Q4 125|8|55%|91%. AThousandShips is the top labeler in 10 of 12 quarters (matheusmdx in 2026-Q2, Calinou in 2024-Q1).
 - Dataset: none · Commit: see PR · MLflow run: n/a
 - Notes: concentration is long-standing, not a recent artifact, but 8-15 different people label each quarter. Small sample (about 110-145 events per quarter).
+
+## 2026-12-13 · Phase 0 · godot raw backfill complete (raw layer)
+- Metric: 64,807 issues stored in `raw_issues` (open 13,498, closed 51,309), created 2014-02-09 to 2026-12-13; 287,371 timeline events (label add/remove, marked-as-duplicate, closed, reopened); 0 issues with a truncated timeline; 829 closed with stateReason DUPLICATE. Table size 138 MB.
+- Check: equals GitHub's `repository.issues.totalCount` (all 64,807 / open 13,498 / closed 51,309) at the time of the check, and the duplicate count equals the search count (829). The search API read 64,800 / 13,494 / 51,306 a few hours earlier because its index lags; use `totalCount` for reconciliation.
+- Dataset: raw Postgres layer, not yet a DVC snapshot (no hash) · Commit: see PR · MLflow run: n/a
+- Notes: `body` is the current body, not the original (possible post-creation edits). Comments are not stored yet. Pull requests are excluded by the issues connection. The run was interrupted once by system memory pressure and resumed from the saved watermark with no data loss; an earlier first attempt lost about 19 minutes because commits were not durable (fixed, see PR #4).
