@@ -23,6 +23,13 @@ dev = [
     "types-pyyaml",
     "dvc>=3.67.1",
 ]
+eda = [
+    "ipykernel>=7.4.0",
+    "langdetect>=1.0.9",
+    "matplotlib>=3.11.2",
+    "nbclient>=0.11.0",
+    "nbformat>=5.11.1",
+]
 
 [build-system]
 requires = ["hatchling"]
@@ -47,8 +54,8 @@ strict = true
 plugins = ["pandera.mypy"]
 
 [[tool.mypy.overrides]]
-module = ["pyarrow", "pyarrow.*"]
-ignore_missing_imports = true  # pyarrow ships no type stubs
+module = ["pyarrow", "pyarrow.*", "langdetect", "langdetect.*"]
+ignore_missing_imports = true  # no type stubs shipped
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
