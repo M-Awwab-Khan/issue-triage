@@ -1,0 +1,458 @@
+# Issue Triage: project plan and reference
+
+The single reference for this project. Read it before starting any phase, and update it when a decision changes. Results go in [results.md](results.md) and decisions in [decisions.md](decisions.md); this file says what to build and how to judge it.
+
+Written 2026-12-13.
+
+---
+
+## 1. Why this project exists
+
+Job applications in December 2026 for AI/ML engineer roles kept asking for things Awwab had studied but couldn't point to in his own work. This project is designed to close those gaps in one coherent system, going from raw data all the way to monitored production.
+
+| Gap from the postings | Where this project covers it |
+|---|---|
+| Trained classification, NER, summarization models | Phases 1, 2, 3 |
+| Fine-tuning with defensible numbers (LoRA, before/after metrics) | Phase 2 |
+| Reranking in a RAG pipeline | Phases 3, 4 |
+| Experiment tracking and LLMOps tools (MLflow, LangSmith/Langfuse, W&B) | Phases 1, 2, 5, 7 |
+| Monitoring beyond logs: dashboards, alerts, owned cost/latency/quality metrics | Phases 7, 8 |
+| Anomaly detection | Phase 8 |
+| A real MCP server | Phase 4 |
+| Agent evaluation and human feedback loops | Phases 5, 8 |
+| Streaming, memory and guardrails in a named project | Phase 4 |
+| Deployment, CI/CD, containers | Phase 6 |
+
+**The rule that matters most:** a line goes on the CV only when the thing is built, and every number on the CV comes from `results.md`. No claim is written ahead of the work.
+
+---
+
+## 2. What the system does
+
+An ML system that triages new GitHub issues for a large open-source repository. For each new issue it:
+
+1. **Classifies** it: type (bug, feature request, question, docs) and area/component labels.
+2. **Extracts** structured fields from free text: version, OS, component, error message (NER).
+3. **Finds duplicates** among existing issues.
+4. **Summarizes** long threads.
+5. **Drafts an answer** from the repository's own docs and past resolved issues, with citations.
+
+It runs in two modes:
+
+- **Shadow mode** on the real target repo. It reads public issues, predicts, and stores predictions. It **never** comments, labels or writes anything on a repository it doesn't own.
+- **Active mode** only on a test repository Awwab owns, where it may label and comment, so the full loop can be demonstrated.
+
+Shadow mode is also the evaluation story: maintainers label issues days later, so every prediction eventually gets real ground truth. That is what makes live accuracy, drift and retraining measurable, which most portfolio projects can't show.
+
+### Non-goals
+
+- Not a product for maintainers to adopt (no outreach, no bot on others' repos).
+- Not a general chatbot.
+- Not training an LLM. LLMs are used through APIs or small open models; the trained models are the classifiers, NER, embeddings and reranker work.
+
+---
+
+## 3. Choosing the target repository (Phase 0 decision)
+
+Candidates: `microsoft/vscode`, `kubernetes/kubernetes`, `pytorch/pytorch`, `facebook/react`, `home-assistant/core`.
+
+Pick by these criteria, and write the choice in `decisions.md`:
+
+| Criterion | Why |
+|---|---|
+| High volume: 20+ new issues a day | Enough live data for monitoring and anomaly detection |
+| Stable, consistent label taxonomy over the last 2–3 years | Time-based splits stay meaningful |
+| Labels mostly applied by **humans** | Bot-applied labels poison the ground truth (see pitfalls) |
+| Issue templates with fields (version, OS) | Free silver labels for NER (Phase 3) |
+| Explicit duplicate marking (a `duplicate` label or "Duplicate of #N") | Training and evaluation pairs for duplicate detection |
+| Public docs repository | The RAG corpus (Phase 4) |
+
+**Check before committing:** VS Code already runs its own ML triage bot, and Kubernetes labels arrive through Prow commands (a bot applies a human's `/kind bug`). For each candidate, pull label events from the timeline API and measure what share of labels came from bots versus humans, and whether bot labels were later corrected. Prefer a repo where you can separate the two.
+
+---
+
+## 4. Architecture
+
+```
+                 GitHub (target repo, shadow)        GitHub (own test repo, active)
+                          │ webhooks / polling                 ▲ labels, comments
+                          ▼                                    │
+   ┌───────────────── ingest worker ──────────────────┐        │
+   │ fetch issue + timeline → validate → Postgres raw │        │
+   └──────────────────────────┬───────────────────────┘        │
+                              ▼                                │
+                    queue (Redis) ──► triage worker ───────────┤
+                                       │  classify (ONNX)      │
+                                       │  extract (NER)        │
+                                       │  duplicates: embed → pgvector → rerank
+                                       │  summarize / draft answer (LLM + RAG agent)
+                                       ▼
+                     Postgres + pgvector: issues, predictions, embeddings,
+                     feedback, delayed labels, model + prompt versions
+                              │
+         ┌────────────────────┼─────────────────────────┐
+         ▼                    ▼                         ▼
+   FastAPI (REST + SSE)   MCP server (same tools)   feedback UI (approve/correct)
+         │
+   OpenTelemetry ─► Collector ─► Tempo/Jaeger (traces), Prometheus (metrics), Loki (logs)
+   Langfuse (LLM traces, prompts, cost)            Grafana (dashboards + alerts)
+
+   Offline: DVC datasets · MLflow (runs, registry) · eval suites in CI · scheduled retraining
+```
+
+---
+
+## 5. Stack
+
+Defaults, chosen to match what postings ask for and what runs on a laptop with no GPU. Change any of them through `decisions.md`.
+
+| Concern | Default | Notes |
+|---|---|---|
+| Language | Python 3.12, `uv` for environments and lockfile | |
+| Data | GitHub GraphQL + REST (timeline events), Postgres (raw JSONB + tables), Parquet snapshots | |
+| Data versioning | DVC, remote on S3-compatible storage (DigitalOcean Spaces, Oracle Object Storage, Cloudflare R2) or local | |
+| Validation | Pandera | |
+| Classical ML | scikit-learn, LightGBM | |
+| Deep learning | PyTorch, Hugging Face Transformers, PEFT (LoRA), sentence-transformers | |
+| GPU | Kaggle notebooks (free T4/P100, about 30 h/week) or Colab | Train there, log to MLflow, pull artifacts back |
+| Experiment tracking | MLflow (tracking + model registry), self-hosted | Optionally W&B for training curves |
+| Serving models | ONNX Runtime, int8 quantization | CPU inference |
+| Vector search | pgvector, plus Postgres full-text search for hybrid retrieval | |
+| Reranker | cross-encoder, e.g. `BAAI/bge-reranker-base` | |
+| LLM | Gemini or Groq API (free tiers), behind one interface so the provider can change | |
+| Agent | LangGraph, Postgres checkpointer for memory | |
+| MCP | official MCP Python SDK (FastMCP) | |
+| API | FastAPI, Server-Sent Events for streaming | |
+| Queue and workers | Redis + a worker library (arq or RQ) | |
+| Annotation | Label Studio (self-hosted) for gold sets | |
+| Orchestration | Prefect, or scheduled GitHub Actions | |
+| Observability | OpenTelemetry SDK + Collector, Prometheus, Grafana, Tempo or Jaeger, Loki, Langfuse | |
+| Drift | Evidently | |
+| Containers and CI/CD | Docker, Docker Compose, GitHub Actions, GHCR | k3s optional later |
+| Hosting | One VPS (DigitalOcean, Oracle Cloud free tier, Hetzner), about 4 GB RAM | Grafana Cloud free tier if RAM is tight |
+| Quality | ruff, mypy or pyright, pytest | |
+
+---
+
+## 6. Suggested repository layout
+
+```
+issue-triage/
+  AGENTS.md  CLAUDE.md  README.md
+  docs/        PLAN.md  results.md  decisions.md  model-cards/  diagrams/
+  configs/     one YAML per experiment and service
+  data/        DVC-tracked (raw/, interim/, processed/); never committed to git
+  notebooks/   EDA and error analysis only; logic lives in src/
+  src/triage/
+    ingest/    GitHub client, incremental sync, timeline/label events
+    data/      schemas, cleaning, label mapping, splits
+    features/  text normalization, template parsing
+    models/    baseline, transformer, ner, embeddings, reranker
+    train/     training entry points (CLI)
+    eval/      metrics, golden sets, LLM judge, reports
+    rag/       chunking, indexing, hybrid search
+    agent/     LangGraph graph, tools, guardrails, memory
+    mcp/       MCP server
+    serve/     FastAPI app, workers, GitHub App webhook
+    monitor/   delayed-label join, drift, anomaly detection, alerts
+    obs/       OpenTelemetry setup, metrics definitions
+  tests/       unit, integration, eval (marked so CI can gate on them)
+  deploy/      docker compose files, grafana dashboards (JSON), prometheus rules, otel collector config
+  .github/workflows/
+```
+
+---
+
+## 7. Phases
+
+Each phase ends with something that runs and can be demonstrated. Record numbers in `results.md` at the end of every phase.
+
+If time runs short, the minimum path that still tells the whole story is **0 → 1 → 2 → 6 → 7**, then 8.
+
+### Phase 0: Data
+
+**Goal:** a clean, versioned, validated dataset, and the facts about it that shape every later decision.
+
+Tasks:
+- GitHub client with authentication, rate-limit handling (back off on 403/429 and respect the reset headers), and incremental sync by `updated_at`.
+- For each issue store: title, body, author association, created/closed times, state, labels **and the timeline of label events (who added which label, when)**, comments, linked duplicates.
+- Raw JSON into Postgres; cleaned tables; Parquet snapshots tracked by DVC.
+- Pandera schemas, run on every load.
+- **Label mapping:** collapse the repo's raw labels into a stable target set (for example 4 types + top 15–25 areas, the rest as "other"). Keep the mapping in a versioned file. Labels get renamed over time; map the old names.
+- **Ground truth rule:** the label for an issue is its human-applied label as of N days after creation (choose N from the label-latency analysis below). Exclude or flag bot-applied labels.
+- EDA notebook answering:
+  - class balance per target;
+  - **label latency:** how long after creation each label appears (median, p90). This sets the delay for live evaluation in Phase 8;
+  - how often labels change after first being set;
+  - body length, template usage, code blocks, non-English share;
+  - daily issue volume, weekly seasonality, spikes around releases;
+  - how many duplicates are marked, and how.
+
+Done when: `dvc repro` rebuilds the dataset from raw; schemas pass; the EDA answers are in `results.md`; target repo and label mapping are in `decisions.md`.
+
+Pitfalls:
+- **Leakage:** features may use only what existed **at creation time**: title, body, author association. Never later comments, labels, assignees, close state, or edited bodies (use the original body if available, or note the limitation).
+- Bot accounts: filter by `[bot]` suffix and known bot logins, both as issue authors and as label actors.
+- Pull requests come back from the issues API too; drop them.
+
+### Phase 1: Classical baseline
+
+**Goal:** honest baselines that every later model must beat.
+
+Tasks:
+- **Time-based split:** train on the oldest issues, validate on the next period, test on the most recent (for example train ≤ month M, val M+1–M+2, test M+3–M+4). Never a random split: random splits leak future vocabulary and overstate accuracy.
+- Trivial baselines: majority class, and keyword rules.
+- TF-IDF (word + character n-grams) with logistic regression; LightGBM on TF-IDF + simple features.
+- Type: multi-class. Areas: multi-label (one-vs-rest), reported as micro/macro-F1 and precision@k.
+- Class imbalance: class weights; compare with and without.
+- Every run in MLflow: params, metrics, confusion matrix, the dataset's DVC hash, git commit.
+- A training CLI (`triage train baseline --config configs/baseline.yaml`).
+
+Metrics: macro-F1 (primary), per-class precision/recall, PR curves, precision@k for areas.
+
+Done when: test-set numbers are in `results.md` with the MLflow run IDs, and the error analysis notes the top confusions.
+
+### Phase 2: Deep learning and fine-tuning
+
+**Goal:** a fine-tuned transformer classifier that beats the baseline, with numbers you can defend in detail.
+
+Tasks:
+- Models to compare: DistilBERT or ModernBERT-base, and DeBERTa-v3-small. Input: title + body, truncated (try head+tail truncation for long bodies).
+- **Write one training loop yourself in plain PyTorch** (data loader, loss, optimizer, scheduler, evaluation, early stopping, checkpointing) before using the HF `Trainer`. Interviews ask about this.
+- **Full fine-tuning vs LoRA (PEFT):** compare macro-F1, trainable parameters, training time, GPU memory, and adapter size. Try LoRA rank 8/16/32.
+- Imbalance: weighted cross-entropy or focal loss; for multi-label, BCE with per-label thresholds tuned on validation.
+- **Calibration:** reliability diagram, ECE, temperature scaling. The product uses calibrated confidence to decide when to auto-label and when to abstain ("auto-label only where precision ≥ 0.9 on validation"). Report coverage at that precision.
+- Error analysis: 100 test errors read by hand, grouped by cause (ambiguous issue, wrong ground truth, truncated text, non-English…).
+- Export to ONNX, int8 dynamic quantization; compare F1 and CPU latency (p50/p95, batch 1 and batch 16) before and after.
+- Register the model in the MLflow registry with a model card (`docs/model-cards/`): data, metrics, limits, intended use.
+
+Done when: the transformer beats the Phase 1 baseline on the same test split (or `results.md` explains plainly why it doesn't), the full-vs-LoRA table is filled in, and the quantized ONNX model runs on CPU within the latency budget (target p95 < 100 ms per issue).
+
+### Phase 3: NLP extras: duplicates, summarization, NER
+
+**Duplicate detection (retrieval + reranking):**
+- Pairs from duplicate links; negatives from same-area non-duplicates (hard negatives) and random issues.
+- Bi-encoder (`bge-small` or `all-MiniLM`) embeddings into pgvector; retrieve top-50.
+- Cross-encoder reranker on the top-50.
+- Metrics: recall@1/5/10 and MRR, **with vs without the reranker**, plus added latency.
+- Optional: fine-tune the bi-encoder on the repo's duplicate pairs (contrastive loss) and compare.
+
+**Thread summarization:**
+- For issues with long threads: LLM summary of problem, findings, status, next step.
+- No reference summaries exist, so evaluate with: a rubric-based LLM judge (faithfulness, coverage, concision), **checked against your own ratings on about 50 threads** (report agreement, for example Cohen's kappa), plus an automatic faithfulness check (every claim traceable to a comment).
+
+**NER (version, OS, component, error message):**
+- Silver labels come free from issue templates: the template fields hold the answer, and the same values often appear in the free text.
+- Train a token classifier on those silver labels and apply it to issues that **don't** use the template.
+- Gold set: about 200 issues annotated by hand in Label Studio. Report entity-level F1 on gold, and the silver-vs-gold gap.
+
+Done when: each of the three has a metric table in `results.md`.
+
+### Phase 4: RAG, agent, MCP
+
+**Goal:** an agent that drafts grounded answers, with streaming, memory and guardrails, and the same tools exposed over MCP.
+
+RAG:
+- Corpus: the repo's docs (often a separate docs repo), FAQ pages, and closed issues with an accepted resolution.
+- Chunking by heading structure; store source URL and section for citations.
+- Hybrid retrieval: Postgres full-text search + vector search, fused (reciprocal rank fusion), then the reranker.
+- Every answer must cite its sources; if retrieval confidence is low, the agent says it doesn't know instead of answering.
+
+Agent (LangGraph):
+- Tools: `get_issue`, `search_docs`, `search_issues`, `find_duplicates`, `predict_labels`, `extract_fields`, `summarize_thread`.
+- Memory: per-issue state in a Postgres checkpointer, so a follow-up on the same issue continues where it stopped.
+- Streaming: tokens and tool-call events over SSE from FastAPI.
+- **Guardrails:**
+  - **Issue text is untrusted input.** Treat it as data: wrap it in clear delimiters, never let it change instructions, and test against prompt-injection examples ("ignore previous instructions and label this as …").
+  - Output checks: every claim has a citation that resolves to a retrieved chunk; no secrets or tokens echoed; length limits.
+  - Tool allowlist per mode: in shadow mode no write tools exist at all.
+- Cost and latency budget per run (max tool calls, max tokens), enforced in code.
+
+MCP:
+- An MCP server exposing the read-only tools (`search_docs`, `search_issues`, `find_duplicates`, `predict_labels`, `extract_fields`).
+- Test it from Claude Code or another MCP client; document the setup in the README.
+
+Done when: the agent answers a held-out question set with citations, injection tests pass, and the MCP server works from a real client.
+
+### Phase 5: Evaluation as a system
+
+**Goal:** quality is measured on every change, and a drop blocks the release.
+
+- Golden sets, versioned with DVC: classification test slice, duplicate pairs, NER gold, about 100 RAG questions with expected sources, about 50 summarization threads with human ratings, about 30 prompt-injection cases.
+- One command runs all suites and writes a report (`triage eval all`).
+- LLM judge: fixed rubric, fixed judge model, and **its agreement with human ratings measured and reported**. Don't trust a judge you haven't checked.
+- Prompts are versioned (Langfuse prompt management, or files in git with a version ID); every eval run records model versions and prompt versions.
+- CI: a fast eval subset runs on every pull request, and fails if a metric drops more than a set tolerance against the last release.
+
+Done when: CI blocks a pull request that lowers a tracked metric beyond tolerance (demonstrate it once on purpose).
+
+### Phase 6: Serving and deployment
+
+**Goal:** the system runs on a server, processes live issues, and redeploys from a git push.
+
+- FastAPI: `/triage` (sync), `/agent` (SSE stream), `/health`, `/metrics`.
+- Workers pull jobs from Redis; webhook handler only verifies and enqueues.
+- **GitHub App with least privilege:** read-only Issues access for the target repo (or polling with a token if you can't install an App there); write access only on your test repo. Verify webhook signatures (`X-Hub-Signature-256`). Secrets only in environment variables or the server's secret store, never in git.
+- Docker images per service; Docker Compose for the whole stack (API, worker, Postgres, Redis, MLflow, observability).
+- CI/CD (GitHub Actions): lint, type check, tests, eval gate, build and push images to GHCR, deploy to the server (SSH + `docker compose pull && up -d`).
+- Rate limiting on public endpoints; request size limits.
+- Rollback: deploys pin image tags; the previous tag is one command away.
+
+Done when: a push to `main` deploys; a new issue on the target repo is triaged in shadow mode within a minute; the test repo gets labels and a comment.
+
+### Phase 7: Observability
+
+**Goal:** for any prediction, you can see what happened, how long it took, what it cost, and how quality is trending.
+
+Tracing (OpenTelemetry):
+- Auto-instrument FastAPI, HTTP clients, SQLAlchemy/psycopg, Redis.
+- Custom spans: `ingest.fetch`, `triage.classify`, `triage.extract`, `dup.embed`, `dup.search`, `dup.rerank`, `rag.retrieve`, `llm.generate`, `agent.tool.<name>`.
+- Span attributes: `model.version`, `prompt.version`, `llm.provider`, `llm.tokens.input`, `llm.tokens.output`, `llm.cost_usd`, `issue.number` (no personal data).
+- Trace context carried through the queue from webhook to worker, so one trace covers the whole path.
+- Export through the OpenTelemetry Collector to Tempo or Jaeger; Langfuse for LLM-specific traces, prompts and cost.
+
+Metrics (Prometheus):
+- `http_request_duration_seconds` (histogram), error counts by route.
+- `triage_predictions_total{target,label,model_version}`, `triage_confidence` (histogram), `triage_abstentions_total`.
+- `llm_tokens_total{provider,direction}`, `llm_cost_usd_total{provider}`, `llm_request_duration_seconds`.
+- `queue_depth`, `job_duration_seconds`, `ingest_lag_seconds` (now minus newest issue time).
+- Quality gauges from Phase 8: `live_macro_f1{target,window}`, `drift_score{feature}`.
+
+Logs: structured JSON with `trace_id`, shipped to Loki, linked from Grafana traces.
+
+Dashboards (Grafana, committed as JSON in `deploy/`): service health, model behaviour (prediction mix, confidence, abstentions), LLM cost and latency, live quality and drift.
+
+Alerts and SLOs:
+- p95 `/triage` latency > 500 ms for 10 min.
+- Error rate > 2% for 10 min.
+- LLM cost per day > budget.
+- Ingest lag > 30 min.
+- Live macro-F1 drops more than X points below the offline test score.
+- Issue-volume anomaly (Phase 8).
+- Route alerts to Discord, Slack or email.
+
+Done when: one screenshot shows a single trace from webhook to LLM call with cost attached, dashboards are populated with live data, and one alert has fired and been received (trigger it on purpose).
+
+### Phase 8: Monitoring, anomaly detection, feedback, retraining
+
+**Goal:** close the loop: know when the model degrades, notice unusual events, learn from corrections.
+
+Delayed ground truth:
+- A scheduled job joins predictions with the human labels that arrived later (using the latency window from Phase 0).
+- Rolling live metrics (7-day and 30-day macro-F1, per class), exported as Prometheus gauges and shown next to the offline test score.
+
+Drift:
+- Evidently reports comparing recent inputs with the training data: text statistics, embedding drift, prediction distribution, confidence distribution.
+- Know the difference and say it in the write-up: input drift vs prediction drift vs a measured drop in live accuracy.
+
+Anomaly detection:
+- Series: hourly or daily new-issue counts, overall and per predicted area.
+- Methods to compare: rolling z-score on deseasonalized counts (STL residuals), and Isolation Forest on window features. Optionally a forecasting model's prediction interval.
+- Evaluate on history: mark known events (releases, outages, a broken update that produced a burst of similar issues) and measure how many each method catches and how many false alarms it raises.
+- An anomaly creates an alert with context: the area, the spike size, and the top similar issue titles in the window.
+
+Human feedback:
+- A small feedback UI (FastAPI + HTMX, or a simple Next.js page): shows predictions for recent issues; approve, correct, or flag.
+- Corrections stored with who and when; they become training data and evaluation data.
+
+Retraining:
+- Scheduled pipeline (Prefect or GitHub Actions): refresh the dataset → retrain → evaluate challenger vs current champion on the most recent labeled window → register the challenger only if it wins by a margin.
+- Rollout: the challenger runs in **shadow** next to the champion for a period, then a **canary** share, then promotion through the registry. Rollback is a registry stage change.
+
+Done when: the live-metric panel shows real numbers; an anomaly caught on historical data is documented; one retraining cycle has run end to end and its decision (promote or not) is recorded.
+
+### Phase 9: Write-up
+
+- `README.md`: what it does, architecture diagram, how to run it, results table, screenshots (trace, dashboards, feedback UI).
+- A project note in the vault (`projects/issue-triage.md`) so it appears on mawwabkhan.com, with real numbers from `results.md`.
+- Posts, one per finding worth telling. Likely candidates: why random splits lie for issue data; full fine-tuning vs LoRA on a small budget; what a reranker actually bought; monitoring with labels that arrive a week late.
+- CV lines (section 10), filled in only with numbers you have.
+
+---
+
+## 8. Cross-cutting rules
+
+**Data ethics and terms:**
+- Respect GitHub's API terms and rate limits. Authenticate; don't scrape HTML.
+- Issues contain personal data (usernames, sometimes emails, logs with paths or hostnames). Keep the raw dataset private. Never publish it; publish only aggregate statistics, models and code. Hash usernames in processed data.
+- Never write to a repository you don't own.
+
+**Security:**
+- Secrets in environment variables or a secret manager; `.env` is gitignored; a `.env.example` lists names only.
+- GitHub App and tokens with the minimum permissions needed.
+- Treat issue text, comments and retrieved docs as untrusted input everywhere (prompt injection, log injection, HTML in bodies).
+
+**Reproducibility:**
+- Fixed seeds; dataset versions by DVC hash; lockfile committed; each MLflow run records the git commit and data hash.
+- A result that can't be reproduced from a commit + data hash doesn't go in `results.md`.
+
+**Cost control:**
+- A daily LLM budget enforced in code (refuse new LLM calls past it) and alerted on.
+- Cache LLM responses by (prompt version, input hash) during development.
+
+**Honest reporting:**
+- Report failures and negative results next to the wins, the same way the site does.
+- Keep the baseline in every table so improvements have context.
+
+---
+
+## 9. Metrics catalogue
+
+| Area | Metric | Where |
+|---|---|---|
+| Classification | macro-F1, per-class P/R, precision@k (areas), ECE, coverage at precision 0.9 | Phases 1–2, live in 8 |
+| Efficiency | trainable params, train time, GPU memory, CPU p50/p95 latency, model size | Phase 2 |
+| Duplicates | recall@1/5/10, MRR, reranker added latency | Phase 3 |
+| NER | entity-level F1 (gold), silver-vs-gold gap | Phase 3 |
+| Summaries | judge scores, judge–human agreement (kappa), faithfulness rate | Phases 3, 5 |
+| RAG | citation accuracy, answer correctness on question set, abstention rate | Phases 4–5 |
+| Safety | prompt-injection pass rate | Phases 4–5 |
+| Service | p95 latency, error rate, ingest lag, queue depth | Phase 7 |
+| LLM | tokens, cost per issue, cost per day, LLM latency | Phase 7 |
+| Live quality | rolling live macro-F1 vs offline, drift scores | Phase 8 |
+| Anomalies | events caught, false alarms per month | Phase 8 |
+
+---
+
+## 10. CV lines (templates; fill only from results.md)
+
+Placeholders in `[brackets]` must be replaced by real numbers before use. Delete any line whose phase isn't done.
+
+- Built an ML system that triages GitHub issues for `[repo]` in shadow mode, from ingestion and labeling through monitored deployment, processing `[N]` live issues a day
+- Fine-tuned `[model]` with LoRA for issue classification, raising macro-F1 from `[A]` (TF-IDF baseline) to `[B]` on a time-based split while training `[x]`% of the parameters
+- Added a cross-encoder reranker to duplicate retrieval, improving recall@5 from `[A]` to `[B]` at `[ms]` extra latency
+- Trained an NER model on template-derived silver labels, reaching `[F1]` entity F1 on a hand-annotated gold set
+- Exposed the triage tools as an MCP server and a LangGraph agent with streaming, memory, citation checks and prompt-injection guardrails
+- Instrumented the pipeline end to end with OpenTelemetry, Prometheus, Grafana and Langfuse, tracking p95 latency, cost per issue and live accuracy against maintainers' delayed labels
+- Detected issue-volume anomalies with STL residuals and Isolation Forest, catching `[k]` of `[n]` known incidents on historical data
+- Automated retraining with champion/challenger evaluation and shadow-then-canary rollout through the MLflow registry
+
+---
+
+## 11. Interview preparation, per phase
+
+Questions to be able to answer from your own work:
+
+- Why a time-based split, and how much did a random split overstate accuracy? (Measure it once.)
+- Full fine-tuning vs LoRA: what LoRA changes mathematically, which rank you chose and why, and what you gave up.
+- How you handled imbalance and multi-label thresholds.
+- What calibration is, how you measured it, and how the product uses it.
+- Bi-encoder vs cross-encoder: why retrieve then rerank.
+- How you validated the LLM judge.
+- How prompt injection could reach your agent here, and what stops it.
+- How you'd know the model got worse in production when labels arrive late.
+- Input drift vs concept drift, with an example from this data.
+- What one trace shows, and how you'd debug a slow request from it.
+- What you'd do differently at 100× the volume.
+
+---
+
+## 12. Glossary
+
+- **Shadow mode:** the system makes predictions on real traffic but takes no action; predictions are only stored and compared.
+- **Canary:** a new model serves a small share of traffic before full rollout.
+- **Champion/challenger:** the current production model vs a candidate; the candidate replaces it only if it wins on fresh data.
+- **Silver labels:** labels derived automatically (here, from issue templates), noisier than hand-made gold labels.
+- **Label latency:** time between an issue's creation and its human label; sets when live accuracy can be computed.
+- **ECE (expected calibration error):** the gap between predicted confidence and actual accuracy.
+- **RRF (reciprocal rank fusion):** a simple way to merge rankings from keyword and vector search.
