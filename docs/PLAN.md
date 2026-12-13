@@ -2,7 +2,7 @@
 
 The single reference for this project. Read it before starting any phase, and update it when a decision changes. Results go in [results.md](results.md) and decisions in [decisions.md](decisions.md); this file says what to build and how to judge it.
 
-Written 2026-12-13.
+Written 2026-12-13. Target repository chosen 2026-12-13: `godotengine/godot` (see [decisions.md](decisions.md)).
 
 ---
 
@@ -31,7 +31,7 @@ Job applications in December 2026 for AI/ML engineer roles kept asking for thing
 
 An ML system that triages new GitHub issues for a large open-source repository. For each new issue it:
 
-1. **Classifies** it: type (bug, feature request, question, docs) and area/component labels.
+1. **Classifies** it: type and area/component labels. On the chosen repo (godot) the type set is bug, enhancement, discussion, documentation, because feature requests live in a separate proposals repo.
 2. **Extracts** structured fields from free text: version, OS, component, error message (NER).
 3. **Finds duplicates** among existing issues.
 4. **Summarizes** long threads.
@@ -60,7 +60,7 @@ Pick by these criteria, and write the choice in `decisions.md`:
 
 | Criterion | Why |
 |---|---|
-| High volume: 20+ new issues a day | Enough live data for monitoring and anomaly detection |
+| High volume: 10+ new issues a day (relaxed from 20+ on 2026-12-13; no candidate with clean labels reached 20) | Enough live data for monitoring and anomaly detection |
 | Stable, consistent label taxonomy over the last 2–3 years | Time-based splits stay meaningful |
 | Labels mostly applied by **humans** | Bot-applied labels poison the ground truth (see pitfalls) |
 | Issue templates with fields (version, OS) | Free silver labels for NER (Phase 3) |
@@ -68,6 +68,8 @@ Pick by these criteria, and write the choice in `decisions.md`:
 | Public docs repository | The RAG corpus (Phase 4) |
 
 **Check before committing:** VS Code already runs its own ML triage bot, and Kubernetes labels arrive through Prow commands (a bot applies a human's `/kind bug`). For each candidate, pull label events from the timeline API and measure what share of labels came from bots versus humans, and whether bot labels were later corrected. Prefer a repo where you can separate the two.
+
+**Also check, before committing (added after the first candidates failed these):** (1) whether issue templates apply labels at creation (`labels:` in the template front matter), so the label is just the template the author picked; (2) whether an area/type label is recoverable from a form field in the body (compare how often the label name appears in the body against a shuffled-body baseline); (3) whether relay accounts (e.g. `rustbot`, Prow) hide human intent. Scripts: `scripts/phase0/`. Outcome and evidence: [decisions.md](decisions.md), [results.md](results.md).
 
 ---
 
@@ -179,7 +181,7 @@ Tasks:
 - Raw JSON into Postgres; cleaned tables; Parquet snapshots tracked by DVC.
 - Pandera schemas, run on every load.
 - **Label mapping:** collapse the repo's raw labels into a stable target set (for example 4 types + top 15–25 areas, the rest as "other"). Keep the mapping in a versioned file. Labels get renamed over time; map the old names.
-- **Ground truth rule:** the label for an issue is its human-applied label as of N days after creation (choose N from the label-latency analysis below). Exclude or flag bot-applied labels.
+- **Ground truth rule:** the label for an issue is its human-applied label as of N days after creation (N = 3 days provisionally, from the godot latency check; confirm with the label-latency analysis below). Exclude or flag bot-applied labels.
 - EDA notebook answering:
   - class balance per target;
   - **label latency:** how long after creation each label appears (median, p90). This sets the delay for live evaluation in Phase 8;
