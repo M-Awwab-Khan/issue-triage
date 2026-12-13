@@ -152,3 +152,29 @@ Format:
 - The 6,585 that never got a type: 52.6% completed, 28.3% not planned, 12.1% open, 6.8% duplicate; 67.1% were closed within 1 day; only 4.4% have zero comments.
 - Dataset: DVC hashes in the duplicate-correction entry · Commit: see PR · MLflow run: n/a
 - Notes: most untyped issues are not forgotten labels. They are issues maintainers closed quickly (not planned, duplicate, archived old-version reports) without needing a type, so hand-labeling them would assign types the maintainers never judged. About a quarter did get a type later (about 2,400 issues), which is recoverable for free by reading labels later for old training rows. The 2023-2024 peak looks like a labeling backlog that was partly filled in afterwards. `archived` is the repository's label for old-version issues; its exact policy was not checked.
+
+## 2026-12-13 · Phase 1 planning · class counts per window (type task, proposed windows) [SUPERSEDED by the window-tuning entry below: that validation period was too small]
+- Method: `triage train baseline --dry-run` (planning counts only, not a result): settled issues with exactly one type, purge gap applied (training issues need their label cutoff on or before the validation start). Proposed windows: val 2025-04-01 to 2025-10-01, test 2025-10-01 to the latest settled issue.
+- Training window, issues (bug / discussion / documentation / enhancement): from 2016-01-01: 36,442 (30,430 / 2,298 / 709 / 3,005); from 2019-01-01: 29,151 (25,117 / 1,761 / 635 / 1,638); from 2022-01-01: 17,443 (15,156 / 1,146 / 439 / 702).
+- Validation (same for every training window): 1,896 (bug 1,705, discussion 122, documentation 25, enhancement 44). Test: 4,643 (bug 4,305, discussion 196, documentation 51, enhancement 91).
+- Dataset: DVC hashes in the duplicate-correction entry · Commit: see PR · MLflow run: n/a
+- Notes: starting in 2022 instead of 2016 halves the training set (17.4k vs 36.4k) and cuts enhancement 4.3x (702 vs 3,005), because enhancement was far more common before feature requests moved to the proposals repo, so the old data is also a different distribution. The proposed validation period is too small for the minority classes (see decisions.md). Counts exclude issues without exactly one type.
+
+## 2026-12-13 · Phase 1 planning · window tuning (type task, planning counts, not results)
+- Method: `triage train baseline --dry-run` code path with alternative windows; settled issues with exactly one type, purge gap applied. Counts are n (bug / discussion / documentation / enhancement) unless stated.
+- A (earlier proposal) val 2025-04..2025-10: val 1,896 (1,705 / 122 / 25 / 44); test from 2025-10: 4,643 (4,305 / 196 / 51 / 91).
+- B val 2025-01..2025-07: val 2,334 (2,096 / 137 / 33 / 68); test from 2025-07: 5,611 (5,166 / 266 / 66 / 113).
+- C val 2024-07..2025-07 (12 months): val 4,655 (4,140 / 301 / 83 / 131); same test as B.
+- D val 2024-01..2025-01 (12 months): val 4,596 (3,973 / 376 / 107 / 140); test from 2025-01: 7,945 (7,262 / 403 / 99 / 181).
+- Chosen proposal (E): four 6-month expanding-window validation folds, test from 2025-01 to the latest settled issue (7,945; 7,262 / 403 / 99 / 181). Folds (documentation / enhancement / discussion, n): 2023-01..2023-07 101 / 150 / 208 (2,920); 2023-07..2024-01 76 / 107 / 248 (2,872); 2024-01..2024-07 57 / 77 / 212 (2,275); 2024-07..2025-01 50 / 63 / 164 (2,321). Pooled validation: 10,388 issues (8,875 / 832 / 284 / 397).
+- Training size at the last fold (val 2024-07..2025-01) by start: 2016: 32,709 (27,133 / 2,047 / 635 / 2,894); 2019: 25,418 (21,820 / 1,510 / 561 / 1,527); 2022: 13,710 (11,859 / 895 / 365 / 591). With a 2022 start the first fold trains on only 5,639 issues (5,018 / 230 / 132 / 259), so the training-start ablation is uneven in early folds.
+- Dataset: DVC hashes in the duplicate-correction entry · Commit: see PR · MLflow run: n/a
+- Notes: minority-class counts shrink in later folds (documentation 101 -> 50, enhancement 150 -> 63), consistent with their falling share by year. Pooling folds is for model selection only; the test period is scored once.
+
+## 2026-12-13 · Phase 1 planning · godotengine/godot-proposals survey
+- Method: GitHub search and GraphQL label listing, plus `scripts/phase0/repo_survey.py` (217 latest issues older than 30 days).
+- Size: 12,285 issues (open 6,618, closed 5,667: completed 4,679, not planned 863, duplicate 125). Created per year: 2018 9, 2019 334, 2020 1,665, 2021 1,638, 2022 1,508, 2023 1,929, 2024 1,937, 2025 1,797, 2026 so far 1,466; about 3.0 issues/day over the last 90 days (2.8/day in the survey sample).
+- Labels: 46; top: topic:editor 4,455, archived 3,346, topic:core 1,972, topic:3d 1,472, topic:gui 1,222, topic:rendering 1,186, topic:gdscript 957, usability 809, topic:2d 660, topic:animation 564. No type labels (no bug or enhancement label).
+- Provenance: bot share of label events 0% (379 events in the sample); top label appliers Calinou 195, AThousandShips 81, KoBeWi 64 (human accounts).
+- Dataset: none (not stored) · Commit: see PR · MLflow run: n/a
+- Notes: label quality, text length, cross-repo duplicate overlap and how often godot/godot issues are closed with a redirect to proposals were not measured. Decision in decisions.md.

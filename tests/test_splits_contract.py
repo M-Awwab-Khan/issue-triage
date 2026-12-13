@@ -1,0 +1,121 @@
+"""The contract `splits.make_time_split` must satisfy (see the module docstring there).
+
+These tests are xfail(strict=True) while the function is unimplemented. When you implement it they
+will pass, strict xfail turns that into a failure, and you then delete `pytestmark` below.
+"""
+
+from datetime import date
+from typing import Any
+
+import pandas as pd
+import pytest
+
+from triage.train.splits import make_time_split
+
+pytestmark = pytest.mark.xfail(
+    raises=NotImplementedError, strict=True, reason="implement make_time_split"
+)
+
+DAYS = 3  # ground-truth window used to compute cutoff_at
+BOUNDS: dict[str, Any] = {
+    "train_start": date(2024, 1, 1),
+    "val_start": date(2025, 1, 1),
+    "val_end": date(2025, 4, 1),
+    "test_start": date(2025, 4, 1),
+    "test_end": date(2025, 7, 1),
+}
+
+
+def frame(start: str = "2023-06-01", end: str = "2025-09-01") -> pd.DataFrame:
+    created = pd.date_range(start, end, freq="12h", tz="UTC")
+    return pd.DataFrame(
+        {
+            "issue_number": range(1, len(created) + 1),
+            "created_at": created,
+            "cutoff_at": created + pd.Timedelta(days=DAYS),
+            "type": ["bug"] * len(created),
+        }
+    )
+
+
+def ts(d: date) -> pd.Timestamp:
+    return pd.Timestamp(d, tz="UTC")
+
+
+def test_time_order_and_period_membership() -> None:
+    s = make_time_split(frame(), **BOUNDS)
+    assert s.train["created_at"].min() >= ts(BOUNDS["train_start"])
+    assert (
+        s.val["created_at"]
+        .between(ts(BOUNDS["val_start"]), ts(BOUNDS["val_end"]), inclusive="left")
+        .all()
+    )
+    assert (
+        s.test["created_at"]
+        .between(ts(BOUNDS["test_start"]), ts(BOUNDS["test_end"]), inclusive="left")
+        .all()
+    )
+    assert s.train["created_at"].max() < s.val["created_at"].min()
+    assert s.val["created_at"].max() < s.test["created_at"].min()
+
+
+def test_purge_gap_no_label_set_during_the_next_period() -> None:
+    s = make_time_split(frame(), **BOUNDS)
+    assert (s.train["cutoff_at"] <= ts(BOUNDS["val_start"])).all()
+    assert (s.val["cutoff_at"] <= ts(BOUNDS["test_start"])).all()
+
+
+def test_boundary_issue_belongs_to_the_later_period() -> None:
+    df = frame()
+    boundary = df.loc[df["created_at"] == ts(BOUNDS["val_start"])]
+    assert len(boundary) == 1
+    s = make_time_split(df, **BOUNDS)
+    assert boundary["issue_number"].iloc[0] in set(s.val["issue_number"])
+    assert boundary["issue_number"].iloc[0] not in set(s.train["issue_number"])
+
+
+def test_periods_are_disjoint_and_nothing_is_duplicated() -> None:
+    s = make_time_split(frame(), **BOUNDS)
+    ids = [*s.train["issue_number"], *s.val["issue_number"], *s.test["issue_number"]]
+    assert len(ids) == len(set(ids))
+
+
+def test_input_row_order_does_not_matter() -> None:
+    df = frame()
+    a = make_time_split(df, **BOUNDS)
+    b = make_time_split(df.sample(frac=1.0, random_state=0), **BOUNDS)
+    for part in ("train", "val", "test"):
+        assert sorted(getattr(a, part)["issue_number"]) == sorted(getattr(b, part)["issue_number"])
+
+
+def test_same_input_same_output() -> None:
+    df = frame()
+    a = make_time_split(df, **BOUNDS)
+    b = make_time_split(df, **BOUNDS)
+    assert a.train["issue_number"].tolist() == b.train["issue_number"].tolist()
+
+
+def test_open_ended_test_period_includes_the_latest_issues() -> None:
+    s = make_time_split(frame(), **{**BOUNDS, "test_end": None})
+    assert s.test["created_at"].max() == frame()["created_at"].max()
+
+
+def test_input_is_not_modified() -> None:
+    df = frame()
+    before = df.copy()
+    make_time_split(df, **BOUNDS)
+    pd.testing.assert_frame_equal(df, before)
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"val_start": date(2023, 1, 1)},  # validation before training starts
+        {"val_end": date(2024, 12, 1)},  # validation ends before it starts
+        {"test_start": date(2025, 2, 1)},  # test overlaps validation
+        {"test_end": date(2025, 3, 1)},  # test ends before it starts
+    ],
+)
+def test_misordered_periods_fail_loudly(bad: dict[str, date]) -> None:
+    with pytest.raises(ValueError):
+        make_time_split(frame(), **{**BOUNDS, **bad})
