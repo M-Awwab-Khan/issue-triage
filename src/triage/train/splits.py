@@ -1,22 +1,18 @@
-"""Time-based train / validation / test split. YOU implement `make_time_split`.
+"""Time-based train / validation / test split.
 
-Why this file is left for you: the split is the core of the evaluation design, and you should be
-able to defend every line of it in an interview (PLAN.md, "How we work"). The contract below is
-enforced by tests/test_splits_contract.py, which are marked `xfail(strict=True)` until the function
-exists: once you implement it they will start passing, strict xfail will then FAIL the run, and
-that is your cue to delete the xfail marker.
-
-The contract, and the reasoning to be able to explain:
+The contract, and the reasoning behind each rule (enforced by tests/test_splits_contract.py):
 
 1. Time order. Every training issue is created before every validation issue, which is created
-   before every test issue. Never a random split: random splits leak future vocabulary.
+   before every test issue. Never a random split: random splits leak future vocabulary and
+   overstate accuracy, because a model sees tomorrow's issues while training.
 2. Half-open periods. Train: created_at >= train_start. Val: [val_start, val_end). Test:
    [test_start, test_end) with test_end optional. An issue created exactly at a boundary belongs to
-   the later period.
-3. Purge gap (embargo). A training issue's label is read `ground_truth_days` after creation
-   (`cutoff_at`). Keep it only if `cutoff_at <= val_start`, otherwise its label was set during the
-   validation period and you could not have had it when predicting on validation. Same rule between
-   validation and test (`cutoff_at <= test_start`).
+   the later period, so no instant belongs to two periods.
+3. Purge gap (embargo). An issue's label is read `ground_truth_days` after creation (`cutoff_at`).
+   Keep a training issue only if `cutoff_at <= val_start`; otherwise its label was set during the
+   validation period and we could not have had it when predicting on validation. The same rule
+   applies between validation and test (`cutoff_at <= test_start`). Features are fine either way,
+   since they exist at creation; it is the LABEL that arrives later.
 4. Disjoint, deterministic, order-independent. No issue appears twice; shuffling the input rows
    gives the same output; the same input always gives the same output.
 5. Bad configuration fails loudly (ValueError) instead of returning a silently empty split.
@@ -32,12 +28,44 @@ from datetime import date
 
 import pandas as pd
 
+REQUIRED_COLUMNS = ("issue_number", "created_at", "cutoff_at")
+
 
 @dataclass(frozen=True)
 class TimeSplit:
     train: pd.DataFrame
     val: pd.DataFrame
     test: pd.DataFrame
+
+
+def to_utc(d: date) -> pd.Timestamp:
+    """A calendar date as midnight UTC, the timezone `created_at` is stored in."""
+    return pd.Timestamp(d, tz="UTC")
+
+
+def _check(
+    df: pd.DataFrame,
+    train_start: date,
+    val_start: date,
+    val_end: date,
+    test_start: date,
+    test_end: date | None,
+) -> None:
+    missing = [c for c in REQUIRED_COLUMNS if c not in df.columns]
+    if missing:
+        raise ValueError(f"frame is missing required columns: {missing}")
+    if not train_start < val_start < val_end <= test_start:
+        raise ValueError(
+            "need train_start < val_start < val_end <= test_start, got "
+            f"{train_start}, {val_start}, {val_end}, {test_start}"
+        )
+    if test_end is not None and test_end <= test_start:
+        raise ValueError(f"test_end {test_end} must be after test_start {test_start}")
+
+
+def _ordered(part: pd.DataFrame) -> pd.DataFrame:
+    """Canonical row order, so the output does not depend on the input's row order."""
+    return part.sort_values(["created_at", "issue_number"]).reset_index(drop=True)
 
 
 def make_time_split(
@@ -50,4 +78,22 @@ def make_time_split(
     test_end: date | None = None,
 ) -> TimeSplit:
     """Split `df` by creation time following the contract in the module docstring."""
-    raise NotImplementedError("Implement make_time_split (see the contract in this module)")
+    _check(df, train_start, val_start, val_end, test_start, test_end)
+    created, cutoff = df["created_at"], df["cutoff_at"]
+
+    # Rule 3: a training label must exist by the time validation starts.
+    in_train = (created >= to_utc(train_start)) & (cutoff <= to_utc(val_start))
+    # Rules 1-2: [val_start, val_end); rule 3 again: its labels must exist by test_start.
+    in_val = (created >= to_utc(val_start)) & (created < to_utc(val_end))
+    in_val &= cutoff <= to_utc(test_start)
+    # Rule 2: [test_start, test_end), or open-ended when test_end is None.
+    in_test = created >= to_utc(test_start)
+    if test_end is not None:
+        in_test &= created < to_utc(test_end)
+
+    # Boolean indexing copies, so `df` is never modified. Rule 4: canonical order.
+    return TimeSplit(
+        train=_ordered(df[in_train]),
+        val=_ordered(df[in_val]),
+        test=_ordered(df[in_test]),
+    )

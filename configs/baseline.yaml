@@ -3,7 +3,7 @@
 #
 # PROPOSED window values (docs/decisions.md, results.md planning counts): confirm before reporting
 # any result. Rationale: the minority classes are small, so validation is rolling-origin: four
-# 6-month expanding-window folds pooled for model selection (284 documentation, 397 enhancement
+# 6-month expanding-window folds pooled for model selection (284 documentation, 395 enhancement
 # examples in total), and a 2-year final test (99 documentation, 181 enhancement) touched once.
 experiment: issue-triage/phase1-baseline
 seed: 42

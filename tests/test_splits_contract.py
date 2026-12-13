@@ -1,8 +1,4 @@
-"""The contract `splits.make_time_split` must satisfy (see the module docstring there).
-
-These tests are xfail(strict=True) while the function is unimplemented. When you implement it they
-will pass, strict xfail turns that into a failure, and you then delete `pytestmark` below.
-"""
+"""The contract `splits.make_time_split` must satisfy (see the module docstring there)."""
 
 from datetime import date
 from typing import Any
@@ -11,10 +7,6 @@ import pandas as pd
 import pytest
 
 from triage.train.splits import make_time_split
-
-pytestmark = pytest.mark.xfail(
-    raises=NotImplementedError, strict=True, reason="implement make_time_split"
-)
 
 DAYS = 3  # ground-truth window used to compute cutoff_at
 BOUNDS: dict[str, Any] = {
@@ -119,3 +111,56 @@ def test_input_is_not_modified() -> None:
 def test_misordered_periods_fail_loudly(bad: dict[str, date]) -> None:
     with pytest.raises(ValueError):
         make_time_split(frame(), **{**BOUNDS, **bad})
+
+
+def test_purge_boundary_is_inclusive_to_the_minute() -> None:
+    """cutoff == val_start is kept (<=); one minute later is purged."""
+    val_start = ts(BOUNDS["val_start"])
+    created = [
+        val_start - pd.Timedelta(days=DAYS),
+        val_start - pd.Timedelta(days=DAYS) + pd.Timedelta(minutes=1),
+    ]
+    df = pd.DataFrame(
+        {
+            "issue_number": [1, 2],
+            "created_at": created,
+            "cutoff_at": [c + pd.Timedelta(days=DAYS) for c in created],
+            "type": ["bug", "bug"],
+        }
+    )
+    s = make_time_split(df, **BOUNDS)
+    assert s.train["issue_number"].tolist() == [1]
+
+
+def test_missing_columns_fail_loudly() -> None:
+    with pytest.raises(ValueError, match="missing required columns"):
+        make_time_split(frame().drop(columns=["cutoff_at"]), **BOUNDS)
+
+
+def test_invariants_hold_on_random_data() -> None:
+    """Randomised check of the contract: irregular timestamps, many seeds."""
+    import numpy as np
+
+    for seed in range(20):
+        rng = np.random.default_rng(seed)
+        offsets = rng.integers(0, 3 * 365 * 24 * 60, size=500)  # minutes over three years
+        created = pd.Timestamp("2023-01-01", tz="UTC") + pd.to_timedelta(offsets, unit="m")
+        df = pd.DataFrame(
+            {
+                "issue_number": rng.permutation(500) + 1,
+                "created_at": created,
+                "cutoff_at": created + pd.Timedelta(days=DAYS),
+                "type": "bug",
+            }
+        )
+        s = make_time_split(df, **BOUNDS)
+        ids = [*s.train["issue_number"], *s.val["issue_number"], *s.test["issue_number"]]
+        assert len(ids) == len(set(ids))
+        for part in (s.train, s.val, s.test):
+            assert part["created_at"].is_monotonic_increasing
+        if len(s.train) and len(s.val):
+            assert s.train["created_at"].max() < s.val["created_at"].min()
+            assert (s.train["cutoff_at"] <= ts(BOUNDS["val_start"])).all()
+        if len(s.val) and len(s.test):
+            assert s.val["created_at"].max() < s.test["created_at"].min()
+            assert (s.val["cutoff_at"] <= ts(BOUNDS["test_start"])).all()

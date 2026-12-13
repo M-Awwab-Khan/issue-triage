@@ -14,6 +14,7 @@ from triage import cli
 from triage.train import baseline
 from triage.train.config import BaselineConfig, load_config
 from triage.train.data import describe_windows
+from triage.train.splits import make_time_split
 from triage.train.tracking import dvc_hashes, flatten, git_info, tracked_run
 
 CONFIG = Path("configs/baseline.yaml")
@@ -69,6 +70,7 @@ def issues() -> pd.DataFrame:
     types = ["bug", "bug", "bug", "enhancement"]
     return pd.DataFrame(
         {
+            "issue_number": range(1, len(created) + 1),
             "created_at": created,
             "cutoff_at": created + pd.Timedelta(days=3),
             "type": [types[i % 4] for i in range(len(created))],
@@ -97,7 +99,10 @@ def test_describe_windows_counts_folds_and_applies_the_purge_gap() -> None:
         out.loc[("train", f2), "n"]
         == (pd.Timestamp("2025-03-29") - pd.Timestamp("2024-06-01")).days + 1
     )
-    assert out.loc[("val", f1), "n"] == 90 and out.loc[("val", f2), "n"] == 91
+    # Fold 1 ends before the test period starts, so nothing is purged: Jan 1 .. Mar 31 = 90 days.
+    # Fold 2 ends exactly at test_start, so the issues created in its last two days (Jun 29, 30)
+    # are purged: their labels settle after the test period starts. Apr 1 .. Jun 28 = 89 days.
+    assert out.loc[("val", f1), "n"] == 90 and out.loc[("val", f2), "n"] == 89
     assert (
         out.loc[("test", "-"), "n"]
         == (pd.Timestamp("2026-01-01") - pd.Timestamp("2025-07-01")).days + 1
@@ -212,3 +217,25 @@ def test_cli_dry_run_prints_counts_and_logs_nothing(
     monkeypatch.setattr(mlflow, "start_run", lambda *a, **k: called.append("start_run"))
     assert cli.main(["train", "baseline", "--dry-run"]) == 0
     assert "train" in capsys.readouterr().out and called == []
+
+
+def test_planning_counts_are_exactly_what_the_split_returns() -> None:
+    """describe_windows must use make_time_split, not a second copy of the rules."""
+    cfg = load_config(CONFIG)
+    df = issues().assign(created_at=lambda d: d["created_at"] + pd.DateOffset(years=1))
+    df["cutoff_at"] = df["created_at"] + pd.Timedelta(days=3)
+    w = cfg.window
+    out = describe_windows(df, cfg).set_index(["train_start", "period", "fold"])
+    fold = w.folds[-1]
+    split = make_time_split(
+        df,
+        train_start=w.train_starts[0],
+        val_start=fold.val_start,
+        val_end=fold.val_end,
+        test_start=w.test_start,
+        test_end=w.test_end,
+    )
+    label = f"{fold.val_start}..{fold.val_end}"
+    assert out.loc[(w.train_starts[0], "train", label), "n"] == len(split.train)
+    assert out.loc[(w.train_starts[0], "val", label), "n"] == len(split.val)
+    assert out.loc[(w.train_starts[0], "test", "-"), "n"] == len(split.test)

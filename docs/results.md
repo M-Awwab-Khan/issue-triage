@@ -178,3 +178,9 @@ Format:
 - Provenance: bot share of label events 0% (379 events in the sample); top label appliers Calinou 195, AThousandShips 81, KoBeWi 64 (human accounts).
 - Dataset: none (not stored) · Commit: see PR · MLflow run: n/a
 - Notes: label quality, text length, cross-repo duplicate overlap and how often godot/godot issues are closed with a redirect to proposals were not measured. Decision in decisions.md.
+
+## 2026-12-13 · Phase 1 planning · window counts re-computed with the real split
+- Method: `triage train baseline --dry-run` after `make_time_split` was implemented and `describe_windows` was switched to call it. Same windows as the proposed rolling-origin scheme (folds 2023-01..2025-01 in 6-month blocks, test 2025-01-01 to the latest settled issue). Counts n (bug / discussion / documentation / enhancement).
+- Only the last fold changed, because the validation-to-test purge now applies: val 2024-07..2025-01 is 2,290 (2,019 / 160 / 50 / 61), was 2,321 (2,044 / 164 / 50 / 63). Pooled validation 10,357 (8,850 / 828 / 284 / 395). Test unchanged: 7,945 (7,262 / 403 / 99 / 181). Training sizes for a 2019 start by fold: 17,347; 20,260; 23,156; 25,418.
+- Dataset: DVC hashes in the duplicate-correction entry · Commit: see PR · MLflow run: n/a
+- Notes: planning counts, not model results. They supersede the pooled-validation figures in the window-tuning entry (10,388 and 397 enhancement).
