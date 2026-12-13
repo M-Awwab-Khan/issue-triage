@@ -41,3 +41,12 @@ Format:
 - Metric: 99.8% (418/419) of bot-applied `integration:` labels match the integration slug in the form's docs link (`home-assistant.io/integrations/<slug>`); 75.7% match the free-text "Integration causing the issue" name (836 issues created before 2026-11-13; 655 (78.3%) use the bug form; 419 of those carry a bot area label; script `scripts/phase0/ha_area_leak_check.py`)
 - Dataset: none · Commit: see PR · MLflow run: n/a
 - Notes: confirms the area label is a near-deterministic function of text present at creation, so area accuracy on template issues measures form parsing, not triage skill. Fixing the bot's labelling workflow itself was not located in `.github/workflows` (it is an external bot). `detect-duplicate-issues.yml` runs AI duplicate detection after an `integration:` label is added and applies a `potential-duplicate` label, so that label must not be treated as human ground truth.
+
+## 2026-12-13 · Phase 0 · pytorch/pytorch label provenance
+- Metric: label events by actor, 618 issues created before 2026-11-13 (`scripts/phase0/pt_label_check.py`)
+  - bot `github-actions`: 2942 events (bot-triaged 553, triage review 280, triaged 244, oncall: pt2 144, module: correctness (silent) 140, enhancement 68, module: * many)
+  - bot `pytorch-bot`: 234 · human: 650 (triaged 157, actionable 95, module: xpu 51, high priority 39, `bot-mislabeled` 10)
+  - labels `bug` and `duplicate` do not exist on the repo (0 issues); closed with stateReason DUPLICATE 506; "duplicate of" in closed-issue comments 1341
+- Metric: bot share of label events by creation month, first 100 issues of each month (`scripts/phase0/pt_provenance_by_month.py`): 2025-12 15.5%, 2026-01 15.5%, 2026-02 73.5%, 03 85.2%, 04 81.6%, 05 88.1%, 06 83.5%, 07 95.2%, 08 79.4%, 09 94.5%, 10 92.3%, 11 81.6%
+- Dataset: none · Commit: see PR · MLflow run: n/a
+- Notes: labeling shifted from mostly human to mostly bot in Feb 2026. The repo's `issue-triage.yml` (first commit 2026-10-29) plus `issue-triage-pi.yml` run an LLM agent at issue creation that applies labels; earlier automation behind the Feb step is not identified. Bot labels are another model's predictions, not ground truth; humans only correct them (`bot-mislabeled`). Spot-checked 2 issues against the REST timeline API: counts match. Unexplained: 10 of 12 months total exactly 310 events (not truncation: no issue exceeded the 50-event window, 100 issues returned); treat monthly shares as indicative. Sample is the first 100 issues of each month, not random.
