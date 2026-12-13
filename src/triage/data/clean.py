@@ -86,8 +86,23 @@ def clean_issue(
     events = node["timelineItems"]["nodes"]
     labels, n_deleted_actor = labels_at(events, cutoff, mapping)
     types = [t for t in mapping.types if t in labels]
-    dup = next((e for e in events if e["__typename"] == "MarkedAsDuplicateEvent"), None)
-    canonical = ((dup or {}).get("canonical") or {}).get("number")
+    closed_as_duplicate = node["stateReason"] == "DUPLICATE"
+    # The issue this one was closed as a duplicate of (ClosedEvent.duplicateOf). Only present in
+    # nodes fetched after the duplicate fields were added to the sync query.
+    duplicate_of = None
+    if closed_as_duplicate:
+        for e in reversed(events):
+            if e["__typename"] == "ClosedEvent" and e.get("duplicateOf"):
+                duplicate_of = e["duplicateOf"]["number"]
+                break
+    # A MarkedAsDuplicateEvent on THIS issue's timeline means another issue was marked as a
+    # duplicate of it (canonical == this issue). It does not mean this issue is a duplicate.
+    n_marked = sum(
+        1
+        for e in events
+        if e["__typename"] == "MarkedAsDuplicateEvent"
+        and (e.get("canonical") or {}).get("number") == node["number"]
+    )
     return {
         "issue_number": node["number"],
         "created_at": created,
@@ -105,8 +120,9 @@ def clean_issue(
         "n_deleted_actor_labels": n_deleted_actor,
         "outcome_state": node["state"],
         "outcome_state_reason": node["stateReason"],
-        "outcome_closed_as_duplicate": node["stateReason"] == "DUPLICATE" or dup is not None,
-        "outcome_duplicate_of": canonical,
+        "outcome_closed_as_duplicate": closed_as_duplicate,
+        "outcome_duplicate_of": duplicate_of,
+        "outcome_n_duplicates_marked": n_marked,
     }
 
 
@@ -137,6 +153,8 @@ def build_frame(
         "type_conflicts": int(df["type_conflict"].sum()),
         "any_area": int((df["areas"].map(len) > 0).sum()),
         "outcome_closed_as_duplicate": int(df["outcome_closed_as_duplicate"].sum()),
+        "duplicate_of_resolved": int(df["outcome_duplicate_of"].notna().sum()),
+        "canonical_of_marked_duplicates": int((df["outcome_n_duplicates_marked"] > 0).sum()),
     }
     return df, report
 

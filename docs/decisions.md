@@ -19,6 +19,11 @@ Format:
 - Hosting provider for the server
 - LLM provider for summaries and the agent
 
+## 2026-12-13 · Duplicate pairs: union of both sides, direction from creation time
+- Why: GitHub records a duplicate on both issues differently. The duplicate carries `ClosedEvent.duplicateOf` (only when closed with reason duplicate, 783 pairs), and the original carries `MarkedAsDuplicateEvent` with `duplicate` (1,603 pairs). Together 1,635 pairs, spread across all years, versus 778 recent-only pairs from the closed side alone. In 843 of the in-dataset pairs the named original is newer than the duplicate, so the label does not give the direction.
+- Alternatives considered: closed-side only (cleanest semantics, but 2025-2026 only); mining "Duplicate of #N" from comments (needs comments, not stored yet, can add pairs later).
+- Consequences: the Phase 3 pair builder orders each pair by creation time (later issue = query, earlier = target) and reports how many pairs came from each side. Pairs are an outcome, never a feature. `outcome_closed_as_duplicate` means stateReason DUPLICATE only.
+
 ## 2026-12-13 · Dataset versioning: DVC with a local remote, pipeline stages instead of pointer files
 - Why: every number in results.md must point to a restorable dataset hash. DVC records `data/raw` and `data/processed` as stage outputs in `dvc.yaml` and `dvc.lock`; the data stays out of git. The remote is a local folder (`C:/Users/mawwa/dvc-remote/issue-triage`, configured in the uncommitted `.dvc/config.local`) because Phase 0-1 needs no cloud access.
 - Alternatives considered: S3-compatible remote now (Cloudflare R2, Backblaze B2; needs account and keys); Google Drive remote (fiddly auth from notebooks); `dvc add` pointer files (DVC silently collected no stages once `data/` was re-included in `.gitignore`, so I kept the strict blanket `/data/` ignore and used stages).

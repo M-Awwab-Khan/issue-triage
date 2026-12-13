@@ -161,12 +161,40 @@ def test_bot_authored_issue_is_dropped_but_loose_name_is_kept() -> None:
     assert clean_issue(kept, MAPPING, SALT, AS_OF) is not None
 
 
-def test_deleted_author_and_duplicate_outcome() -> None:
-    dup = {"__typename": "MarkedAsDuplicateEvent", "createdAt": "2026-02-01T00:00:00Z",
-           "canonical": {"number": 42}}  # fmt: skip
-    r = row([dup], author=None, stateReason="DUPLICATE")
+def test_deleted_author_and_closed_as_duplicate_outcome() -> None:
+    closed = {
+        "__typename": "ClosedEvent",
+        "createdAt": "2026-02-01T00:00:00Z",
+        "stateReason": "DUPLICATE",
+        "duplicateOf": {"number": 42},
+    }
+    r = row([closed], author=None, stateReason="DUPLICATE")
     assert r["author_hash"] == DELETED
     assert r["outcome_closed_as_duplicate"] and r["outcome_duplicate_of"] == 42
+    assert r["outcome_n_duplicates_marked"] == 0
+
+
+def test_marked_as_duplicate_event_on_own_timeline_means_canonical_not_duplicate() -> None:
+    """GitHub puts the event on the ORIGINAL issue (canonical == this issue). It must not make
+    this issue count as closed-as-duplicate (that bug inflated the count from 829 to 2,202)."""
+    marked = {
+        "__typename": "MarkedAsDuplicateEvent",
+        "createdAt": "2026-02-01T00:00:00Z",
+        "canonical": {"number": 1},  # node() uses number=1
+        "duplicate": {"number": 77},
+    }
+    r = row([marked], stateReason="COMPLETED")
+    assert not r["outcome_closed_as_duplicate"] and r["outcome_duplicate_of"] is None
+    assert r["outcome_n_duplicates_marked"] == 1
+
+
+def test_duplicate_reason_without_refetched_field_has_no_original() -> None:
+    """Nodes fetched before the duplicate fields existed: closed as duplicate, original unknown."""
+    r = row(
+        [{"__typename": "ClosedEvent", "createdAt": "2026-02-01T00:00:00Z"}],
+        stateReason="DUPLICATE",
+    )
+    assert r["outcome_closed_as_duplicate"] and r["outcome_duplicate_of"] is None
 
 
 def frame(nodes: list[dict[str, Any]]) -> pd.DataFrame:

@@ -34,11 +34,23 @@ TIMELINE_FIELDS = """
     ... on LabeledEvent { createdAt actor { login __typename } label { name } }
     ... on UnlabeledEvent { createdAt actor { login __typename } label { name } }
     ... on MarkedAsDuplicateEvent {
-      createdAt actor { login __typename } canonical { ... on Issue { number } }
+      createdAt actor { login __typename }
+      canonical { ... on Issue { number } }
+      duplicate { ... on Issue { number } }
     }
-    ... on ClosedEvent { createdAt actor { login __typename } stateReason }
+    ... on ClosedEvent {
+      createdAt actor { login __typename } stateReason
+      duplicateOf { ... on Issue { number } }
+    }
     ... on ReopenedEvent { createdAt actor { login __typename } }
   }
+"""
+ISSUE_FIELDS = f"""
+  id number title body createdAt updatedAt closedAt state stateReason authorAssociation
+  author {{ login __typename }}
+  labels(first: 50) {{ nodes {{ name }} }}
+  comments {{ totalCount }}
+  timelineItems(first: 100, itemTypes: {EVENT_TYPES}) {{ {TIMELINE_FIELDS} }}
 """
 ISSUES_QUERY = f"""
 query($owner: String!, $name: String!, $cursor: String, $since: DateTime, $size: Int!) {{
@@ -46,13 +58,7 @@ query($owner: String!, $name: String!, $cursor: String, $since: DateTime, $size:
     issues(first: $size, after: $cursor, orderBy: {{field: UPDATED_AT, direction: ASC}},
            filterBy: {{since: $since}}) {{
       pageInfo {{ hasNextPage endCursor }}
-      nodes {{
-        id number title body createdAt updatedAt closedAt state stateReason authorAssociation
-        author {{ login __typename }}
-        labels(first: 50) {{ nodes {{ name }} }}
-        comments {{ totalCount }}
-        timelineItems(first: 100, itemTypes: {EVENT_TYPES}) {{ {TIMELINE_FIELDS} }}
-      }}
+      nodes {{ {ISSUE_FIELDS} }}
     }}
   }}
 }}
@@ -157,16 +163,77 @@ def sync_repo(
     return total
 
 
+# Issues whose stored timeline predates the duplicate fields: closed as duplicate (need
+# ClosedEvent.duplicateOf) or carrying a marked-as-duplicate event (need .duplicate). A stored node
+# that was fetched with the new query contains the key, even when its value is null.
+NEEDS_DUPLICATE_FIELDS = """
+SELECT number FROM raw_issues
+WHERE repo = %s
+  AND (payload->>'stateReason' = 'DUPLICATE'
+       OR payload::text LIKE '%%"MarkedAsDuplicateEvent"%%')
+  AND NOT (payload::text LIKE '%%"duplicateOf"%%' OR payload::text LIKE '%%"duplicate":%%')
+ORDER BY number
+"""
+
+
+def numbers_needing_duplicate_fields(conn: psycopg.Connection[Any], repo: str) -> list[int]:
+    return [r[0] for r in conn.execute(NEEDS_DUPLICATE_FIELDS, (repo,)).fetchall()]
+
+
+def refetch_query(numbers: list[int]) -> str:
+    """One request for several issues by number, using aliases i0, i1, ..."""
+    aliases = [f"i{k}: issue(number: {int(n)}) {{ {ISSUE_FIELDS} }}" for k, n in enumerate(numbers)]
+    body = "\n".join(aliases)
+    return (
+        "query($owner: String!, $name: String!) "
+        f"{{ repository(owner: $owner, name: $name) {{ {body} }} }}"
+    )
+
+
+def refetch_numbers(
+    client: GraphQLClient,
+    conn: psycopg.Connection[Any],
+    repo: str,
+    numbers: list[int],
+    *,
+    batch: int = 10,
+) -> int:
+    """Re-fetch specific issues and upsert them. Does not touch the sync watermark."""
+    owner, name = repo.split("/")
+    done = 0
+    for i in range(0, len(numbers), batch):
+        chunk = numbers[i : i + batch]
+        data = client.graphql(refetch_query(chunk), {"owner": owner, "name": name})["repository"]
+        nodes = [complete_timeline(client, n) for n in data.values() if n is not None]
+        with conn.transaction():
+            with conn.cursor() as cur:
+                cur.executemany(UPSERT, [to_row(repo, n) for n in nodes])
+        conn.commit()
+        done += len(nodes)
+    return done
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Sync GitHub issues into Postgres (raw layer)")
     parser.add_argument("--repo", default="godotengine/godot")
     parser.add_argument("--since", help="ISO date to start from when no watermark exists")
     parser.add_argument("--max-pages", type=int)
     parser.add_argument("--page-size", type=int, default=25)
+    parser.add_argument(
+        "--refetch-duplicates",
+        action="store_true",
+        help="re-fetch only issues whose stored timeline lacks the duplicate fields",
+    )
     args = parser.parse_args()
     load_dotenv()
     with psycopg.connect(os.environ["DATABASE_URL"], autocommit=True) as conn:
         ensure_schema(conn)
+        if args.refetch_duplicates:
+            todo = numbers_needing_duplicate_fields(conn, args.repo)
+            print(f"{len(todo)} issues need the duplicate fields")
+            n = refetch_numbers(GitHubClient(), conn, args.repo, todo)
+            print(f"re-fetched {n} issues from {args.repo}")
+            return
         n = sync_repo(
             GitHubClient(),
             conn,
