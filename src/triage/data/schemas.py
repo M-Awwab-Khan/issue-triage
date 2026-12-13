@@ -51,6 +51,7 @@ def schema_for(mapping: LabelMapping) -> pa.DataFrameSchema:
             "outcome_state_reason": pa.Column(str, nullable=True),
             "outcome_closed_as_duplicate": pa.Column(bool),
             "outcome_duplicate_of": pa.Column(float, nullable=True),
+            "outcome_n_duplicates_marked": pa.Column(int, pa.Check.ge(0)),
         },
         checks=[
             pa.Check(lambda df: df["cutoff_at"] > df["created_at"], error="cutoff before creation"),
