@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Literal, Self
 
 import yaml
-from pydantic import BaseModel, model_validator
+from pydantic import BaseModel, Field, model_validator
 
 
 class Fold(BaseModel):
@@ -59,10 +59,17 @@ class DatasetConfig(BaseModel):
     lock: Path = Path("dvc.lock")
 
 
+class EvalConfig(BaseModel):
+    n_boot: int = Field(default=1000, ge=100)  # bootstrap resamples for the intervals
+    ci_level: float = Field(default=0.95, gt=0.0, lt=1.0)
+
+
 class BaselineConfig(BaseModel):
     experiment: str
     seed: int
     task: Literal["type"]  # area and flags come later
+    models: list[Literal["majority", "keywords"]]  # trivial baselines; fitted models come later
+    evaluation: EvalConfig = EvalConfig()
     dataset: DatasetConfig
     window: WindowConfig
 
