@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from triage.train import baseline
+from triage.train import area, baseline
 
 
 def force_utf8() -> None:
@@ -30,6 +30,19 @@ def summary(rows: list[dict[str, Any]]) -> str:
         lines.append(
             f"{r['model']:9s} from {r['train_start']}  macro-F1 {r['macro_f1']:.3f} "
             f"[{lo:.3f}, {hi:.3f}]  accuracy {r['accuracy']:.3f}  F1: {f1}"
+        )
+    return "\n".join(lines)
+
+
+def area_summary(results: dict[str, dict[str, Any]]) -> str:
+    """Pooled validation results, one line per area model."""
+    lines = []
+    for m, r in results.items():
+        lines.append(
+            f"{m:12s} macro-F1 {r['val_macro_f1']:.3f} [{r['val_macro_f1_ci_low']:.3f}, "
+            f"{r['val_macro_f1_ci_high']:.3f}]  micro-F1 {r['val_micro_f1']:.3f}  "
+            f"p@1 {r['val_p_at_1']:.3f} [{r['val_p_at_1_ci_low']:.3f}, "
+            f"{r['val_p_at_1_ci_high']:.3f}]" + (f"  run {r['run_id']}" if "run_id" in r else "")
         )
     return "\n".join(lines)
 
@@ -58,7 +71,19 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="print class counts per training window and exit (reads data, logs nothing)",
     )
+    a = train_sub.add_parser("area", help="Phase 1 area task (multi-label)")
+    a.add_argument("--config", type=Path, default=Path("configs/area.yaml"))
+    a.add_argument("--no-mlflow", action="store_true", help="do not log to MLflow")
     args = parser.parse_args(argv)
+
+    if args.command == "train" and args.model == "area":
+        results = area.run(
+            args.config,
+            log_to_mlflow=not args.no_mlflow,
+            predictions_dir=Path("data/interim/predictions/area"),
+        )
+        print(area_summary(results))
+        return 0
 
     if args.command == "train" and args.model == "baseline":
         if args.dry_run:
