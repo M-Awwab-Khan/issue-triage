@@ -9,6 +9,8 @@ Metrics: precision@1 (is the top-scored area one of the true areas), micro-F1 an
 threshold 0.5 (with the top-scored area always kept), against two baselines: the most frequent area for
 every issue, and an area-name keyword match.
 
+Predictions are saved to data/interim/predictions/area_check/ (local, not committed).
+
 Usage: python scripts/phase1/area_check.py
 """
 
@@ -59,6 +61,7 @@ def score(Y: np.ndarray, P: np.ndarray, top: np.ndarray) -> dict[str, float]:
 
 
 Ys, Ps, tops, Fs, Ks = [], [], [], [], []
+issue_ids: list[np.ndarray] = []
 for fold in w.folds:
     s = make_time_split(
         df,
@@ -92,6 +95,7 @@ for fold in w.folds:
     Pf = np.zeros_like(Yv)
     Pf[:, freq] = True
     Pk = np.array([[a.split(":")[1] in t for a in AREAS] for t in text(va).str.lower()])
+    issue_ids.append(va.issue_number.to_numpy())
     Ys.append(Yv)
     Ps.append(pred)
     tops.append(top)
@@ -103,6 +107,17 @@ for fold in w.folds:
     )
 
 Y, P = np.vstack(Ys), np.vstack(Ps)
+# Save the predictions (local only, data/ is gitignored) so errors can be read without retraining.
+OUT = Path("data/interim/predictions/area_check")
+OUT.mkdir(parents=True, exist_ok=True)
+pd.DataFrame(
+    {
+        "issue_number": np.concatenate(issue_ids),
+        "true": [[AREAS[j] for j in np.flatnonzero(r)] for r in Y],
+        "pred": [[AREAS[j] for j in np.flatnonzero(r)] for r in P],
+        "top": [AREAS[j] for j in np.concatenate(tops)],
+    }
+).to_parquet(OUT / "lr_balanced__2016-01-01.parquet")
 top = np.concatenate(tops)
 Pf, Pk = np.vstack(Fs), np.vstack(Ks)
 print(f"\npooled validation issues with an area label: {len(Y):,}; areas: {len(AREAS)}")
