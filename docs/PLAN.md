@@ -216,7 +216,7 @@ Done when: test-set numbers are in `results.md` with the MLflow run IDs, and the
 
 ### Phase 2: Deep learning and fine-tuning
 
-**Goal:** a fine-tuned transformer classifier that beats the baseline, with numbers you can defend in detail. The primary comparison is the area task (balanced logistic regression, macro-F1 0.655 on the pooled validation folds); a type head is trained and compared against the type baseline (0.36) as well.
+**Goal:** a fine-tuned transformer classifier that beats the baseline, with numbers you can defend in detail. The primary comparison is the area task (balanced logistic regression: macro-F1 0.655 on the pooled validation folds, 0.635 on the test period); a type head is trained and compared against the type baseline (balanced logistic regression, C = 1: 0.379 on validation, 0.360 on the test period) as well. See decisions.md, Phase 1 complete.
 
 Tasks:
 - Models to compare: DistilBERT or ModernBERT-base, and DeBERTa-v3-small. Input: title + body, truncated (try head+tail truncation for long bodies).

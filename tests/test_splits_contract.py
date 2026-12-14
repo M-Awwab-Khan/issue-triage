@@ -164,3 +164,74 @@ def test_invariants_hold_on_random_data() -> None:
         if len(s.val) and len(s.test):
             assert s.val["created_at"].max() < s.test["created_at"].min()
             assert (s.val["cutoff_at"] <= ts(BOUNDS["test_start"])).all()
+
+
+# --- make_final_split: train on everything before the test period -------------------------------
+
+
+def test_final_split_uses_all_history_and_purges_late_labels() -> None:
+    from triage.train.splits import make_final_split
+
+    df = frame()
+    train, test = make_final_split(
+        df, train_start=BOUNDS["train_start"], test_start=BOUNDS["test_start"]
+    )
+    assert train["created_at"].min() >= ts(BOUNDS["train_start"])
+    assert train["created_at"].max() < ts(BOUNDS["test_start"])
+    assert train["cutoff_at"].max() <= ts(
+        BOUNDS["test_start"]
+    )  # no label that arrives after test_start
+    assert test["created_at"].min() >= ts(BOUNDS["test_start"])
+    # it keeps the validation months the folds would have held out: more history than a fold's train
+    fold_train = make_time_split(df, **BOUNDS).train
+    assert len(train) > len(fold_train)
+    # the purge drops exactly the issues created in the last DAYS days before test_start
+    expected = df[
+        (df["created_at"] >= ts(BOUNDS["train_start"]))
+        & (df["created_at"] < ts(BOUNDS["test_start"]))
+        & (df["cutoff_at"] <= ts(BOUNDS["test_start"]))
+    ]
+    assert len(train) == len(expected)
+    assert set(train["issue_number"]).isdisjoint(test["issue_number"])
+
+
+def test_final_split_test_period_matches_make_time_split() -> None:
+    from triage.train.splits import make_final_split
+
+    df = frame()
+    _, test = make_final_split(
+        df,
+        train_start=BOUNDS["train_start"],
+        test_start=BOUNDS["test_start"],
+        test_end=BOUNDS["test_end"],
+    )
+    pd.testing.assert_frame_equal(test, make_time_split(df, **BOUNDS).test)
+
+
+def test_final_split_is_order_independent_and_rejects_bad_config() -> None:
+    from triage.train.splits import make_final_split
+
+    df = frame()
+    a = make_final_split(df, train_start=BOUNDS["train_start"], test_start=BOUNDS["test_start"])
+    b = make_final_split(
+        df.sample(frac=1, random_state=1),
+        train_start=BOUNDS["train_start"],
+        test_start=BOUNDS["test_start"],
+    )
+    pd.testing.assert_frame_equal(a[0], b[0])
+    pd.testing.assert_frame_equal(a[1], b[1])
+    with pytest.raises(ValueError, match="train_start < test_start"):
+        make_final_split(df, train_start=BOUNDS["test_start"], test_start=BOUNDS["train_start"])
+    with pytest.raises(ValueError, match="test_end"):
+        make_final_split(
+            df,
+            train_start=BOUNDS["train_start"],
+            test_start=BOUNDS["test_start"],
+            test_end=BOUNDS["train_start"],
+        )
+    with pytest.raises(ValueError, match="missing required columns"):
+        make_final_split(
+            df.drop(columns=["cutoff_at"]),
+            train_start=BOUNDS["train_start"],
+            test_start=BOUNDS["test_start"],
+        )
