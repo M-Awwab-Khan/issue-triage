@@ -33,9 +33,8 @@ def main() -> int:
     env["AWS_ACCESS_KEY_ID"] = env["R2_ACCESS_KEY_ID"]
     env["AWS_SECRET_ACCESS_KEY"] = env["R2_SECRET_ACCESS_KEY"]
     env.setdefault("AWS_DEFAULT_REGION", "auto")  # R2 has no regions; "auto" is its placeholder
-    return subprocess.run(
-        [sys.executable, "-m", "dvc", *sys.argv[1:]], env=env, check=False
-    ).returncode  # noqa: S603
+    cmd = [sys.executable, "-m", "dvc", *sys.argv[1:]]  # arguments come from the person running it
+    return subprocess.run(cmd, env=env, check=False).returncode  # noqa: S603
 
 
 if __name__ == "__main__":
