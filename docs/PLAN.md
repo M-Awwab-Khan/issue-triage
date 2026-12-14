@@ -220,6 +220,11 @@ Done when: test-set numbers are in `results.md` with the MLflow run IDs, and the
 
 Tasks:
 - Models to compare: DistilBERT or ModernBERT-base, and DeBERTa-v3-small. Input: title + body, truncated (try head+tail truncation for long bodies).
+- **"System One" arm (fast, single-pass decision models).** A System One model reads the text and a set of typed questions once and returns a calibrated probability for each allowed answer, with no generated tokens. Our triage tasks are exactly that: type, areas, regression and crash flags. Three entries, all scored against the same bar (area macro-F1 0.655, paired interval above 0) and the same type bar:
+  1. **Own multi-head encoder:** ModernBERT-base or DeBERTa-v3-small with a type head, an area head (multi-label) and flag heads on one shared encoder, so one forward pass answers every question. This is the main contender and the one that must meet the CPU latency target.
+  2. **Open decision model fine-tuned with LoRA:** Liquid AI's `d1-omni-600M` (and `d1-3B` only as an accuracy ceiling), measured for CPU latency; if it is too slow it becomes a comparison or a teacher for entry 1 (only if its licence allows training on its outputs).
+  3. **Zero-shot decision model, no training** (d1 with our label set as the typed questions): a "how far without our data" baseline, kept in every comparison.
+  Before using any open decision model, verify on its primary model card: the licence (Liquid's LFM Open License v1.0 is reported to limit commercial use by larger companies; sources disagree), the real parameter count (sources disagree: about 3B, or about 587M with vision and audio encoders), and whether it can be fine-tuned and distilled. Do not use the unaffiliated community Jev clones (some are distilled from a closed model's outputs, which may breach its terms). The category is described in the "Small Heads, Strong Decisions" study (arXiv 2611.15592; check it before quoting numbers). Vendor speed claims (8 ms per decision on an RTX 4090) are not CPU numbers; measure p95 on our CPU target.
 - **Write one training loop yourself in plain PyTorch** (data loader, loss, optimizer, scheduler, evaluation, early stopping, checkpointing) before using the HF `Trainer`. Interviews ask about this.
 - **Full fine-tuning vs LoRA (PEFT):** compare macro-F1, trainable parameters, training time, GPU memory, and adapter size. Try LoRA rank 8/16/32.
 - Imbalance: weighted cross-entropy or focal loss; for multi-label, BCE with per-label thresholds tuned on validation.
@@ -228,7 +233,7 @@ Tasks:
 - Export to ONNX, int8 dynamic quantization; compare F1 and CPU latency (p50/p95, batch 1 and batch 16) before and after.
 - Register the model in the MLflow registry with a model card (`docs/model-cards/`): data, metrics, limits, intended use.
 
-Done when: the transformer beats the Phase 1 baseline on the same test split (or `results.md` explains plainly why it doesn't), the full-vs-LoRA table is filled in, and the quantized ONNX model runs on CPU within the latency budget (target p95 < 100 ms per issue).
+Done when: the transformer beats the Phase 1 baseline on the same test split (or `results.md` explains plainly why it doesn't), the full-vs-LoRA table is filled in, and the quantized ONNX model runs on CPU within the latency budget (target p95 < 100 ms per issue). The System One arm table (own multi-head encoder, d1 with LoRA, d1 zero-shot: macro-F1 with paired intervals, parameters, CPU p95) is filled in, with the licence and size checks recorded.
 
 ### Phase 3: NLP extras: duplicates, summarization, NER
 
