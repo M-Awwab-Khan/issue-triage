@@ -1,0 +1,26 @@
+# Phase 1 area task: multi-label (28 topic:* labels). Same folds and the same final test period as the
+# type task (configs/baseline.yaml), so the two tasks are evaluated on the same time windows.
+# Population: issues with settled labels and at least one area label (a missing area label is not "no area").
+experiment: issue-triage/phase1-area
+seed: 42
+task: area
+train_start: 2016-01-01 # the type ablation found 2016 and 2019 tied; one start keeps this cheap
+models: [majority, keywords, lr_balanced]
+evaluation:
+  n_boot: 1000 # whole ISO weeks are resampled, as in the type task
+  ci_level: 0.95
+
+dataset:
+  processed: data/processed/issues.parquet
+  mapping: configs/label_mapping.yaml
+  lock: dvc.lock
+
+window:
+  train_starts: [2016-01-01] # unused by the area runner (train_start above); kept so the window block validates the same way
+  folds:
+    - {val_start: 2023-01-01, val_end: 2023-07-01}
+    - {val_start: 2023-07-01, val_end: 2024-01-01}
+    - {val_start: 2024-01-01, val_end: 2024-07-01}
+    - {val_start: 2024-07-01, val_end: 2025-01-01}
+  test_start: 2025-01-01
+  test_end: null

@@ -18,7 +18,7 @@ import mlflow
 import yaml
 from dotenv import load_dotenv
 
-from triage.train.config import BaselineConfig
+from triage.train.config import AreaConfig, BaselineConfig
 
 DEFAULT_URI = "http://127.0.0.1:5000"
 
@@ -71,7 +71,7 @@ def flatten(d: dict[str, Any], prefix: str = "") -> dict[str, Any]:
 
 @contextmanager
 def tracked_run(
-    cfg: BaselineConfig,
+    cfg: BaselineConfig | AreaConfig,
     *,
     run_name: str,
     extra_params: dict[str, Any] | None = None,

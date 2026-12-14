@@ -76,5 +76,23 @@ class BaselineConfig(BaseModel):
     window: WindowConfig
 
 
+class AreaConfig(BaseModel):
+    """Phase 1 area task (configs/area.yaml): multi-label, one model per area, same windows as the
+    type task."""
+
+    experiment: str
+    seed: int
+    task: Literal["area"]
+    train_start: date  # one training start; the type task's ablation found 2016 and 2019 tied
+    models: list[Literal["majority", "keywords", "lr_balanced"]]
+    evaluation: EvalConfig = EvalConfig()
+    dataset: DatasetConfig
+    window: WindowConfig
+
+
+def load_area_config(path: Path) -> AreaConfig:
+    return AreaConfig.model_validate(yaml.safe_load(path.read_text(encoding="utf-8")))
+
+
 def load_config(path: Path) -> BaselineConfig:
     return BaselineConfig.model_validate(yaml.safe_load(path.read_text(encoding="utf-8")))
