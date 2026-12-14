@@ -1,2 +1,5 @@
 [core]
     analytics = false
+['remote "r2"']
+    url = s3://issue-triage-dvc/issue-triage
+    endpointurl = https://5b9940bc6356b419a4eac36ca19d1a12.r2.cloudflarestorage.com
