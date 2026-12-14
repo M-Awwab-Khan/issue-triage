@@ -205,18 +205,18 @@ Tasks:
 - **Time-based split:** train on the oldest issues, validate on the next period, test on the most recent (for example train ≤ month M, val M+1–M+2, test M+3–M+4). Never a random split: random splits leak future vocabulary and overstate accuracy.
 - Trivial baselines: majority class, and keyword rules.
 - TF-IDF (word + character n-grams) with logistic regression; LightGBM on TF-IDF + simple features.
-- Type: multi-class. Areas: multi-label (one-vs-rest), reported as micro/macro-F1 and precision@k.
+- Areas: multi-label (one-vs-rest), reported as macro-F1 (primary), micro-F1 and precision@1. **Area is the primary target** (decisions.md, 2026-12-14); type is multi-class and stays as a second task, with bug vs non-bug reported next to its own baselines.
 - Class imbalance: class weights; compare with and without.
 - Every run in MLflow: params, metrics, confusion matrix, the dataset's DVC hash, git commit.
 - A training CLI (`triage train baseline --config configs/baseline.yaml`).
 
-Metrics: macro-F1 (primary), per-class precision/recall, PR curves, precision@k for areas.
+Metrics: macro-F1 (primary, for areas and for types), per-class precision/recall, PR curves, precision@1 for areas.
 
 Done when: test-set numbers are in `results.md` with the MLflow run IDs, and the error analysis notes the top confusions.
 
 ### Phase 2: Deep learning and fine-tuning
 
-**Goal:** a fine-tuned transformer classifier that beats the baseline, with numbers you can defend in detail.
+**Goal:** a fine-tuned transformer classifier that beats the baseline, with numbers you can defend in detail. The primary comparison is the area task (balanced logistic regression, macro-F1 0.655 on the pooled validation folds); a type head is trained and compared against the type baseline (0.36) as well.
 
 Tasks:
 - Models to compare: DistilBERT or ModernBERT-base, and DeBERTa-v3-small. Input: title + body, truncated (try head+tail truncation for long bodies).
