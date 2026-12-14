@@ -97,3 +97,34 @@ def make_time_split(
         val=_ordered(df[in_val]),
         test=_ordered(df[in_test]),
     )
+
+
+def make_final_split(
+    df: pd.DataFrame,
+    *,
+    train_start: date,
+    test_start: date,
+    test_end: date | None = None,
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """(train, test) for the one-time final scoring: train on everything before the test period.
+
+    The validation folds exist to choose settings; once the settings are fixed, the final model
+    uses all the labelled history, so the training set is every issue created in
+    [train_start, test_start) whose label had arrived by test_start (the same purge rule as
+    `make_time_split`, rule 3). The test set is [test_start, test_end), exactly as there. Nothing
+    here reads tuning results; the caller must have fixed every setting beforehand.
+    """
+    missing = [c for c in REQUIRED_COLUMNS if c not in df.columns]
+    if missing:
+        raise ValueError(f"frame is missing required columns: {missing}")
+    if not train_start < test_start:
+        raise ValueError(f"need train_start < test_start, got {train_start}, {test_start}")
+    if test_end is not None and test_end <= test_start:
+        raise ValueError(f"test_end {test_end} must be after test_start {test_start}")
+    created, cutoff = df["created_at"], df["cutoff_at"]
+    in_train = (created >= to_utc(train_start)) & (created < to_utc(test_start))
+    in_train &= cutoff <= to_utc(test_start)
+    in_test = created >= to_utc(test_start)
+    if test_end is not None:
+        in_test &= created < to_utc(test_end)
+    return _ordered(df[in_train]), _ordered(df[in_test])

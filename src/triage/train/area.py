@@ -102,12 +102,28 @@ def fit_fold(
         val_end=fold.val_end,
         test_start=w.test_start,
     )
-    tr, va = s.train, s.val
+    return fit_predict(s.train, s.val, areas, cfg, f"{fold.val_start}..{fold.val_end}")
+
+
+def fit_predict(
+    tr: pd.DataFrame,
+    va: pd.DataFrame,
+    areas: list[str],
+    cfg: AreaConfig,
+    label: str,
+    *,
+    alpha: float = LR_PARAMS["alpha"],
+    threshold: float = 0.5,
+) -> list[AreaPrediction]:
+    """Fit every configured model on `tr` and predict `va` (a validation fold, or the final test).
+
+    `alpha` (= 1 / C) and `threshold` are the logistic regression's settings; the defaults are the
+    untuned ones used for the first logged runs.
+    """
     y_tr, y_va = _indicator(tr, areas), _indicator(va, areas)
     n_areas = len(areas)
     freq = y_tr.sum(axis=0)
     most_frequent = int(freq.argmax())
-    fold_label = f"{fold.val_start}..{fold.val_end}"
     issue_numbers = va["issue_number"].to_numpy()
     groups = week_groups(va["created_at"])
     out: list[AreaPrediction] = []
@@ -135,15 +151,17 @@ def fit_fold(
             ):  # fixed BLAS thread count, results do not drift between runs
                 for j in range(n_areas):
                     if y_tr[:, j].sum() >= MIN_POSITIVES:
-                        m = LogisticRegression(**LR_PARAMS).fit(x_tr, y_tr[:, j])
+                        m = LogisticRegression(**(LR_PARAMS | {"alpha": alpha})).fit(
+                            x_tr, y_tr[:, j]
+                        )
                         prob[:, j] = m.predict_proba(x_va)[:, 1]
             top = prob.argmax(axis=1)
-            pred = prob >= 0.5
+            pred = prob >= threshold
             pred[np.arange(len(pred)), top] = True
         out.append(
             AreaPrediction(
                 model=model,
-                fold=fold_label,
+                fold=label,
                 issue_numbers=issue_numbers,
                 groups=groups,
                 y_true=y_va,
