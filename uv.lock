@@ -2496,6 +2496,7 @@ train = [
     { name = "lightgbm" },
     { name = "mlflow-skinny" },
     { name = "scikit-learn" },
+    { name = "threadpoolctl" },
 ]
 
 [package.metadata]
@@ -2532,6 +2533,7 @@ train = [
     { name = "lightgbm", specifier = ">=4.7.0" },
     { name = "mlflow-skinny", specifier = ">=3.18.1" },
     { name = "scikit-learn", specifier = ">=1.10.0" },
+    { name = "threadpoolctl", specifier = ">=3.8.0" },
 ]
 
 [[package]]

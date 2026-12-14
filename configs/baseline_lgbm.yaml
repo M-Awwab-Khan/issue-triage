@@ -1,0 +1,31 @@
+# LightGBM baselines. Same data, folds and test period as baseline.yaml; ONE training start because
+# each fit takes minutes. Settings are time-boxed defaults, not tuned on validation.
+# Phase 1 baseline experiment. One MLflow run per (training start, fold); every run is evaluated
+# on the same validation folds and the same final test period so the numbers are comparable.
+#
+# PROPOSED window values (docs/decisions.md, results.md planning counts): confirm before reporting
+# any result. Rationale: the minority classes are small, so validation is rolling-origin: four
+# 6-month expanding-window folds pooled for model selection (284 documentation, 395 enhancement
+# examples in total), and a 2-year final test (99 documentation, 181 enhancement) touched once.
+experiment: issue-triage/phase1-baseline
+seed: 42
+task: type # exactly one type label; `none` is not a class (docs/decisions.md, untyped issues)
+models: [lgbm, lgbm_balanced]
+evaluation:
+  n_boot: 1000 # bootstrap resamples; whole ISO weeks are resampled, not single issues
+  ci_level: 0.95
+
+dataset:
+  processed: data/processed/issues.parquet
+  mapping: configs/label_mapping.yaml
+  lock: dvc.lock # the dataset hashes logged with every run are read from here
+
+window:
+  train_starts: [2019-01-01] # time-boxed: LightGBM takes about 3 minutes per fit, so one start only
+  folds: # [val_start, val_end), expanding window: train on everything before the fold
+    - {val_start: 2023-01-01, val_end: 2023-07-01}
+    - {val_start: 2023-07-01, val_end: 2024-01-01}
+    - {val_start: 2024-01-01, val_end: 2024-07-01}
+    - {val_start: 2024-07-01, val_end: 2025-01-01}
+  test_start: 2025-01-01
+  test_end: null # null = up to the latest issue whose labels have settled

@@ -68,7 +68,9 @@ class BaselineConfig(BaseModel):
     experiment: str
     seed: int
     task: Literal["type"]  # area and flags come later
-    models: list[Literal["majority", "keywords"]]  # trivial baselines; fitted models come later
+    models: list[
+        Literal["majority", "keywords", "tfidf_lr", "tfidf_lr_balanced", "lgbm", "lgbm_balanced"]
+    ]
     evaluation: EvalConfig = EvalConfig()
     dataset: DatasetConfig
     window: WindowConfig

@@ -43,6 +43,17 @@ def main(argv: list[str] | None = None) -> int:
     b = train_sub.add_parser("baseline", help="Phase 1 classical baselines")
     b.add_argument("--config", type=Path, default=Path("configs/baseline.yaml"))
     b.add_argument(
+        "--only-start",
+        action="append",
+        metavar="YYYY-MM-DD",
+        help="run only this training start (repeatable); use one process per start to go faster",
+    )
+    b.add_argument(
+        "--no-mlflow",
+        action="store_true",
+        help="do not log to MLflow; still save predictions and a results JSON",
+    )
+    b.add_argument(
         "--dry-run",
         action="store_true",
         help="print class counts per training window and exit (reads data, logs nothing)",
@@ -54,8 +65,15 @@ def main(argv: list[str] | None = None) -> int:
             print(baseline.dry_run(args.config).to_string(index=False))
             return 0
         try:
-            out = Path("data/interim/baseline_results.json")
-            rows = baseline.run(args.config, results_path=out)
+            tag = "_" + "_".join(args.only_start) if args.only_start else ""
+            out = Path(f"data/interim/{args.config.stem}{tag}_results.json")
+            rows = baseline.run(
+                args.config,
+                results_path=out,
+                only_starts=args.only_start,
+                log_to_mlflow=not args.no_mlflow,
+                predictions_dir=Path("data/interim/predictions") / args.config.stem,
+            )
             print(summary(rows))
         except NotImplementedError as e:
             print(f"not implemented yet: {e}", file=sys.stderr)
