@@ -81,6 +81,11 @@ def main(argv: list[str] | None = None) -> int:
     f.add_argument("--no-mlflow", action="store_true", help="do not log to MLflow")
     rp = sub.add_parser("replay", help="log a notebook's run record into the local MLflow")
     rp.add_argument("folder", type=Path, help="folder with record.json and predictions.parquet")
+    rp.add_argument(
+        "--accept-dirty",
+        metavar="REASON",
+        help="record a run whose tree was dirty anyway; the reason is stored as a tag",
+    )
     args = parser.parse_args(argv)
 
     if args.command == "replay":
@@ -88,7 +93,7 @@ def main(argv: list[str] | None = None) -> int:
         from triage.train.replay import replay
 
         try:
-            replayed = replay(args.folder)
+            replayed = replay(args.folder, accept_dirty=args.accept_dirty)
         except RecordError as e:
             print(f"refused: {e}", file=sys.stderr)
             return 2

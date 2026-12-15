@@ -84,6 +84,15 @@ def git_info(root: Path = Path(".")) -> dict[str, str]:
         return {"git_commit": "unknown", "git_dirty": "unknown"}
 
 
+def git_changes(root: Path = Path("."), limit: int = 50) -> list[str]:
+    """Status lines (`?? path`, ` M path`) behind a dirty flag, so a dirty run can be explained."""
+    try:
+        lines = _git(root, "status", "--porcelain").splitlines()
+    except (OSError, subprocess.CalledProcessError):
+        return []
+    return lines[:limit]
+
+
 def dvc_hashes(lock_path: Path) -> dict[str, str]:
     """md5 of the raw export and of the cleaned Parquet, from dvc.lock."""
     stages = yaml.safe_load(lock_path.read_text(encoding="utf-8"))["stages"]
@@ -160,6 +169,7 @@ def build_record(
         "created_at_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "hardware": hardware_info(),
         **git_info(root),
+        "git_changes": git_changes(root),
         **dvc_hashes(root / lock_path),
         "label_mapping_version": label_mapping_version(root / mapping_path),
     }

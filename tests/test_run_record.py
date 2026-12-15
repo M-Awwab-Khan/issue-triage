@@ -236,3 +236,36 @@ def test_the_history_records_seconds_per_epoch() -> None:
     _, record, _ = _trained()
     secs = [h["elapsed_s"] for h in record["history"]]
     assert secs == sorted(secs) and secs[0] > 0
+
+
+def test_a_dirty_record_needs_a_stated_reason_and_keeps_the_dirty_flag(tmp_path: Path) -> None:
+    mlflow = pytest.importorskip("mlflow")
+    from triage.train.replay import replay
+
+    folder, uri = _replay_setup(tmp_path)
+    path = folder / "record.json"
+    good = json.loads(path.read_text())
+    path.write_text(json.dumps(good | {"git_dirty": "true"}))
+    with pytest.raises(RecordError, match="--accept-dirty"):
+        replay(folder, tracking_uri=uri, n_boot=100)
+    with pytest.raises(RecordError, match="needs a reason"):
+        replay(folder, tracking_uri=uri, n_boot=100, accept_dirty="  ")
+    out = replay(folder, tracking_uri=uri, n_boot=100, accept_dirty="untracked folders on Kaggle")
+    tags = mlflow.get_run(out["run_id"]).data.tags
+    assert tags["git_dirty"] == "true"  # what the notebook reported is not rewritten
+    assert tags["dirty_override"] == "untracked folders on Kaggle"
+
+
+def test_a_clean_record_gets_no_override_tag_even_if_a_reason_is_given(tmp_path: Path) -> None:
+    mlflow = pytest.importorskip("mlflow")
+    from triage.train.replay import replay
+
+    folder, uri = _replay_setup(tmp_path)
+    out = replay(folder, tracking_uri=uri, n_boot=100, accept_dirty="not needed")
+    assert "dirty_override" not in mlflow.get_run(out["run_id"]).data.tags
+
+
+def test_the_record_lists_what_made_the_tree_dirty() -> None:
+    _, record, _ = _trained()
+    assert isinstance(record["git_changes"], list)
+    assert len(record["git_changes"]) <= 50
