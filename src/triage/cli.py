@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from triage.train import area, baseline
+from triage.train import area, baseline, flags
 
 
 def force_utf8() -> None:
@@ -74,7 +74,26 @@ def main(argv: list[str] | None = None) -> int:
     a = train_sub.add_parser("area", help="Phase 1 area task (multi-label)")
     a.add_argument("--config", type=Path, default=Path("configs/area.yaml"))
     a.add_argument("--no-mlflow", action="store_true", help="do not log to MLflow")
+    f = train_sub.add_parser(
+        "flags", help="flag baselines (regression, crash, usability, performance)"
+    )
+    f.add_argument("--config", type=Path, default=Path("configs/flags.yaml"))
+    f.add_argument("--no-mlflow", action="store_true", help="do not log to MLflow")
     args = parser.parse_args(argv)
+
+    if args.command == "train" and args.model == "flags":
+        results = flags.run(
+            args.config,
+            log_to_mlflow=not args.no_mlflow,
+            predictions_dir=Path("data/interim/predictions/flags"),
+        )
+        for m, r in results.items():
+            print(
+                f"{m:12s} macro-F1 {r['val_macro_f1']:.3f} [{r['val_macro_f1_ci_low']:.3f}, "
+                f"{r['val_macro_f1_ci_high']:.3f}]  micro-F1 {r['val_micro_f1']:.3f}"
+                + (f"  run {r['run_id']}" if "run_id" in r else "")
+            )
+        return 0
 
     if args.command == "train" and args.model == "area":
         results = area.run(

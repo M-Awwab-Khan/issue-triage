@@ -1,7 +1,7 @@
 # Phase 2 scope: fine-tuned and "System One" models
 
 Status: **proposal for review.** Decided so far (2026-12-15, recorded in [decisions.md](decisions.md)): the
-evaluation protocol (section 5) and the role of flags (section 2). The other open decisions at the end are not
+evaluation protocol (section 5), the role of flags (section 2) and tracking (section 6). The other open decisions at the end are not
 decided yet. Measured numbers come from [results.md](results.md) (entry
 "Phase 2 scoping measurements"); estimates are marked as estimates.
 
@@ -92,7 +92,7 @@ Phase 1 pooled four 6-month folds. Fine-tuning every candidate on four folds is 
   512 tokens on about 40k issues for 3 epochs is on the order of an hour on a T4-class GPU, so E2-E6 are
   roughly 15-25 GPU hours in total. The free-tier quotas and session limits (Kaggle roughly 30 GPU hours a week
   with long session caps; Colab free is not guaranteed) must be checked before planning around them.
-- **Tracking (decision needed):** the MLflow server runs on the laptop at 127.0.0.1, which Kaggle and Colab
+- **Tracking (decided: run records replayed into the local MLflow):** the MLflow server runs on the laptop at 127.0.0.1, which Kaggle and Colab
   cannot reach. Proposed: the notebook writes a run record (JSON of params and metrics, predictions Parquet,
   git commit, dataset md5) to the Kaggle output and R2; a local script replays it into MLflow with the same
   tags. The rule "no number without an MLflow run" then still holds. Alternative: expose the server through a
@@ -124,7 +124,8 @@ Decided (2026-12-15):
 1. **Protocol:** last fold only for the search, then one test scoring of the retrained winner (section 5).
 2. **Flags:** report-only, with a logistic regression baseline built first (section 2).
 
+3. **Tracking:** run records replayed into the local MLflow (decisions.md, 2026-12-15).
+
 Still open:
-3. **Tracking:** run-record replay into the local MLflow (proposed) or a tunnel to the server?
 4. **System One arm timing:** encoders first, then `d1-omni-600M` (proposed), or d1 earlier?
 5. **Loss and threshold choices** are left to experiments E5, not decided now.
