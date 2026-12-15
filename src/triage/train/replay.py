@@ -6,7 +6,9 @@ only under an `nb_` prefix and are cross-checked against the recomputation, neve
 results.md.
 
 A record is refused when:
-- its tree was dirty when the notebook ran (the commit would not reproduce the code);
+- its tree was dirty when the notebook ran (the commit would not reproduce the code), unless the
+  caller states a reason with `accept_dirty`; the run is then tagged `dirty_override` and keeps
+  `git_dirty=true`;
 - its dataset md5 is not the one in this checkout's `dvc.lock` (numbers about other data);
 - the notebook's best-epoch score and the local recomputation disagree (something is off);
 - the same record (same sha256) was already replayed.
@@ -48,12 +50,19 @@ def replay(
     tracking_uri: str | None = None,
     n_boot: int = 1000,
     seed: int = 42,
+    accept_dirty: str | None = None,
 ) -> dict[str, Any]:
     """Log one MLflow run for the record in `folder`; returns run id, tags, recomputed metrics."""
     record, preds, sha = read_run_record(folder)
 
-    if record["git_dirty"] != "false":
-        raise RecordError(f"the notebook ran on a dirty tree (git_dirty={record['git_dirty']})")
+    dirty = record["git_dirty"] != "false"
+    if accept_dirty is not None and not accept_dirty.strip():
+        raise RecordError("accept_dirty needs a reason")
+    if dirty and accept_dirty is None:
+        raise RecordError(
+            f"the notebook ran on a dirty tree (git_dirty={record['git_dirty']}); "
+            "to record it anyway, state the reason with --accept-dirty"
+        )
     local = dvc_hashes(root / "dvc.lock")
     for key in ("dvc_raw_md5", "dvc_processed_md5"):
         if record[key] != local[key]:
@@ -95,6 +104,8 @@ def replay(
         "model_name": record.get("model_name", ""),
         "gpu": ", ".join(record.get("hardware", {}).get("cuda_devices", [])),
     }
+    if dirty and accept_dirty is not None:
+        tags["dirty_override"] = accept_dirty.strip()
     metrics = (
         type_ev.to_metrics("val_type_")
         | area_ev.to_metrics("val_area_")
