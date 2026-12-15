@@ -1,0 +1,26 @@
+# Flag task: four yes/no labels (regression, crash, usability, performance), predicted independently.
+# Same folds and test period as the type and area tasks. Population: all issues with settled labels.
+# Report-only in Phase 2 (decisions.md, 2026-12-15): a baseline for the fine-tuned model's flag heads.
+experiment: issue-triage/phase1-flags
+seed: 42
+task: flags
+train_start: 2016-01-01
+models: [none, keywords, lr_balanced]
+evaluation:
+  n_boot: 1000
+  ci_level: 0.95
+
+dataset:
+  processed: data/processed/issues.parquet
+  mapping: configs/label_mapping.yaml
+  lock: dvc.lock
+
+window:
+  train_starts: [2016-01-01] # unused by the flags runner (train_start above); keeps the window block validating the same way
+  folds:
+    - {val_start: 2023-01-01, val_end: 2023-07-01}
+    - {val_start: 2023-07-01, val_end: 2024-01-01}
+    - {val_start: 2024-01-01, val_end: 2024-07-01}
+    - {val_start: 2024-07-01, val_end: 2025-01-01}
+  test_start: 2025-01-01
+  test_end: null

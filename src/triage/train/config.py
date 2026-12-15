@@ -90,6 +90,24 @@ class AreaConfig(BaseModel):
     window: WindowConfig
 
 
+class FlagsConfig(BaseModel):
+    """Phase 1/2 flag task (configs/flags.yaml): four yes/no flags, same windows as the other
+    tasks."""
+
+    experiment: str
+    seed: int
+    task: Literal["flags"]
+    train_start: date
+    models: list[Literal["none", "keywords", "lr_balanced"]]
+    evaluation: EvalConfig = EvalConfig()
+    dataset: DatasetConfig
+    window: WindowConfig
+
+
+def load_flags_config(path: Path) -> FlagsConfig:
+    return FlagsConfig.model_validate(yaml.safe_load(path.read_text(encoding="utf-8")))
+
+
 def load_area_config(path: Path) -> AreaConfig:
     return AreaConfig.model_validate(yaml.safe_load(path.read_text(encoding="utf-8")))
 
