@@ -1,7 +1,8 @@
 # Phase 2 scope: fine-tuned and "System One" models
 
-Status: **proposal for review.** Nothing here is decided until the open decisions at the end are answered and
-recorded in [decisions.md](decisions.md). Measured numbers come from [results.md](results.md) (entry
+Status: **proposal for review.** Decided so far (2026-12-15, recorded in [decisions.md](decisions.md)): the
+evaluation protocol (section 5) and the role of flags (section 2). The other open decisions at the end are not
+decided yet. Measured numbers come from [results.md](results.md) (entry
 "Phase 2 scoping measurements"); estimates are marked as estimates.
 
 ## 1. Goal and the bars to beat
@@ -32,7 +33,7 @@ Measured before the test period (settled labels, created before 2025-01-01) and 
 - **Training one model on all three** means each issue only contributes to the heads it has a label for
   (a masked loss): 7,512 issues have an area but no type, and all issues have flags. This is a design
   point to defend: a missing label is not a negative.
-- **Flags are a stretch goal.** Phase 1 built no flag baseline, so there is no bar. Their positive rate also
+- **Flags are report-only (decided).** Phase 1 built no flag baseline, so there is no bar. Their positive rate also
   moves over time (regression 7.6% before the test period against 15.5% in it, performance 1.0% against
   2.6%), so they are reported, not claimed, until a logistic regression baseline exists.
 - Known weak spots carried from Phase 1: label noise in discussion, documentation and enhancement; the
@@ -71,16 +72,16 @@ Not used: unaffiliated community "Jev" clones (see decisions.md, System One entr
 final candidate uses at least 3 seeds, reported as mean and spread, and the paired comparison uses the
 median-seed (or seed-averaged) predictions; the search runs use one seed and are labelled as such.
 
-## 5. Evaluation protocol (decision needed)
+## 5. Evaluation protocol (decided: last fold for the search)
 
 Phase 1 pooled four 6-month folds. Fine-tuning every candidate on four folds is about four times the GPU cost.
 
-- **Proposed:** search on the **last fold only** (train before 2024-07-01, validate 2024-07-01 to
+- **Decided:** search on the **last fold only** (train before 2024-07-01, validate 2024-07-01 to
   2025-01-01), with the logistic regression's predictions on the same fold as the paired comparison. Then
   retrain the chosen configuration on all history before 2025 (`make_final_split`) and score the test period
   once. Cost: wider intervals (about 2,900 validation issues), and a risk of fitting one fold, which is why
   the chosen model is also checked on one earlier fold.
-- Alternative: all four folds for every candidate (cleaner, about four times the GPU time).
+- Not chosen: all four folds for every candidate (cleaner, about four times the GPU time).
 - Before either: re-run the tuned type logistic regression (C = 1) on the chosen fold(s) and save its
   predictions, so the paired comparison has the right reference (the Phase 1 tuning runs did not keep them).
 
@@ -117,10 +118,13 @@ Per [AGENTS.md](../AGENTS.md), you write and can defend the core pieces; I scaff
 5. Experiments E0 to E4, then E5, then E6, each with a results.md entry.
 6. Calibration (reliability diagram, ECE, temperature scaling), error analysis, ONNX export and latency.
 
-## 9. Open decisions
+## 9. Decisions
 
-1. **Protocol:** last fold only for the search (proposed) or all four folds?
-2. **Tracking:** run-record replay into the local MLflow (proposed) or a tunnel to the server?
-3. **Flags:** report-only stretch with a logistic regression baseline first (proposed), or out of scope?
+Decided (2026-12-15):
+1. **Protocol:** last fold only for the search, then one test scoring of the retrained winner (section 5).
+2. **Flags:** report-only, with a logistic regression baseline built first (section 2).
+
+Still open:
+3. **Tracking:** run-record replay into the local MLflow (proposed) or a tunnel to the server?
 4. **System One arm timing:** encoders first, then `d1-omni-600M` (proposed), or d1 earlier?
-5. **Loss/threshold choices** are left to experiments E5, not decided now.
+5. **Loss and threshold choices** are left to experiments E5, not decided now.

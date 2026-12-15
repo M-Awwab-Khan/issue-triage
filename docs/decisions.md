@@ -19,6 +19,14 @@ Format:
 - Hosting provider for the server
 - LLM provider for summaries and the agent
 
+## 2026-12-15 · Phase 2 evaluation protocol: last fold for the search; flags are report-only
+- Why (protocol): fine-tuning costs hours of GPU per run, and Phase 2 will try about 12 to 15 configurations. Scoring each on all four validation folds would multiply the GPU cost by about four. The free Kaggle and Colab quotas are limited.
+- Decision (protocol): search on the last fold only (train before 2024-07-01, validate 2024-07-01 to 2025-01-01, about 2,900 issues), with the logistic regression's predictions on the same fold as the paired reference. The chosen configuration is retrained on all history before 2025 (`make_final_split`) and the test period is scored once. The winner is also checked on one earlier fold, to limit the risk of fitting one window. Before the search, the tuned type logistic regression (C = 1) is re-run on the chosen fold(s) with its predictions saved.
+- Why (flags): the four flag heads (regression, crash, usability, performance) are cheap to add to a shared encoder, but Phase 1 built no flag baseline, so there is nothing to beat, and their positive rates drift over time (regression 7.6% before the test period, 15.5% inside it).
+- Decision (flags): add the flag heads and report their numbers, but they are not a success criterion. A logistic regression flag baseline is built first (same shape as the area baseline); only after that can flags become a real comparison.
+- Alternatives considered: all four folds for every candidate (cleaner, about four times the GPU time); dropping flags (less work, loses the one-pass type, area and flags story).
+- Consequences: validation intervals on one fold are wider (about 2,900 issues), so small differences between candidates may not be resolvable; claims about the final candidate still need at least 3 seeds. The open items in `docs/phase2-scope.md` section 9 (tracking, System One timing, loss and threshold choices) are not decided here.
+
 ## 2026-12-14 · Cloudflare R2 as the cloud DVC remote, cleaned layer only
 - Why: Phase 2 trains on Kaggle or Colab, which cannot reach the laptop folder used as the local DVC remote. R2 is S3-compatible (DVC's S3 backend works with an endpoint URL), has a free tier far above our size (cleaned layer 47 MB), and charges no egress fees for downloads from notebooks.
 - Decision: add an `r2` remote (bucket `issue-triage-dvc`, prefix `issue-triage`) next to the local one, which stays the default. Push only the `clean` stage outputs (cleaned Parquet and report). The raw export (usernames, emails) is not uploaded. The bucket is private; credentials live only in `.env` or the notebook platform's secrets and reach DVC through `scripts/dvc_r2.py`. Setup and the Kaggle/Colab recipe are in `docs/dvc-remote.md`.
