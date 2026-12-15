@@ -19,6 +19,13 @@ Format:
 - Hosting provider for the server
 - LLM provider for summaries and the agent
 
+## 2026-12-14 · Cloudflare R2 as the cloud DVC remote, cleaned layer only
+- Why: Phase 2 trains on Kaggle or Colab, which cannot reach the laptop folder used as the local DVC remote. R2 is S3-compatible (DVC's S3 backend works with an endpoint URL), has a free tier far above our size (cleaned layer 47 MB), and charges no egress fees for downloads from notebooks.
+- Decision: add an `r2` remote (bucket `issue-triage-dvc`, prefix `issue-triage`) next to the local one, which stays the default. Push only the `clean` stage outputs (cleaned Parquet and report). The raw export (usernames, emails) is not uploaded. The bucket is private; credentials live only in `.env` or the notebook platform's secrets and reach DVC through `scripts/dvc_r2.py`. Setup and the Kaggle/Colab recipe are in `docs/dvc-remote.md`.
+- Verified: a fresh checkout with no `data/` pulled both files and the Parquet's md5 matched `dvc.lock`.
+- Alternatives considered: Google Drive remote (OAuth friction in notebooks), AWS S3 (egress fees, more setup), DagsHub storage (another account, and the data is private), Kaggle Datasets (would publish or share the dataset).
+- Consequences: after any `dvc repro`, commit `dvc.lock` and push to R2 before a notebook pulls; the raw layer cannot be rebuilt from the cloud copy (it needs the Postgres sync); if a key is ever exposed, revoke the R2 token and create a new one.
+
 ## 2026-12-14 · Phase 1 complete: tuned type setting adopted, bars for Phase 2
 - Why: the tuning rule (adopt only if the paired interval beats the default) adopted C = 1 for the type model (+0.017 [+0.005, +0.029]) and kept the default for the area model (no trial beat it). The test period was then scored once (results.md), with the settings already fixed. Phase 1 "done when": test numbers with MLflow run IDs are in results.md, and the error analyses (type and area) note the top confusions.
 - Bars for Phase 2 (test period, scored once, do not re-score): area balanced logistic regression macro-F1 0.635 [0.621, 0.646], micro-F1 0.698, precision@1 0.760; type balanced logistic regression (C = 1) four-class macro-F1 0.360 [0.335, 0.384], bug vs non-bug 0.621 [0.605, 0.636]. A Phase 2 model must beat these on the same split with the paired macro-F1 interval above 0. During development Phase 2 chooses settings on the validation folds (area 0.655, type 0.379) and the test period is scored once at the end, as in Phase 1.
