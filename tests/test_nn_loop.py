@@ -1,23 +1,19 @@
-from pathlib import Path
-from types import SimpleNamespace
 from typing import Any
 
 import numpy as np
-import pandas as pd
 import pytest
 
 torch = pytest.importorskip("torch")
 
-from nn_stub import TOK  # noqa: E402
-from torch import Tensor, nn  # noqa: E402
+from nn_toy import AREAS, H, TinyEncoder, toy_data  # noqa: E402
+from torch import nn  # noqa: E402
 
 from triage.nn import loop  # noqa: E402
-from triage.nn.config import load_nn_config  # noqa: E402
-from triage.nn.encode import FLAGS, EncodedSet, encode_frame  # noqa: E402
+from triage.nn.decode import area_prediction  # noqa: E402
+from triage.nn.encode import EncodedSet  # noqa: E402
 from triage.nn.loop import (  # noqa: E402
     EarlyStopper,
     TrainSettings,
-    area_prediction,
     fit,
     linear_warmup_decay,
     make_optimizer,
@@ -27,52 +23,12 @@ from triage.nn.loop import (  # noqa: E402
 )
 from triage.nn.model import LossWeights, MultiHeadModel  # noqa: E402
 
-AREAS = ["topic:core", "topic:editor"]
-H = 16
 CPU = torch.device("cpu")
-
-
-class TinyEncoder(nn.Module):
-    def __init__(self) -> None:
-        super().__init__()
-        self.emb = nn.Embedding(300, H)
-        self.norm = nn.LayerNorm(H)
-
-    def forward(self, input_ids: Tensor, attention_mask: Tensor) -> SimpleNamespace:
-        return SimpleNamespace(last_hidden_state=self.norm(self.emb(input_ids)))
 
 
 def _model(pooling: str = "mean") -> MultiHeadModel:
     torch.manual_seed(0)
     return MultiHeadModel(TinyEncoder(), H, len(AREAS), pooling=pooling, dropout=0.0)  # type: ignore[arg-type]
-
-
-def _data(n: int = 48, seed: int = 0) -> EncodedSet:
-    """A learnable toy task: the first letter of the title decides type, area and the crash flag."""
-    rng = np.random.default_rng(seed)
-    letter = rng.choice(["a", "b"], size=n)
-    start = pd.Timestamp("2024-01-01", tz="UTC")
-    df = pd.DataFrame(
-        {
-            "issue_number": np.arange(n),
-            "created_at": start + pd.to_timedelta(np.arange(n) * 3, "D"),
-            "title": [c * 3 for c in letter],
-            "body": [c * 12 for c in letter],
-            "type": [("bug" if c == "a" else "enhancement") for c in letter],
-            "areas": [["topic:core"] if c == "a" else ["topic:editor"] for c in letter],
-        }
-    )
-    df["type"] = df["type"].astype(object)
-    df["areas"] = df["areas"].astype(object)
-    df.loc[df.index % 7 == 0, "type"] = None  # a few issues with no type label
-    df.loc[df.index % 5 == 0, "areas"] = None  # a few with no area label
-    for f in FLAGS:
-        df[f] = False
-    df["flag_crash"] = letter == "a"
-    cfg = load_nn_config(Path("configs/nn_data.yaml")).model_copy(
-        update={"max_len": 30, "title_max_tokens": 5}
-    )
-    return encode_frame(df, TOK, cfg, AREAS)  # type: ignore[arg-type]
 
 
 # --- optimizer and schedule ---------------------------------------------------------------------
@@ -151,7 +107,7 @@ def test_an_improvement_resets_the_patience_counter() -> None:
 
 
 def test_predict_keeps_the_row_order_whatever_the_batch_size() -> None:
-    data, m = _data(20), _model()
+    data, m = toy_data(20), _model()
     a = predict(m, data, 0, CPU, batch_size=3)
     b = predict(m, data, 0, CPU, batch_size=20)
     for k in a:
@@ -162,7 +118,7 @@ def test_predict_keeps_the_row_order_whatever_the_batch_size() -> None:
 
 
 def test_predict_does_not_change_the_model_and_leaves_eval_mode() -> None:
-    data, m = _data(8), _model()
+    data, m = toy_data(8), _model()
     before = {k: v.clone() for k, v in m.state_dict().items()}
     predict(m, data, 0, CPU)
     assert not m.training
@@ -180,7 +136,7 @@ def _perfect_logits(data: EncodedSet) -> dict[str, np.ndarray]:
 
 
 def test_perfect_logits_score_one_where_classes_exist() -> None:
-    data = _data(60)
+    data = toy_data(60)
     m = score(_perfect_logits(data), data)
     assert m["type_accuracy"] == 1.0
     assert m["area_micro_f1"] == 1.0 and m["area_p_at_1"] == 1.0 and m["area_macro_f1"] == 1.0
@@ -188,7 +144,7 @@ def test_perfect_logits_score_one_where_classes_exist() -> None:
 
 
 def test_rows_without_a_label_are_not_scored_for_that_head() -> None:
-    data = _data(60)
+    data = toy_data(60)
     good = _perfect_logits(data)
     bad = {k: v.copy() for k, v in good.items()}
     bad["type"][~data.type_mask] = np.array([5.0, -5.0, -5.0, -5.0])  # wrong guess, no label
@@ -220,7 +176,7 @@ FAST = TrainSettings(epochs=6, batch_size=8, lr_encoder=1e-2, lr_head=1e-2, pati
 
 
 def test_fit_learns_the_toy_task_and_the_loss_falls() -> None:
-    res = fit(_model(), _data(64, 0), _data(40, 1), 0, FAST, CPU)
+    res = fit(_model(), toy_data(64, 0), toy_data(40, 1), 0, FAST, CPU)
     losses = [h["train_loss_total"] for h in res.history]
     assert losses[-1] < losses[0] * 0.5
     best = res.history[res.best_epoch - 1]
@@ -229,9 +185,9 @@ def test_fit_learns_the_toy_task_and_the_loss_falls() -> None:
 
 
 def test_fit_restores_the_best_epoch_not_the_last() -> None:
-    val = _data(40, 1)
+    val = toy_data(40, 1)
     m: Any = _model()
-    res = fit(m, _data(64, 0), val, 0, FAST, CPU)
+    res = fit(m, toy_data(64, 0), val, 0, FAST, CPU)
     again = predict(m, val, 0, CPU)
     for k in again:
         np.testing.assert_allclose(again[k], res.best_logits[k], atol=1e-5)
@@ -241,13 +197,13 @@ def test_fit_stops_early_when_validation_stops_improving(monkeypatch: pytest.Mon
     values = iter([0.5, 0.4, 0.3, 0.2, 0.1, 0.0])
     monkeypatch.setattr(loop, "selection_value", lambda metrics, select_on: next(values))
     s = TrainSettings(epochs=6, batch_size=8, patience=2)
-    res = fit(_model(), _data(32, 0), _data(16, 1), 0, s, CPU)
+    res = fit(_model(), toy_data(32, 0), toy_data(16, 1), 0, s, CPU)
     assert res.stopped_early and len(res.history) == 3 and res.best_epoch == 1
 
 
 def test_fit_is_deterministic_for_a_seed() -> None:
-    a = fit(_model(), _data(32, 0), _data(16, 1), 0, FAST, CPU)
-    b = fit(_model(), _data(32, 0), _data(16, 1), 0, FAST, CPU)
+    a = fit(_model(), toy_data(32, 0), toy_data(16, 1), 0, FAST, CPU)
+    b = fit(_model(), toy_data(32, 0), toy_data(16, 1), 0, FAST, CPU)
     assert [h["train_loss_total"] for h in a.history] == [h["train_loss_total"] for h in b.history]
 
 
@@ -261,7 +217,7 @@ def test_gradients_are_clipped_with_the_configured_norm(monkeypatch: pytest.Monk
 
     monkeypatch.setattr(nn.utils, "clip_grad_norm_", spy)
     s = TrainSettings(epochs=1, batch_size=8, grad_clip=0.37)
-    fit(_model(), _data(16, 0), _data(8, 1), 0, s, CPU)
+    fit(_model(), toy_data(16, 0), toy_data(8, 1), 0, s, CPU)
     assert seen and set(seen) == {0.37}
 
 
@@ -287,7 +243,7 @@ def test_gradients_are_cleared_before_every_batch(monkeypatch: pytest.MonkeyPatc
         real(self, *a, **k)
 
     monkeypatch.setattr(torch.optim.AdamW, "zero_grad", spy)
-    _one_epoch(_model(), TrainSettings(batch_size=8), _data(32, 0))
+    _one_epoch(_model(), TrainSettings(batch_size=8), toy_data(32, 0))
     assert len(calls) == 4  # 32 rows / 8 per batch
 
 
@@ -298,7 +254,7 @@ def test_a_training_epoch_puts_the_model_in_train_mode() -> None:
     m.register_forward_pre_hook(
         lambda module, args, kwargs: modes.append(module.training), with_kwargs=True
     )
-    _one_epoch(m, TrainSettings(batch_size=8), _data(16, 0))
+    _one_epoch(m, TrainSettings(batch_size=8), toy_data(16, 0))
     assert modes and all(modes)
 
 
@@ -313,12 +269,12 @@ def test_fit_shuffles_the_training_set_but_not_the_validation_set(
         return real(data, pad_id, batch_size, shuffle=shuffle, seed=seed)
 
     monkeypatch.setattr(loop, "make_loader", spy)
-    fit(_model(), _data(16, 0), _data(8, 1), 0, TrainSettings(epochs=1, batch_size=8), CPU)
+    fit(_model(), toy_data(16, 0), toy_data(8, 1), 0, TrainSettings(epochs=1, batch_size=8), CPU)
     assert flags == [True, False]  # the train loader, then the validation loader in predict
 
 
 def test_the_training_loop_uses_the_configured_loss_weights() -> None:
-    data = _data(16, 0)
+    data = toy_data(16, 0)
     only_type = TrainSettings(batch_size=16, loss_weights=LossWeights(1.0, 0.0, 0.0))
     only_area = TrainSettings(batch_size=16, loss_weights=LossWeights(0.0, 1.0, 0.0))
     a = _one_epoch(_model(), only_type, data)

@@ -79,7 +79,26 @@ def main(argv: list[str] | None = None) -> int:
     )
     f.add_argument("--config", type=Path, default=Path("configs/flags.yaml"))
     f.add_argument("--no-mlflow", action="store_true", help="do not log to MLflow")
+    rp = sub.add_parser("replay", help="log a notebook's run record into the local MLflow")
+    rp.add_argument("folder", type=Path, help="folder with record.json and predictions.parquet")
     args = parser.parse_args(argv)
+
+    if args.command == "replay":
+        from triage.nn.record import RecordError
+        from triage.train.replay import replay
+
+        try:
+            replayed = replay(args.folder)
+        except RecordError as e:
+            print(f"refused: {e}", file=sys.stderr)
+            return 2
+        m = replayed["metrics"]
+        print(
+            f"run {replayed['run_id']}  area macro-F1 {m['val_area_macro_f1']:.3f}  "
+            f"type macro-F1 {m['val_type_macro_f1']:.3f}  "
+            f"flags macro-F1 {m['val_flags_macro_f1']:.3f}"
+        )
+        return 0
 
     if args.command == "train" and args.model == "flags":
         results = flags.run(

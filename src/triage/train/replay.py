@@ -1,0 +1,125 @@
+"""Replay a notebook's run record into the local MLflow server.
+
+The notebook wrote `record.json` and `predictions.parquet` (see `triage.nn.record`). Here every
+metric is recomputed from the predictions with `triage.eval`; the notebook's own numbers are logged
+only under an `nb_` prefix and are cross-checked against the recomputation, never used for
+results.md.
+
+A record is refused when:
+- its tree was dirty when the notebook ran (the commit would not reproduce the code);
+- its dataset md5 is not the one in this checkout's `dvc.lock` (numbers about other data);
+- the notebook's best-epoch score and the local recomputation disagree (something is off);
+- the same record (same sha256) was already replayed.
+"""
+
+from __future__ import annotations
+
+import os
+import tempfile
+from pathlib import Path
+from typing import Any
+
+import mlflow
+from dotenv import load_dotenv
+
+from triage.nn.record import RecordError, dvc_hashes, evaluate_predictions, read_run_record
+from triage.train.tracking import DEFAULT_URI, flatten
+
+TOLERANCE = 1e-4  # the notebook scores with the same rules; point metrics must agree this closely
+
+
+def _already_replayed(experiment: str, sha: str) -> str | None:
+    exp = mlflow.get_experiment_by_name(experiment)
+    if exp is None:
+        return None
+    found = mlflow.search_runs(
+        experiment_ids=[exp.experiment_id],
+        filter_string=f"tags.record_sha256 = '{sha}'",
+        max_results=1,
+        output_format="list",
+    )
+    return str(found[0].info.run_id) if found else None
+
+
+def replay(
+    folder: Path,
+    *,
+    root: Path = Path("."),
+    tracking_uri: str | None = None,
+    n_boot: int = 1000,
+    seed: int = 42,
+) -> dict[str, Any]:
+    """Log one MLflow run for the record in `folder`; returns run id, tags, recomputed metrics."""
+    record, preds, sha = read_run_record(folder)
+
+    if record["git_dirty"] != "false":
+        raise RecordError(f"the notebook ran on a dirty tree (git_dirty={record['git_dirty']})")
+    local = dvc_hashes(root / "dvc.lock")
+    for key in ("dvc_raw_md5", "dvc_processed_md5"):
+        if record[key] != local[key]:
+            raise RecordError(
+                f"{key} differs from this checkout's dvc.lock; pull the matching data"
+            )
+
+    type_ev, area_ev, flag_ev = evaluate_predictions(
+        preds, record["areas"], n_boot=n_boot, seed=seed
+    )
+    best = record["history"][record["best_epoch"] - 1]
+    for name, local_value in (
+        ("area_macro_f1", area_ev.macro_f1),
+        ("type_macro_f1", type_ev.macro_f1),
+        ("flags_macro_f1", flag_ev.macro_f1),
+    ):
+        if abs(best[name] - local_value) > TOLERANCE:
+            raise RecordError(
+                f"{name}: notebook {best[name]:.6f} vs local {local_value:.6f}; "
+                "the saved predictions are not those of the best epoch"
+            )
+
+    load_dotenv()
+    mlflow.set_tracking_uri(tracking_uri or os.environ.get("MLFLOW_TRACKING_URI", DEFAULT_URI))
+    mlflow.set_experiment(record["experiment"])
+    existing = _already_replayed(record["experiment"], sha)
+    if existing:
+        raise RecordError(f"this record was already replayed as run {existing}")
+
+    tags = {
+        "git_commit": record["git_commit"],
+        "git_dirty": record["git_dirty"],
+        "dvc_raw_md5": record["dvc_raw_md5"],
+        "dvc_processed_md5": record["dvc_processed_md5"],
+        "label_mapping_version": str(record["label_mapping_version"]),
+        "source": "run_record",
+        "record_sha256": sha,
+        "kind": record["kind"],
+        "model_name": record.get("model_name", ""),
+        "gpu": ", ".join(record.get("hardware", {}).get("cuda_devices", [])),
+    }
+    metrics = (
+        type_ev.to_metrics("val_type_")
+        | area_ev.to_metrics("val_area_")
+        | flag_ev.to_metrics("val_flags_")
+    )
+    with mlflow.start_run(run_name=record["run_name"]) as run:
+        mlflow.set_tags(tags)
+        mlflow.log_params(
+            flatten(record["params"])
+            | {"seed": record["seed"], "best_epoch": record["best_epoch"], "n_val": record["n_val"]}
+        )
+        mlflow.log_metrics(metrics)
+        if record.get("total_seconds") is not None:
+            mlflow.log_metric("total_seconds", float(record["total_seconds"]))
+        for row in record["history"]:  # the notebook's own per-epoch numbers, kept apart (nb_)
+            step = int(row["epoch"])
+            mlflow.log_metrics(
+                {f"nb_{k}": float(v) for k, v in row.items() if k != "epoch"}, step=step
+            )
+        mlflow.log_artifact(str(folder / "record.json"))
+        mlflow.log_artifact(str(folder / "predictions.parquet"))
+        with tempfile.TemporaryDirectory() as tmp:
+            for name, ev in (("type", type_ev), ("area", area_ev), ("flags", flag_ev)):
+                path = Path(tmp) / f"per_class_{name}.csv"
+                (ev.per_class if name == "type" else ev.per_label).to_csv(path)  # type: ignore[union-attr]
+                mlflow.log_artifact(str(path))
+        run_id = run.info.run_id
+    return {"run_id": run_id, "tags": tags, "metrics": metrics}

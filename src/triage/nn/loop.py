@@ -15,6 +15,7 @@ Nothing here reads the test period: the caller decides which sets to pass in.
 from __future__ import annotations
 
 import random
+import time
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 
@@ -28,10 +29,9 @@ from torch.utils.data import DataLoader
 from triage.eval.metrics import confusion_matrix, macro_f1_from_confusion
 from triage.eval.multilabel import evaluate_multilabel
 from triage.nn.dataset import IssueDataset, collate
+from triage.nn.decode import area_prediction, flag_prediction
 from triage.nn.encode import FLAGS, TYPES, EncodedSet
 from triage.nn.model import LossWeights, MultiHeadModel, multitask_loss
-
-AREA_THRESHOLD = 0.5  # the same rule as the Phase 1 area baseline: score >= 0.5, top area always in
 
 
 @dataclass(frozen=True)
@@ -200,19 +200,6 @@ def predict(
 # --- scoring ------------------------------------------------------------------------------------
 
 
-def _sigmoid(x: np.ndarray) -> np.ndarray:
-    return 1.0 / (1.0 + np.exp(-x))
-
-
-def area_prediction(area_logits: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """(predicted areas as a boolean matrix, index of the top-scored area): the Phase 1 rule."""
-    prob = _sigmoid(area_logits)
-    top = prob.argmax(axis=1)
-    pred = prob >= AREA_THRESHOLD
-    pred[np.arange(len(pred)), top] = True  # every issue gets at least one suggestion
-    return pred, top
-
-
 def score(logits: dict[str, np.ndarray], data: EncodedSet) -> dict[str, float]:
     """Point metrics per head on the rows that have a label for it. No intervals (see below).
 
@@ -238,11 +225,11 @@ def score(logits: dict[str, np.ndarray], data: EncodedSet) -> dict[str, float]:
     out["area_micro_f1"] = area_eval.micro_f1
     out["area_p_at_1"] = area_eval.p_at_1
 
-    pred_f = _sigmoid(logits["flags"]) >= 0.5
+    pred_f, top_f = flag_prediction(logits["flags"])
     flag_eval = evaluate_multilabel(
         data.flag_labels > 0.5,
         pred_f,
-        logits["flags"].argmax(axis=1),
+        top_f,
         FLAGS,
         groups=data.groups,
         n_boot=100,
@@ -323,6 +310,7 @@ def fit(
     scaler = torch.amp.GradScaler("cuda", enabled=use_amp)
 
     stopper = EarlyStopper(s.patience)
+    started = time.time()
     best_state: dict[str, torch.Tensor] = {}
     best_logits: dict[str, np.ndarray] = {}
     history: list[dict[str, float]] = []
@@ -330,7 +318,8 @@ def fit(
         losses = train_one_epoch(model, loader, optimizer, scheduler, s, device, scaler)
         logits = predict(model, val, pad_id, device, mixed_precision=use_amp)
         metrics = score(logits, val)
-        row = {"epoch": float(epoch)} | {f"train_loss_{k}": v for k, v in losses.items()} | metrics
+        row = {"epoch": float(epoch), "elapsed_s": time.time() - started}
+        row |= {f"train_loss_{k}": v for k, v in losses.items()} | metrics
         history.append(row)
         if on_epoch is not None:
             on_epoch(epoch, row)
