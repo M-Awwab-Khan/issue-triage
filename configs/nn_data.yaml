@@ -1,0 +1,27 @@
+# Phase 2 data settings (docs/phase2-scope.md, decisions.md 2026-12-15).
+# Search on the last fold, check the winner on the fold before it, test once at the end.
+seed: 42
+tokenizer: answerdotai/ModernBERT-base # any Hugging Face tokenizer; the model decides the special tokens
+max_len: 512 # total tokens including special tokens; ModernBERT experiments may use 1024
+title_max_tokens: 64 # the title is always kept, cut to this if longer
+head_fraction: 0.75 # of the body budget, the share taken from the START of the body (the rest from the END)
+body_char_limit: 6000 # characters kept at each end BEFORE tokenizing, to bound the work on huge pasted logs
+
+train_start: 2016-01-01
+search_fold: 2024-07-01 # validation fold used for the model search (val_start)
+check_fold: 2024-01-01 # earlier fold used to check the winner
+
+dataset:
+  processed: data/processed/issues.parquet
+  mapping: configs/label_mapping.yaml
+  lock: dvc.lock
+
+window:
+  train_starts: [2016-01-01] # unused here; keeps the window block validating like the other configs
+  folds:
+    - {val_start: 2023-01-01, val_end: 2023-07-01}
+    - {val_start: 2023-07-01, val_end: 2024-01-01}
+    - {val_start: 2024-01-01, val_end: 2024-07-01}
+    - {val_start: 2024-07-01, val_end: 2025-01-01}
+  test_start: 2025-01-01
+  test_end: null
