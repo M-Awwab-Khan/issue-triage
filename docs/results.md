@@ -14,6 +14,16 @@ Format:
 
 ---
 
+## 2026-12-16 · Phase 2 · E5b tuned area thresholds on saved predictions (validation only, no new training)
+- Task: do tuned decision thresholds improve the area head over the fixed 0.5 rule? Applied to the saved logits of three recorded runs (E1b DistilBERT, E5 DistilBERT weighted, E3 ModernBERT), search-fold validation, 2,769 labelled issues. Variants: one global threshold for all areas, or one per area (an area with fewer than 10 positives in the tuning rows keeps 0.5); thresholds from a grid 0.05 to 0.95. To avoid scoring thresholds on the rows that chose them, the validation weeks are cut into 2 (or 4) consecutive time blocks and the thresholds for each block are tuned on the other blocks (`src/triage/nn/thresholds.py`, `scripts/phase2/threshold_study.py`). Top-scored area always included, as before. Intervals: paired week bootstrap against the 0.5 rule, 1,000 resamples, seed 42.
+- Area macro-F1 difference against the fixed 0.5 rule (2 blocks / 4 blocks), global then per-area:
+  - E1b: +0.003 [-0.003, +0.008] / +0.000 [-0.006, +0.006]; per-area -0.003 [-0.011, +0.004] / +0.004 [-0.004, +0.012]
+  - E5: +0.010 [+0.002, +0.020] / +0.008 [-0.000, +0.017]; per-area +0.000 [-0.007, +0.007] / +0.006 [-0.003, +0.016]
+  - E3: +0.007 [-0.002, +0.020] / +0.007 [-0.002, +0.020]; per-area +0.009 [+0.001, +0.017] / +0.009 [-0.001, +0.020]
+  - Micro-F1 changes range from -0.009 to +0.005 (only E1b per-area with 2 blocks has an interval below 0: -0.009 [-0.014, -0.003]); precision@1 is unchanged by construction (the top area does not depend on thresholds).
+- Reading: no reliable gain. The point changes are between -0.003 and +0.010; 2 of the 12 intervals have a lower bound above 0 (E5 global with 2 blocks, E3 per-area with 2 blocks) and neither holds with 4 blocks. With 12 comparisons a couple of marginal intervals are expected by chance. Per-area thresholds are no better than one global threshold. Limits: the bootstrap does not re-tune thresholds inside each resample, so the intervals are a little too narrow; the first block's thresholds are tuned on later weeks (acceptable for an analysis of validation data, not for a deployed rule). Decision: keep the fixed 0.5 rule (decisions.md, 2026-12-16).
+- Dataset: DVC md5 as in the runs analysed · Commit: see PR · MLflow run: none (analysis of existing predictions, nothing logged).
+
 ## 2026-12-16 · Phase 2 · E5 class-weighted area loss, DistilBERT 8 epochs, search fold, seed 42 (validation only)
 - Task and split: same as the E1b entry below (search fold, 3,339 validation issues; type 2,290, area 2,769; test period not used). The only change from E1b: each area's positive term in the area loss is multiplied by `clip(((N - n_a) / n_a) ** 0.5, 1, 20)` (`area_weight_power` 0.5, `area_weight_max` 20; weights from training rows with an area label; decisions.md, 2026-12-16). Decision threshold unchanged (0.5, top area always included). 8 epochs, patience 3, seed 42. The epoch was chosen on validation area macro-F1: epoch 8 of 8 (the last, no early stop). Time: 5,234 s on one Tesla T4.
 - Validation area macro-F1 by epoch (notebook, not a result): 0.646, 0.656, 0.673, 0.671, 0.677, 0.668, 0.682, 0.686.

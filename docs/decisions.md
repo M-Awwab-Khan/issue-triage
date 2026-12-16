@@ -11,6 +11,11 @@ Format:
 - Consequences:
 ```
 
+## 2026-12-16 · Keep the fixed 0.5 area threshold; no tuned thresholds
+- Why: E5b (results.md) tuned one global and per-area thresholds with out-of-block cross-fitting on three recorded runs. Gains were at most +0.010 area macro-F1, mostly inside the noise, inconsistent between 2 and 4 blocks, and per-area thresholds were no better than one global value. Per-area thresholds also overfit areas with few positives and add a per-area parameter table to deploy and monitor.
+- Decision: the decision rule stays `sigmoid >= 0.5`, top-scored area always included, for the search and the final run. `triage.nn.thresholds` and `scripts/phase2/threshold_study.py` stay as the analysis. Revisit only if a final model shows clear miscalibration (the calibration step of Phase 2 will measure it).
+- Alternatives: one global tuned threshold (+0.007 to +0.010 point gain, not reliable); per-area thresholds (not better). Consequence: rare-area performance has to come from training (loss weighting, more data, a better encoder), not from decoding.
+
 ## 2026-12-16 · E5 weights the positives of each area by (negatives / positives) ** 0.5, capped at 20
 - Why: area macro-F1 treats all 28 areas equally and rare areas score low (E1b, E3 are only tied or slightly ahead of the logistic regression on it). With plain binary cross-entropy a rare area is almost always 'no', so predicting 'no' costs little. A positive weight makes missing a present area cost more.
 - Decision: `TrainSettings.area_weight_power` (0 = off, the default, so earlier runs are unchanged) and `area_weight_max`. The weight of area a is `clip(((N - n_a) / n_a) ** power, 1, max)` from the training rows that have an area label, never from validation. First test: power 0.5, cap 20 on DistilBERT at 8 epochs against E1b (same seed and settings). The 0.5 decision threshold stays; a separate threshold search is a later experiment so the two effects are not mixed.
