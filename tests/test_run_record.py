@@ -269,3 +269,19 @@ def test_the_record_lists_what_made_the_tree_dirty() -> None:
     _, record, _ = _trained()
     assert isinstance(record["git_changes"], list)
     assert len(record["git_changes"]) <= 50
+
+
+def test_replay_refuses_a_smoke_run_and_names_final_metrics_test(tmp_path: Path) -> None:
+    mlflow = pytest.importorskip("mlflow")
+    from triage.train.replay import replay
+
+    val, record, logits = _trained()
+    smoke = write_run_record(tmp_path / "smoke", record | {"kind": "smoke"}, val, logits)
+    uri = (tmp_path / "mlruns").as_uri()
+    with pytest.raises(RecordError, match="smoke"):
+        replay(smoke, tracking_uri=uri, n_boot=100)
+    final = write_run_record(tmp_path / "final", record | {"kind": "final"}, val, logits)
+    out = replay(final, tracking_uri=uri, n_boot=100)
+    metrics = mlflow.get_run(out["run_id"]).data.metrics
+    assert "test_area_macro_f1" in metrics and "val_area_macro_f1" not in metrics
+    assert mlflow.get_run(out["run_id"]).data.tags["kind"] == "final"

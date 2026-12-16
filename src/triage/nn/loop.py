@@ -290,6 +290,33 @@ class FitResult:
     stopped_early: bool
 
 
+def _prepare(
+    model: MultiHeadModel, train: EncodedSet, pad_id: int, s: TrainSettings, device: torch.device
+) -> tuple[
+    DataLoader[dict[str, torch.Tensor]],
+    AdamW,
+    LambdaLR,
+    torch.amp.GradScaler,
+    bool,
+    torch.Tensor | None,
+]:
+    """What `fit` and `fit_fixed` share: seed, loader, optimizer, schedule, scaler, weights."""
+    set_seed(s.seed)
+    model.to(device)
+    loader = make_loader(train, pad_id, s.batch_size, shuffle=True, seed=s.seed)
+    total_steps = s.epochs * len(loader)
+    optimizer = make_optimizer(model, s)
+    scheduler = linear_warmup_decay(optimizer, total_steps, int(s.warmup_fraction * total_steps))
+    use_amp = s.mixed_precision and device.type == "cuda"
+    scaler = torch.amp.GradScaler("cuda", enabled=use_amp)
+    pos_weight = None
+    if s.area_weight_power > 0:  # from the training rows only, never from validation
+        pos_weight = area_pos_weight(
+            train.area_labels, train.area_mask, s.area_weight_power, s.area_weight_max
+        ).to(device)
+    return loader, optimizer, scheduler, scaler, use_amp, pos_weight
+
+
 def fit(
     model: MultiHeadModel,
     train: EncodedSet,
@@ -304,20 +331,9 @@ def fit(
     The model ends with the weights of the best epoch (not the last one). `val` is only used to pick
     that epoch; it is the search fold, never the test period.
     """
-    set_seed(s.seed)
-    model.to(device)
-    loader = make_loader(train, pad_id, s.batch_size, shuffle=True, seed=s.seed)
-    total_steps = s.epochs * len(loader)
-    optimizer = make_optimizer(model, s)
-    scheduler = linear_warmup_decay(optimizer, total_steps, int(s.warmup_fraction * total_steps))
-    use_amp = s.mixed_precision and device.type == "cuda"
-    scaler = torch.amp.GradScaler("cuda", enabled=use_amp)
-
-    pos_weight = None
-    if s.area_weight_power > 0:  # from the training rows only, never from validation
-        pos_weight = area_pos_weight(
-            train.area_labels, train.area_mask, s.area_weight_power, s.area_weight_max
-        ).to(device)
+    loader, optimizer, scheduler, scaler, use_amp, pos_weight = _prepare(
+        model, train, pad_id, s, device
+    )
 
     stopper = EarlyStopper(s.patience)
     started = time.time()
@@ -346,3 +362,30 @@ def fit(
         best_logits=best_logits,
         stopped_early=len(history) < s.epochs,
     )
+
+
+def fit_fixed(
+    model: MultiHeadModel,
+    train: EncodedSet,
+    pad_id: int,
+    s: TrainSettings,
+    device: torch.device,
+    on_epoch: Callable[[int, dict[str, float]], None] | None = None,
+) -> list[dict[str, float]]:
+    """Train for exactly `s.epochs` and keep the LAST epoch. No validation, no early stopping.
+
+    Used for the final run on all history before the test period: there is no validation fold left
+    to pick an epoch on, and the test period must never be used for that. The number of epochs is
+    fixed beforehand from the search. Returns the per-epoch training losses.
+    """
+    loader, optimizer, scheduler, scaler, _, pos_weight = _prepare(model, train, pad_id, s, device)
+    started = time.time()
+    history: list[dict[str, float]] = []
+    for epoch in range(1, s.epochs + 1):
+        losses = train_one_epoch(model, loader, optimizer, scheduler, s, device, scaler, pos_weight)
+        row = {"epoch": float(epoch), "elapsed_s": time.time() - started}
+        row |= {f"train_loss_{k}": v for k, v in losses.items()}
+        history.append(row)
+        if on_epoch is not None:
+            on_epoch(epoch, row)
+    return history

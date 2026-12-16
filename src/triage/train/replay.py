@@ -54,6 +54,12 @@ def replay(
 ) -> dict[str, Any]:
     """Log one MLflow run for the record in `folder`; returns run id, tags, recomputed metrics."""
     record, preds, sha = read_run_record(folder)
+    if record["kind"] == "smoke":
+        raise RecordError(
+            "a smoke run is a check of the pipeline, not a result; it is not replayed"
+        )
+    # a final run is scored on the test period, a search or check run on a validation fold
+    prefix = "test_" if record["kind"] == "final" else "val_"
 
     dirty = record["git_dirty"] != "false"
     if accept_dirty is not None and not accept_dirty.strip():
@@ -107,9 +113,9 @@ def replay(
     if dirty and accept_dirty is not None:
         tags["dirty_override"] = accept_dirty.strip()
     metrics = (
-        type_ev.to_metrics("val_type_")
-        | area_ev.to_metrics("val_area_")
-        | flag_ev.to_metrics("val_flags_")
+        type_ev.to_metrics(f"{prefix}type_")
+        | area_ev.to_metrics(f"{prefix}area_")
+        | flag_ev.to_metrics(f"{prefix}flags_")
     )
     with mlflow.start_run(run_name=record["run_name"]) as run:
         mlflow.set_tags(tags)
