@@ -11,6 +11,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Literal
 
+import numpy as np
 import torch
 import torch.nn.functional as F  # noqa: N812 (the usual alias)
 from torch import nn
@@ -71,6 +72,24 @@ class MultiHeadModel(nn.Module):
         }
 
 
+def area_pos_weight(
+    area_labels: np.ndarray, area_mask: np.ndarray, power: float, max_weight: float
+) -> torch.Tensor:
+    """One weight per area for its positive examples: (negatives / positives) ** power, capped.
+
+    Counted over rows that have an area label only. Rare areas get a bigger weight, so missing one
+    costs more. `power` 0 gives all ones (no weighting), 1 is the full inverse frequency (can reach
+    the thousands for a rare area, which makes training unstable), 0.5 is the usual compromise. An
+    area with no positive example gets `max_weight`; no weight is below 1.
+    """
+    labelled = area_labels[area_mask] > 0.5
+    n = len(labelled)
+    pos = labelled.sum(axis=0).astype(np.float64)
+    ratio = (n - pos) / np.maximum(pos, 1.0)
+    weight = np.clip(ratio**power, 1.0, max_weight)
+    return torch.tensor(weight, dtype=torch.float32)
+
+
 def _mean_over(per_row: torch.Tensor, row_mask: torch.Tensor) -> torch.Tensor:
     """Average `per_row` over the rows where `row_mask` is True; 0 if there are none."""
     n = row_mask.sum()
@@ -82,12 +101,14 @@ def multitask_loss(
     logits: dict[str, torch.Tensor],
     batch: dict[str, torch.Tensor],
     weights: LossWeights = LossWeights(),  # noqa: B008 (frozen, safe as a default)
+    area_pos_weight: torch.Tensor | None = None,
 ) -> tuple[torch.Tensor, dict[str, float]]:
     """Total loss plus the three parts (as floats, for logging).
 
     - type: cross-entropy (one of 4 classes), only over rows that have a type (`type_mask`).
     - area: binary cross-entropy per area (28 yes/no questions), averaged over the areas of a row,
-      then over rows that have an area label (`area_mask`).
+      then over rows that have an area label (`area_mask`). With `area_pos_weight` (one value per
+      area) the "this area is present" term of each area is multiplied by its weight.
     - flags: binary cross-entropy per flag, averaged over all rows (a missing flag is false).
 
     A batch with no labelled row for a head contributes 0 for it, not NaN.
@@ -97,7 +118,7 @@ def multitask_loss(
     loss_type = _mean_over(type_row, batch["type_mask"])
 
     area_row = F.binary_cross_entropy_with_logits(
-        logits["area"], batch["area_labels"], reduction="none"
+        logits["area"], batch["area_labels"], pos_weight=area_pos_weight, reduction="none"
     ).mean(dim=1)
     loss_area = _mean_over(area_row, batch["area_mask"])
 

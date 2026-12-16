@@ -5,16 +5,21 @@ One entry per decision that shapes the project. Newest first.
 Format:
 
 ```
-## 2026-12-15 · The replay may record a dirty-tree run, only with a stated reason
-- Why: the first real run record (E1 DistilBERT) came back with `git_dirty = true` from a Kaggle session, most likely because of leftover nested clone folders that git sees as untracked. Re-running for 47 minutes only to get a clean flag was judged not worth it by the project owner; editing the flag would have erased what the notebook reported.
-- Decision: `triage replay` still refuses a dirty record by default. With `--accept-dirty "<reason>"` it records the run anyway: the MLflow run keeps `git_dirty = true` as reported and gets a `dirty_override` tag with the reason; the results.md entry says so. Records now also list the changed and untracked files (`git_changes`, at most 50 lines), so the cause can be checked next time. Nothing else in the replay checks is relaxed (dataset md5, agreement between the notebook and the recomputed scores, no second replay).
-- Alternatives: re-run clean (cleaner, 47 minutes of GPU time); edit the record (rejected, it falsifies what was reported). Consequence: a run recorded this way carries a weaker reproducibility claim; use a clean run for any number that goes into the README, a CV or the final claim.
-
 ## YYYY-MM-DD · decision in one line
 - Why:
 - Alternatives considered:
 - Consequences:
 ```
+
+## 2026-12-16 · E5 weights the positives of each area by (negatives / positives) ** 0.5, capped at 20
+- Why: area macro-F1 treats all 28 areas equally and rare areas score low (E1b, E3 are only tied or slightly ahead of the logistic regression on it). With plain binary cross-entropy a rare area is almost always 'no', so predicting 'no' costs little. A positive weight makes missing a present area cost more.
+- Decision: `TrainSettings.area_weight_power` (0 = off, the default, so earlier runs are unchanged) and `area_weight_max`. The weight of area a is `clip(((N - n_a) / n_a) ** power, 1, max)` from the training rows that have an area label, never from validation. First test: power 0.5, cap 20 on DistilBERT at 8 epochs against E1b (same seed and settings). The 0.5 decision threshold stays; a separate threshold search is a later experiment so the two effects are not mixed.
+- Alternatives: full inverse frequency (power 1, weights in the thousands for the rarest areas, unstable); focal loss; per-area threshold tuning (later, E5b); resampling. Consequence: weighting pushes probabilities up for rare areas, so precision on them may fall and calibration changes; calibration is measured later with temperature scaling.
+
+## 2026-12-15 · The replay may record a dirty-tree run, only with a stated reason
+- Why: the first real run record (E1 DistilBERT) came back with `git_dirty = true` from a Kaggle session, most likely because of leftover nested clone folders that git sees as untracked. Re-running for 47 minutes only to get a clean flag was judged not worth it by the project owner; editing the flag would have erased what the notebook reported.
+- Decision: `triage replay` still refuses a dirty record by default. With `--accept-dirty "<reason>"` it records the run anyway: the MLflow run keeps `git_dirty = true` as reported and gets a `dirty_override` tag with the reason; the results.md entry says so. Records now also list the changed and untracked files (`git_changes`, at most 50 lines), so the cause can be checked next time. Nothing else in the replay checks is relaxed (dataset md5, agreement between the notebook and the recomputed scores, no second replay).
+- Alternatives: re-run clean (cleaner, 47 minutes of GPU time); edit the record (rejected, it falsifies what was reported). Consequence: a run recorded this way carries a weaker reproducibility claim; use a clean run for any number that goes into the README, a CV or the final claim.
 
 ---
 

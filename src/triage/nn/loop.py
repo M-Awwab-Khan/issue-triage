@@ -31,7 +31,7 @@ from triage.eval.multilabel import evaluate_multilabel
 from triage.nn.dataset import IssueDataset, collate
 from triage.nn.decode import area_prediction, flag_prediction
 from triage.nn.encode import FLAGS, TYPES, EncodedSet
-from triage.nn.model import LossWeights, MultiHeadModel, multitask_loss
+from triage.nn.model import LossWeights, MultiHeadModel, area_pos_weight, multitask_loss
 
 
 @dataclass(frozen=True)
@@ -50,6 +50,9 @@ class TrainSettings:
     select_on: str = "area"  # "area", "type" or "mean" (of the two macro-F1 scores)
     mixed_precision: bool = True  # only has an effect on a GPU
     loss_weights: LossWeights = field(default_factory=LossWeights)
+    # E5: weight the positives of each area by (negatives / positives) ** power, capped. 0 = off.
+    area_weight_power: float = 0.0
+    area_weight_max: float = 20.0
 
     def as_params(self) -> dict[str, object]:
         out = asdict(self)
@@ -138,6 +141,7 @@ def train_one_epoch(
     s: TrainSettings,
     device: torch.device,
     scaler: torch.amp.GradScaler,
+    pos_weight: torch.Tensor | None = None,
 ) -> dict[str, float]:
     """One pass over the training set. Returns the mean loss (total and per head) for logging."""
     model.train()
@@ -151,7 +155,7 @@ def train_one_epoch(
             logits = model(batch["input_ids"], batch["attention_mask"])
         # the loss is computed in float32 even under mixed precision: log-probabilities are fragile
         loss, parts = multitask_loss(
-            {k: v.float() for k, v in logits.items()}, batch, s.loss_weights
+            {k: v.float() for k, v in logits.items()}, batch, s.loss_weights, pos_weight
         )
         scaler.scale(loss).backward()  # type: ignore[no-untyped-call]
         scaler.unscale_(
@@ -309,13 +313,19 @@ def fit(
     use_amp = s.mixed_precision and device.type == "cuda"
     scaler = torch.amp.GradScaler("cuda", enabled=use_amp)
 
+    pos_weight = None
+    if s.area_weight_power > 0:  # from the training rows only, never from validation
+        pos_weight = area_pos_weight(
+            train.area_labels, train.area_mask, s.area_weight_power, s.area_weight_max
+        ).to(device)
+
     stopper = EarlyStopper(s.patience)
     started = time.time()
     best_state: dict[str, torch.Tensor] = {}
     best_logits: dict[str, np.ndarray] = {}
     history: list[dict[str, float]] = []
     for epoch in range(1, s.epochs + 1):
-        losses = train_one_epoch(model, loader, optimizer, scheduler, s, device, scaler)
+        losses = train_one_epoch(model, loader, optimizer, scheduler, s, device, scaler, pos_weight)
         logits = predict(model, val, pad_id, device, mixed_precision=use_amp)
         metrics = score(logits, val)
         row = {"epoch": float(epoch), "elapsed_s": time.time() - started}

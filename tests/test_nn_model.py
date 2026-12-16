@@ -148,3 +148,53 @@ def test_a_few_steps_reduce_the_loss_on_a_fixed_batch() -> None:
         loss.backward()  # type: ignore[no-untyped-call]
         opt.step()
     assert float(loss) < first * 0.5
+
+
+def test_area_pos_weight_is_negatives_over_positives_to_a_power_capped() -> None:
+    import numpy as np
+
+    from triage.nn.model import area_pos_weight
+
+    labels = np.zeros((10, 4), dtype=np.float32)
+    labels[:5, 0] = 1  # 5 pos, 5 neg -> ratio 1
+    labels[:1, 1] = 1  # 1 pos, 9 neg -> ratio 9
+    labels[:2, 2] = (
+        1  # 2 pos, 8 neg -> ratio 4; the area with no positive (column 3) counts as 1 positive
+    )
+    mask = np.ones(10, dtype=bool)
+    w = area_pos_weight(labels, mask, power=0.5, max_weight=20.0)
+    assert w.tolist() == pytest.approx(
+        [1.0, 3.0, 2.0, 10**0.5]
+    )  # no positive: treated as 1 positive
+    capped = area_pos_weight(labels, mask, power=1.0, max_weight=6.0)
+    assert capped.tolist() == pytest.approx([1.0, 6.0, 4.0, 6.0])
+    off = area_pos_weight(labels, mask, power=0.0, max_weight=20.0)
+    assert off.tolist() == [1.0, 1.0, 1.0, 1.0]
+
+
+def test_area_pos_weight_counts_only_rows_with_an_area_label() -> None:
+    import numpy as np
+
+    from triage.nn.model import area_pos_weight
+
+    labels = np.zeros((6, 1), dtype=np.float32)
+    labels[0, 0] = 1
+    mask = np.array([True, True, True, True, False, False])  # rows 4, 5 are unlabelled zeros
+    w = area_pos_weight(labels, mask, power=1.0, max_weight=100.0)
+    assert w.tolist() == pytest.approx([3.0])  # 3 negatives / 1 positive, not 5 / 1
+
+
+def test_pos_weight_multiplies_only_the_positive_term_of_the_area_loss() -> None:
+    b, lg = _batch(), _logits()
+    base, _ = multitask_loss(lg, b)
+    weighted, parts = multitask_loss(lg, b, area_pos_weight=torch.full((AREAS,), 3.0))
+    # the weighted area loss, computed by hand
+    x, y = lg["area"], b["area_labels"]
+    per = -(
+        3.0 * y * torch.nn.functional.logsigmoid(x) + (1 - y) * torch.nn.functional.logsigmoid(-x)
+    )
+    expected = (per.mean(dim=1) * b["area_mask"]).sum() / b["area_mask"].sum()
+    assert parts["area"] == pytest.approx(float(expected), rel=1e-5)
+    assert float(weighted) > float(base)
+    ones, _ = multitask_loss(lg, b, area_pos_weight=torch.ones(AREAS))
+    assert float(ones) == pytest.approx(float(base))

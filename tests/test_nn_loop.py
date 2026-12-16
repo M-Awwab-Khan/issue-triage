@@ -21,7 +21,7 @@ from triage.nn.loop import (  # noqa: E402
     score,
     selection_value,
 )
-from triage.nn.model import LossWeights, MultiHeadModel  # noqa: E402
+from triage.nn.model import LossWeights, MultiHeadModel, area_pos_weight  # noqa: E402
 
 CPU = torch.device("cpu")
 
@@ -281,3 +281,29 @@ def test_the_training_loop_uses_the_configured_loss_weights() -> None:
     b = _one_epoch(_model(), only_area, data)
     assert a["total"] == pytest.approx(a["type"])
     assert b["total"] == pytest.approx(b["area"])
+
+
+def test_area_weighting_is_off_by_default_and_recorded() -> None:
+    p = TrainSettings().as_params()
+    assert p["area_weight_power"] == 0.0 and p["area_weight_max"] == 20.0
+
+
+def test_fit_builds_the_weight_from_the_training_rows_only(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: list[object] = []
+    real = loop.train_one_epoch
+
+    def spy(*args: Any, **kw: Any) -> dict[str, float]:
+        seen.append(args[-1])
+        return real(*args, **kw)
+
+    monkeypatch.setattr(loop, "train_one_epoch", spy)
+    train = toy_data(16, 0)
+    fit(_model(), train, toy_data(8, 1), 0, TrainSettings(epochs=1, batch_size=8), CPU)
+    assert seen == [None]  # off: no weight at all
+    seen.clear()
+    fit(
+        _model(), train, toy_data(8, 1), 0,
+        TrainSettings(epochs=1, batch_size=8, area_weight_power=1.0, area_weight_max=50.0), CPU,
+    )  # fmt: skip
+    expected = area_pos_weight(train.area_labels, train.area_mask, 1.0, 50.0)
+    assert torch.equal(seen[0], expected)
