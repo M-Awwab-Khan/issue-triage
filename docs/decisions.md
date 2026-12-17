@@ -11,6 +11,12 @@ Format:
 - Consequences:
 ```
 
+## 2026-12-17 · ModernBERT stays the model to serve; System One is a documented comparison arm
+- Decision: do not pursue d1-omni-600M further for this project. The deployed candidate remains the ModernBERT-base multi-head model.
+- Why: after LoRA it ties ModernBERT on precision@1 (-0.004, interval contains 0) but is worse on area macro-F1 (-0.013 to -0.079 depending on the decision rule) and type macro-F1 (-0.059); it has about four times the parameters, no flags head, and a licence (LFM Open License v1.0) that legal/compliance has not cleared. Zero-shot is far below the Phase 1 baseline.
+- Caveat kept: the d1 arm was trained on at most 16,000 issues for one pass, so it is not a budget-matched verdict on the architecture. A longer run was not tried because the size and licence already rule it out for serving.
+- Alternatives not taken: more d1 epochs or the full training set (one measured 16,000-issue pass took 1.8 h on two T4s, so five epochs over all 40,556 issues would be roughly 20 hours, extrapolated and not measured, for an arm that cannot meet the CPU budget).
+
 ## 2026-12-17 · The 100 ms CPU target is not met by the ModernBERT-base multi-head model; serving needs a smaller model or a relaxed budget
 - Decision: record the miss in results.md instead of weakening the target. Measured best p95 is 624 ms (int8, 12 threads, batch 1, real lengths); 868 ms at 4 threads. int8 stays as the export format (4x smaller, 1.6x faster), with `per_channel` and `reduce_range` required.
 - Why: the fp32 export matches the GPU run, so the cost is the model itself (about 150M parameters on about 430 tokens), not the export.
