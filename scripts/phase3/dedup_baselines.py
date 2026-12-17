@@ -204,7 +204,8 @@ def main() -> None:
                     ("val", val_metrics.get(f"{key[0]}/{key[1]}", val_metrics.get(method))),
                     ("test", test_metrics[method]),
                 ):
-                    for metric, (v, lo, hi) in table.items():
+                    for metric_name, (v, lo, hi) in table.items():
+                        metric = metric_name.replace("@", "_at_")  # MLflow names cannot contain @
                         mlflow.log_metrics(
                             {
                                 f"{split_name}_{metric}": v,
