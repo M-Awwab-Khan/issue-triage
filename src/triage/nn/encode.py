@@ -182,6 +182,41 @@ def _tokenize(tokenizer: Tokenizer, texts: list[str]) -> list[list[int]]:
     return out
 
 
+def _labels(
+    df: pd.DataFrame, areas: Sequence[str]
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """Type index (-1 = none), area indicator matrix, has-area mask and flag matrix per row."""
+    type_index = {t: i for i, t in enumerate(TYPES)}
+    type_label = np.array(
+        [type_index[t] if isinstance(t, str) else -1 for t in df["type"]], dtype=np.int64
+    )
+    has_area = np.array([xs is not None and len(xs) > 0 for xs in df["areas"]], dtype=bool)
+    area_index = {a: i for i, a in enumerate(areas)}
+    area_labels = np.zeros((len(df), len(areas)), dtype=np.float32)
+    for r, xs in enumerate(df["areas"]):
+        for a in xs if xs is not None else []:
+            area_labels[r, area_index[a]] = 1.0
+    flags = np.column_stack([df[f].fillna(False).to_numpy(dtype=bool) for f in FLAGS])
+    return type_label, area_labels, has_area, flags
+
+
+def label_set(df: pd.DataFrame, areas: Sequence[str]) -> EncodedSet:
+    """Labels and week groups of every row, no token ids (for models that read the text)."""
+    type_label, area_labels, has_area, flags = _labels(df, areas)
+    return EncodedSet(
+        issue_numbers=df["issue_number"].to_numpy(dtype=np.int64),
+        groups=week_labels(df["created_at"]),
+        input_ids=[np.zeros(0, dtype=np.int32) for _ in range(len(df))],
+        type_label=type_label,
+        type_mask=type_label >= 0,
+        area_labels=area_labels,
+        area_mask=has_area,
+        flag_labels=flags.astype(np.float32),
+        truncated=np.zeros(len(df), dtype=bool),
+        areas=tuple(areas),
+    )
+
+
 def encode_frame(
     df: pd.DataFrame, tokenizer: Tokenizer, cfg: NNDataConfig, areas: Sequence[str]
 ) -> EncodedSet:
@@ -209,17 +244,7 @@ def encode_frame(
                 dtype=np.int32,
             )
         )
-    type_index = {t: i for i, t in enumerate(TYPES)}
-    type_label = np.array(
-        [type_index[t] if isinstance(t, str) else -1 for t in df["type"]], dtype=np.int64
-    )
-    has_area = np.array([xs is not None and len(xs) > 0 for xs in df["areas"]], dtype=bool)
-    area_index = {a: i for i, a in enumerate(areas)}
-    area_labels = np.zeros((len(df), len(areas)), dtype=np.float32)
-    for r, xs in enumerate(df["areas"]):
-        for a in xs if xs is not None else []:
-            area_labels[r, area_index[a]] = 1.0
-    flags = np.column_stack([df[f].fillna(False).to_numpy(dtype=bool) for f in FLAGS])
+    type_label, area_labels, has_area, flags = _labels(df, areas)
     return EncodedSet(
         issue_numbers=df["issue_number"].to_numpy(dtype=np.int64),
         groups=week_labels(df["created_at"]),

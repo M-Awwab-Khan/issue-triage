@@ -21,6 +21,7 @@ import platform
 import subprocess
 import sys
 import time
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
@@ -34,6 +35,7 @@ from triage.nn.decode import area_prediction, flag_prediction
 from triage.nn.encode import FLAGS, TYPES, EncodedSet
 
 SCHEMA_VERSION = 1
+ALL_HEADS = ("type", "area", "flags")
 RECORD_FILE = "record.json"
 PREDICTIONS_FILE = "predictions.parquet"
 SECRET_NAMES = ("R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY", "R2_ACCOUNT_ID", "GITHUB_TOKEN")
@@ -144,6 +146,7 @@ def build_record(
     n_train: dict[str, int],
     n_val: int,
     split: dict[str, str],
+    heads: Sequence[str] = ALL_HEADS,
     root: Path = Path("."),
     lock_path: Path = Path("dvc.lock"),
     mapping_path: Path = Path("configs/label_mapping.yaml"),
@@ -165,6 +168,7 @@ def build_record(
         "n_train": n_train,
         "n_val": n_val,
         "split": split,
+        "heads": list(heads),
         "total_seconds": None if started_at is None else round(time.time() - started_at, 1),
         "created_at_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "hardware": hardware_info(),
@@ -255,12 +259,18 @@ def _stack(preds: pd.DataFrame, prefix: str, names: list[str] | tuple[str, ...])
 
 
 def evaluate_predictions(
-    preds: pd.DataFrame, areas: list[str], *, n_boot: int = 1000, seed: int = 42
-) -> tuple[Evaluation, MultiLabelEvaluation, MultiLabelEvaluation]:
+    preds: pd.DataFrame,
+    areas: list[str],
+    *,
+    n_boot: int = 1000,
+    seed: int = 42,
+    heads: Sequence[str] = ALL_HEADS,
+) -> tuple[Evaluation, MultiLabelEvaluation, MultiLabelEvaluation | None]:
     """Recompute the type, area and flag evaluations from saved logits (week bootstrap).
 
     type: rows with a type label; area: rows with an area label; flags: all rows. The decision rules
-    are the ones used during training (`triage.nn.decode`).
+    are the ones used during training (`triage.nn.decode`). A model that has no flags head (`heads`
+    without "flags", its flag logits are NaN) gets None in place of the flag evaluation.
     """
     t = preds[preds["type_true"].notna()]
     pred_type = [TYPES[i] for i in _stack(t, "logit_type", TYPES).argmax(axis=1)]
@@ -276,6 +286,8 @@ def evaluate_predictions(
         y_area, pred_area, top, areas, groups=a["week"].to_numpy(), n_boot=n_boot, seed=seed
     )
 
+    if "flags" not in heads:
+        return type_ev, area_ev, None
     pred_flag, top_f = flag_prediction(_stack(preds, "logit_flag", FLAGS))
     y_flag = preds[[f"flag_true::{f}" for f in FLAGS]].to_numpy(dtype=bool)
     flag_ev = evaluate_multilabel(

@@ -204,13 +204,18 @@ def predict(
 # --- scoring ------------------------------------------------------------------------------------
 
 
-def score(logits: dict[str, np.ndarray], data: EncodedSet) -> dict[str, float]:
+def score(
+    logits: dict[str, np.ndarray],
+    data: EncodedSet,
+    heads: tuple[str, ...] = ("type", "area", "flags"),
+) -> dict[str, float]:
     """Point metrics per head on the rows that have a label for it. No intervals (see below).
 
     type: macro-F1 over the four types (rows with a type label only).
     area: macro-F1 over areas present, micro-F1 and precision@1 (rows with an area label only).
     flags: macro-F1 over the four flags (all rows).
     Intervals (week bootstrap) are computed once at the end of a run, not after every epoch.
+    A model without a flags head (`heads` without "flags") gets no flags score.
     """
     out: dict[str, float] = {}
     tm = data.type_mask
@@ -229,6 +234,8 @@ def score(logits: dict[str, np.ndarray], data: EncodedSet) -> dict[str, float]:
     out["area_micro_f1"] = area_eval.micro_f1
     out["area_p_at_1"] = area_eval.p_at_1
 
+    if "flags" not in heads:
+        return out
     pred_f, top_f = flag_prediction(logits["flags"])
     flag_eval = evaluate_multilabel(
         data.flag_labels > 0.5,
