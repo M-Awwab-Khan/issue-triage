@@ -74,7 +74,7 @@ strict = true
 plugins = ["pandera.mypy"]
 
 [[tool.mypy.overrides]]
-module = ["pyarrow", "pyarrow.*", "langdetect", "langdetect.*", "mlflow", "mlflow.*", "sklearn", "sklearn.*", "scipy", "scipy.*", "lightgbm", "lightgbm.*", "threadpoolctl"]
+module = ["pyarrow", "pyarrow.*", "langdetect", "langdetect.*", "mlflow", "mlflow.*", "sklearn", "sklearn.*", "scipy", "scipy.*", "onnx", "onnx.*", "onnxruntime", "onnxruntime.*", "lightgbm", "lightgbm.*", "threadpoolctl"]
 ignore_missing_imports = true  # no type stubs shipped
 
 [[tool.mypy.overrides]]
