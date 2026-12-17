@@ -24,7 +24,13 @@ from typing import Any
 import mlflow
 from dotenv import load_dotenv
 
-from triage.nn.record import RecordError, dvc_hashes, evaluate_predictions, read_run_record
+from triage.nn.record import (
+    ALL_HEADS,
+    RecordError,
+    dvc_hashes,
+    evaluate_predictions,
+    read_run_record,
+)
 from triage.train.tracking import DEFAULT_URI, flatten
 
 TOLERANCE = 1e-4  # the notebook scores with the same rules; point metrics must agree this closely
@@ -76,15 +82,15 @@ def replay(
                 f"{key} differs from this checkout's dvc.lock; pull the matching data"
             )
 
+    heads = record.get("heads", list(ALL_HEADS))  # records from before `heads` had all three
     type_ev, area_ev, flag_ev = evaluate_predictions(
-        preds, record["areas"], n_boot=n_boot, seed=seed
+        preds, record["areas"], n_boot=n_boot, seed=seed, heads=heads
     )
     best = record["history"][record["best_epoch"] - 1]
-    for name, local_value in (
-        ("area_macro_f1", area_ev.macro_f1),
-        ("type_macro_f1", type_ev.macro_f1),
-        ("flags_macro_f1", flag_ev.macro_f1),
-    ):
+    checks = [("area_macro_f1", area_ev.macro_f1), ("type_macro_f1", type_ev.macro_f1)]
+    if flag_ev is not None:
+        checks.append(("flags_macro_f1", flag_ev.macro_f1))
+    for name, local_value in checks:
         if abs(best[name] - local_value) > TOLERANCE:
             raise RecordError(
                 f"{name}: notebook {best[name]:.6f} vs local {local_value:.6f}; "
@@ -112,11 +118,9 @@ def replay(
     }
     if dirty and accept_dirty is not None:
         tags["dirty_override"] = accept_dirty.strip()
-    metrics = (
-        type_ev.to_metrics(f"{prefix}type_")
-        | area_ev.to_metrics(f"{prefix}area_")
-        | flag_ev.to_metrics(f"{prefix}flags_")
-    )
+    metrics = type_ev.to_metrics(f"{prefix}type_") | area_ev.to_metrics(f"{prefix}area_")
+    if flag_ev is not None:
+        metrics |= flag_ev.to_metrics(f"{prefix}flags_")
     with mlflow.start_run(run_name=record["run_name"]) as run:
         mlflow.set_tags(tags)
         mlflow.log_params(
@@ -135,6 +139,8 @@ def replay(
         mlflow.log_artifact(str(folder / "predictions.parquet"))
         with tempfile.TemporaryDirectory() as tmp:
             for name, ev in (("type", type_ev), ("area", area_ev), ("flags", flag_ev)):
+                if ev is None:
+                    continue
                 path = Path(tmp) / f"per_class_{name}.csv"
                 (ev.per_class if name == "type" else ev.per_label).to_csv(path)  # type: ignore[union-attr]
                 mlflow.log_artifact(str(path))
