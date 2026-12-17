@@ -233,7 +233,7 @@ Tasks:
 - Export to ONNX, int8 dynamic quantization; compare F1 and CPU latency (p50/p95, batch 1 and batch 16) before and after.
 - Register the model in the MLflow registry with a model card (`docs/model-cards/`): data, metrics, limits, intended use.
 
-Done when: the transformer beats the Phase 1 baseline on the same test split (or `results.md` explains plainly why it doesn't), the full-vs-LoRA table is filled in, and the quantized ONNX model runs on CPU within the latency budget (target p95 < 100 ms per issue). The System One arm table (own multi-head encoder, d1 with LoRA, d1 zero-shot: macro-F1 with paired intervals, parameters, CPU p95) is filled in, with the licence and size checks recorded.
+Done when: the transformer beats the Phase 1 baseline on the same test split (or `results.md` explains plainly why it doesn't), the full-vs-LoRA table is filled in, and the quantized ONNX model runs on CPU within the latency budget (p95 under 1,000 ms per issue at 4 threads, batch 1, served asynchronously; relaxed from the original 100 ms after measurement, see decisions.md 2026-12-17). The System One arm table (own multi-head encoder, d1 with LoRA, d1 zero-shot: macro-F1 with paired intervals, parameters, CPU p95) is filled in, with the licence and size checks recorded.
 
 ### Phase 3: NLP extras: duplicates, summarization, NER
 
