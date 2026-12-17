@@ -11,6 +11,12 @@ Format:
 - Consequences:
 ```
 
+## 2026-12-17 · The 100 ms CPU target is not met by the ModernBERT-base multi-head model; serving needs a smaller model or a relaxed budget
+- Decision: record the miss in results.md instead of weakening the target. Measured best p95 is 624 ms (int8, 12 threads, batch 1, real lengths); 868 ms at 4 threads. int8 stays as the export format (4x smaller, 1.6x faster), with `per_channel` and `reduce_range` required.
+- Why: the fp32 export matches the GPU run, so the cost is the model itself (about 150M parameters on about 430 tokens), not the export.
+- Alternatives to measure before Phase 3 serving is fixed: a smaller or distilled encoder, a shorter maximum length (accuracy cost unmeasured), and an int8 variant that leaves the most sensitive layers in fp32. Until one is chosen, serving can answer asynchronously (triage does not need a synchronous reply) with the measured latency stated.
+- Calibration: apply a per-head temperature fitted on validation data at deploy time (type T about 4, flags about 2.5, measured on the test period); decisions do not change.
+
 ## 2026-12-17 · The d1 System One arm asks two questions per issue and predicts one area
 - Why: the probe (results.md) showed that d1 runs the whole trunk once per question, so the 33-question encoding (28 yes/no areas, type, 4 flags) costs 0.84 s per issue on a T4, uses about 15,000 input tokens and scored area macro-F1 0.33 zero-shot; training through it would take about 28 hours per epoch. Two questions (one choice over the 28 areas, one over the 4 types) cost 85 ms per issue and a gradient reaches LoRA adapters through a copy of the model's own forward (the public methods are `no_grad` and return Python lists).
 - Decision: the arm is d1 with two choice questions, zero-shot (`ZERO`) and with rank-16 LoRA on the trunk and decision head (`LORA`: one epoch over a random 16,000 of the labelled issues before 2025, learning rate 2e-4, 8 issues per step, loss = cross-entropy against a uniform distribution over each issue's true areas plus type cross-entropy, missing labels left out). It predicts one area per issue, so the comparisons are precision@1 and the macro-F1 of single predictions; it has no flags head (the run record has `heads = [type, area]` and replay logs no flag metrics). A `CHECK` run (2,000 training issues, 500 validation issues) comes first as a cheap check that training works; the test period is scored once per final configuration, with the settings above fixed before it is read.
