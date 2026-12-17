@@ -237,23 +237,34 @@ Done when: the transformer beats the Phase 1 baseline on the same test split (or
 
 ### Phase 3: NLP extras: duplicates, summarization, NER
 
-**Duplicate detection (retrieval + reranking):**
-- Pairs from duplicate links; negatives from same-area non-duplicates (hard negatives) and random issues.
-- Bi-encoder (`bge-small` or `all-MiniLM`) embeddings into pgvector; retrieve top-50.
-- Cross-encoder reranker on the top-50.
-- Metrics: recall@1/5/10 and MRR, **with vs without the reranker**, plus added latency.
-- Optional: fine-tune the bi-encoder on the repo's duplicate pairs (contrastive loss) and compare.
+**Goal:** three NLP components, each with a baseline, a metric table in `results.md` and a stated limit. Order: duplicates, then NER, then summarization. The plan rests on the data facts below (measured on the cleaned layer and the raw payloads, 2026-12-17).
 
-**Thread summarization:**
-- For issues with long threads: LLM summary of problem, findings, status, next step.
-- No reference summaries exist, so evaluate with: a rubric-based LLM judge (faithfulness, coverage, concision), **checked against your own ratings on about 50 threads** (report agreement, for example Cohen's kappa), plus an automatic faithfulness check (every claim traceable to a comment).
+**Data facts that shape the plan**
+- Duplicate pairs: 1,575 in the dataset (union of `ClosedEvent.duplicateOf` and `MarkedAsDuplicateEvent`, seen from both sides in 751), ordered by creation time (the later issue is the query). By query date: 814 before 2024-07, 54 from 2024-07 to 2024-12, 707 from 2025-01. Median gap to the original 138 days, p90 about 1,000 days, so a query must search every earlier issue. 200 originals have more than one duplicate (max 13): a hit means any known duplicate. Many real duplicates were never marked, so recall is a lower bound and a same-area "hard negative" may be an unmarked duplicate.
+- Template: "System information" is in 99% of issues from 2022, "Tested versions" in 99% from 2024 (6% in 2023); about 8,600 issues since 2023 and all issues before 2021 lack it.
+- Comments: about 291,000 in total, not stored; 30% of issues have 5 or more, 10% have 10 or more (about 6,500 issues). Raw text contains usernames and emails.
 
-**NER (version, OS, component, error message):**
-- Silver labels come free from issue templates: the template fields hold the answer, and the same values often appear in the free text.
-- Train a token classifier on those silver labels and apply it to issues that **don't** use the template.
-- Gold set: about 200 issues annotated by hand in Label Studio. Report entity-level F1 on gold, and the silver-vs-gold gap.
+**Duplicate detection (retrieval + reranking)** (PRs 3.1 to 3.4)
+- 3.1 Pair builder, time split (train: query before 2024-01, validation: 2024, test: from 2025-01), as-of-query corpus (candidates created strictly before the query, never the query itself), evaluation harness (recall@1/5/10, MRR, bootstrap over queries, any known duplicate counts as a hit) and baselines: TF-IDF cosine and BM25. Report the unmarked-duplicate caveat.
+- 3.2 Zero-shot bi-encoders (`bge-small`, `all-MiniLM`; one larger model as a ceiling) with exact search offline. Load the vectors into pgvector only to check that approximate search matches exact search (Postgres in Docker Compose; the full stack stays in Phase 6).
+- 3.3 Cross-encoder rerank of the top 50: recall and MRR with and without it, and the added CPU p50/p95 per query.
+- 3.4 Optional: contrastive fine-tune of the bi-encoder (hard negatives from the same area) on the training pairs, on Kaggle. Rule fixed in advance: it counts only if the paired interval against zero-shot is above 0 on the test pairs. The validation set is small, so no fine selection on it.
 
-Done when: each of the three has a metric table in `results.md`.
+**NER (version, OS, renderer/GPU, error message, component)** (PRs 3.5 to 3.8)
+- 3.5 Entity schema and silver extractor: version, OS and renderer/GPU from the template fields; error message from Godot's own `ERROR:` and `SCRIPT ERROR:` lines; component = Godot class or API name from a public class list (dictionary match). Report coverage per year.
+- 3.6 Gold set: 200 issues annotated by Awwab in Label Studio, drawn mostly from issues without the template (pre-2021 and non-template later); a pilot of 10 first to measure time per issue; 30 re-annotated after a week to report self-agreement. Pre-labels are not used on gold, because they would bias it.
+- 3.7 Token classifier (ModernBERT or DeBERTa-v3-small, Kaggle) trained on silver, with template headers stripped or randomly dropped so it cannot learn "text after this header". Baseline: the rule extractor alone.
+- 3.8 Entity-level F1 (exact span and relaxed) on gold, and the silver-versus-gold gap; model against rules on non-template issues.
+
+**Thread summarization** (PRs 3.9 to 3.12)
+- 3.9 Fetch comments for issues with 10 or more (about 6,500 threads), authenticated, with backoff, into the private raw layer (DVC, never committed).
+- 3.10 Scrub usernames and emails before any text leaves the machine; treat thread text as untrusted (delimited, instructed, with injection cases in the evaluation set). Summarizer: Qwen4 35B-A3B through the wiro.ai API (problem, findings, status, next step; structured output; every claim cites a comment number). Baseline: a lead/extractive summary. The first step is a small probe with harmless text to learn which parameters the model accepts.
+- 3.11 Rubric judge (faithfulness, coverage, concision) using the same model with a different prompt and settings, with negative controls (a summary from another thread must score low on faithfulness). The judge is checked against Awwab's ratings of 50 threads (weighted kappa and rank correlation). Automatic faithfulness check: every cited comment exists and supports the claim (judged per claim).
+- 3.12 Results: judge scores for summarizer and baseline, judge-human agreement, faithfulness rate, cost and latency.
+
+**Needed from Awwab:** a wiro.ai API key in `.env` as `WIRO_API_KEY` (never pasted in chat), annotation of 200 NER issues, ratings of 50 summaries. Time estimates come from the pilots, not from this plan.
+
+Done when: each of the three has a metric table in `results.md` with its baseline and a stated limit; the duplicate and NER numbers are on a test split not used for any choice; the summary judge has a measured agreement with human ratings.
 
 ### Phase 4: RAG, agent, MCP
 
