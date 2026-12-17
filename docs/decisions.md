@@ -11,6 +11,11 @@ Format:
 - Consequences:
 ```
 
+## 2026-12-17 · Final ModernBERT is a full fine-tune; LoRA r16 stays a documented, smaller alternative
+- Why: on the test period the full fine-tune beat the LR in every seed (+0.026 to +0.035 macro-F1, intervals above 0) and LoRA r16 beat the LR too (+0.018 [+0.006, +0.031]) but lost to the full model of the same seed (-0.016 [-0.025, -0.007]); results.md has the numbers. LoRA's gains are size (6.9 MB of adapters against 298 MB), not training time (13,146 s against 12,252 s on a T4).
+- Alternatives considered: LoRA as the headline for its size (rejected: worse on the primary metric, one seed only); LoRA ranks 8 and 32 (dropped for time, decisions above).
+- Consequences: the ONNX export, quantization and CPU latency work use the full seed-42 model (`weights.pt`); the three-seed ensemble is reported as an upper bound, not as the deployed model, because it triples serving cost. The test period is spent for these configurations; later work must not tune on it.
+
 ## 2026-12-17 · Phase 2 ends the model search and runs the final set (declared before any test scoring)
 - Why: the search answered its question. ModernBERT-base beats the logistic regression on area macro-F1 by 3 to 4 points on the search fold (E3 +0.029 [+0.011, +0.049], E5-ModernBERT +0.039 [+0.026, +0.057]); loss weighting and tuned thresholds are ties (results.md). More search runs of 3 hours each would not change that, and the remaining Phase 2 'done when' items need the final run, LoRA, the System One arms, calibration and the ONNX latency.
 - Decision, headline model (fixed now, before the test period is scored): `answerdotai/ModernBERT-base`, 512 tokens, CLS pooling, no area weighting, AdamW 3e-5 / 1e-3, 5 epochs, trained on ALL labelled issues created before 2025-01-01 (`make_final_split`), last epoch kept (there is no validation fold left to select an epoch on, and the test period must never be used for that). Seeds 42, 43, 44; the claim is the mean and spread over the three seeds, and the paired comparison against the logistic regression uses the seed-averaged logits. The test period is scored once per run by `scripts/phase2/run.py --mode final --confirm-final`.
