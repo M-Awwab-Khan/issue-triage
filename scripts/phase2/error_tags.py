@@ -1,0 +1,173 @@
+"""Phase 2: tags from hand-reading confident errors of the final ModernBERT seed-42 model (test period).
+
+The sample is written by `scripts/phase2/error_analysis.py` (seed 42): 40 type errors that all three
+seeds make with the same wrong label and raw confidence >= 0.9, and 30 area top-1 misses that all three
+seeds make with raw top-area confidence >= 0.9. One reader (the assistant) judged the title and the first
+~300 characters of each body; a maintainer has not verified the tags. Only issue numbers and tags are kept
+here (godot issue numbers are public); no issue text is stored.
+
+Tags: label-noise (the text is an ordinary report of the opposite label, so the label looks like a later
+triage or process decision), ambiguous (the model's answer is also defensible), model-miss (the text
+clearly supports the true label and the model missed it), label-questionable (the area label looks off
+and the model's choice fits better).
+
+Usage: python scripts/phase2/error_tags.py
+"""
+
+from collections import Counter
+
+N, A, M, Q = "label-noise", "ambiguous", "model-miss", "label-questionable"
+
+NUMBERS = [
+    125095,
+    102968,
+    121878,
+    104176,
+    102475,
+    122044,
+    122504,
+    103035,
+    109895,
+    115005,
+    111959,
+    102884,
+    109675,
+    114704,
+    108938,
+    103412,
+    104927,
+    114828,
+    110617,
+    119269,
+    115869,
+    110689,
+    109070,
+    121170,
+    116462,
+    120149,
+    116073,
+    110908,
+    119098,
+    104005,
+    117481,
+    108279,
+    106501,
+    117325,
+    112323,
+    114013,
+    116517,
+    108845,
+    109677,
+    102822,
+    116859,
+    108805,
+    122310,
+    111180,
+    117957,
+    126246,
+    105974,
+    122217,
+    104392,
+    122438,
+    117977,
+    120203,
+    124349,
+    121294,
+    107138,
+    103205,
+    126209,
+    101195,
+    117905,
+    112207,
+    116233,
+    104727,
+    116999,
+    122828,
+    121205,
+    112300,
+    124209,
+    113465,
+    109187,
+    122973,
+]  # sample.csv order: 40 type rows, then 30 area rows
+
+TYPE_TAGS = [
+    N,
+    N,
+    A,
+    N,
+    A,
+    N,
+    N,
+    N,
+    N,
+    A,
+    N,
+    A,
+    A,
+    N,
+    N,
+    N,
+    N,
+    N,
+    M,
+    A,
+    A,
+    A,
+    N,
+    N,
+    N,
+    N,
+    M,
+    N,
+    N,
+    A,
+    A,
+    N,
+    A,
+    M,
+    A,
+    N,
+    N,
+    N,
+    N,
+    N,
+]
+AREA_TAGS = [
+    A,
+    A,
+    A,
+    A,
+    Q,
+    M,
+    A,
+    A,
+    A,
+    A,
+    M,
+    A,
+    M,
+    A,
+    A,
+    M,
+    Q,
+    Q,
+    A,
+    M,
+    A,
+    M,
+    A,
+    A,
+    M,
+    A,
+    M,
+    M,
+    A,
+    A,
+]
+
+if __name__ == "__main__":
+    if not len(NUMBERS) == len(TYPE_TAGS) + len(AREA_TAGS) == 70:
+        raise SystemExit("tags and issue numbers do not line up")
+    print("type (40):", dict(Counter(TYPE_TAGS)))
+    print("area (30):", dict(Counter(AREA_TAGS)))

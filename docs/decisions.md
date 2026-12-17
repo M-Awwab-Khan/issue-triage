@@ -11,6 +11,12 @@ Format:
 - Consequences:
 ```
 
+## 2026-12-17 · Type stays report-only for model decisions; area (platforms, rare labels) is where more effort pays
+- Decision: no further model work aimed at type macro-F1 from the text alone. Report type with its per-class recall (discussion 0.15, documentation 0.08, enhancement 0.19) and keep it out of any threshold or selection that needs a reliable type. Further training effort goes to area, in this order: platform and OS cues (platforms F1 0.47), the catch-all labels core and editor, then rare areas.
+- Why: the error analysis (results.md, 2026-12-17) found that 62% of the confident, seed-stable type errors read in a hand sample are ordinary bug reports carrying another label, consistent with the Phase 1 finding (about half), so a better text model has little headroom. Area errors are mostly defensible boundary cases, with a smaller group (platform words in the text) that the model could learn.
+- Caveats: one reader, n = 70, the sample covers only the confident errors that all seeds make; the analysis used the spent test period, so any area change must be evaluated on fresh data (shadow mode), not on this test period.
+- Alternatives not taken: relabelling or merging type classes now (this changes the task and needs a maintainer check); more seeds or a larger model for type (the evidence says the ceiling is the labels).
+
 ## 2026-12-17 · ModernBERT stays the model to serve; System One is a documented comparison arm
 - Decision: do not pursue d1-omni-600M further for this project. The deployed candidate remains the ModernBERT-base multi-head model.
 - Why: after LoRA it ties ModernBERT on precision@1 (-0.004, interval contains 0) but is worse on area macro-F1 (-0.013 to -0.079 depending on the decision rule) and type macro-F1 (-0.059); it has about four times the parameters, no flags head, and a licence (LFM Open License v1.0) that legal/compliance has not cleared. Zero-shot is far below the Phase 1 baseline.
