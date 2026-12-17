@@ -40,6 +40,9 @@ eda = [
     "nbformat>=5.11.1",
 ]
 nn = [
+    "onnx>=1.23",
+    "onnxruntime>=1.32",
+    "peft>=0.22",
     "sentencepiece>=0.2.3",
     "torch>=2.15.0",
     "transformers>=5.27.1",
