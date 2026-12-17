@@ -45,7 +45,13 @@ TYPE_CRITERIA = {
     "documentation": "A problem or request about the documentation",
     "enhancement": "A request for a new feature or improvement",
 }
-SECRET_NAMES = ("R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY", "R2_ACCOUNT_ID", "GITHUB_TOKEN")
+SECRET_NAMES = (
+    "R2_ACCESS_KEY_ID",
+    "R2_SECRET_ACCESS_KEY",
+    "R2_ACCOUNT_ID",
+    "GITHUB_TOKEN",
+    "WIRO_API_KEY",
+)
 
 
 # --- questions and targets (pure) ----------------------------------------------------------------
