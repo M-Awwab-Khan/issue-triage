@@ -98,11 +98,14 @@ def main(argv: list[str] | None = None) -> int:
             print(f"refused: {e}", file=sys.stderr)
             return 2
         m = replayed["metrics"]
-        print(
-            f"run {replayed['run_id']}  area macro-F1 {m['val_area_macro_f1']:.3f}  "
-            f"type macro-F1 {m['val_type_macro_f1']:.3f}  "
-            f"flags macro-F1 {m['val_flags_macro_f1']:.3f}"
-        )
+        parts = [f"run {replayed['run_id']}"]
+        for head in ("area", "type", "flags"):
+            for prefix in ("test_", "val_"):  # final runs log test_*, search runs val_*
+                name = f"{prefix}{head}_macro_f1"
+                if name in m:
+                    parts.append(f"{head} macro-F1 {m[name]:.3f}")
+                    break
+        print("  ".join(parts))
         return 0
 
     if args.command == "train" and args.model == "flags":
