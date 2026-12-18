@@ -181,3 +181,16 @@ def test_metrics_by_hand_and_bootstrap() -> None:
         evaluate(ranks, weeks, n_boot=10)
     with pytest.raises(ValueError, match="same queries"):
         paired_difference(ranks, ranks[:2], weeks)
+
+
+def test_pooling_cls_vs_mean_ignores_padding() -> None:
+    import torch
+
+    from triage.dedup.embed import pool
+
+    hidden = torch.tensor([[[1.0, 0.0], [3.0, 0.0], [100.0, 100.0]]])
+    mask = torch.tensor([[1, 1, 0]])  # the third token is padding
+    assert pool(hidden, mask, "cls").tolist() == [[1.0, 0.0]]
+    assert pool(hidden, mask, "mean").tolist() == [[2.0, 0.0]]
+    with pytest.raises(ValueError, match="pooling"):
+        pool(hidden, mask, "max")

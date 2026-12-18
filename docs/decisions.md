@@ -11,6 +11,11 @@ Format:
 - Consequences:
 ```
 
+## 2026-12-18 · Dense retrieval: clean text, 256 tokens, no prefix; MiniLM goes to 3.3 by the preset rule; bge-base deferred
+- Why: the text mode that won for both sparse methods on validation ("clean") was fixed for the dense models, so no mode search was run on a 97-query validation set. 256 tokens keeps CPU cost low (the title and the start of the body carry most of the problem statement); longer inputs were not tested. No instruction prefix, because both sides of the comparison are issues. The model for 3.3 is chosen by validation MRR, a rule written into the evaluation script before it was run; that picks MiniLM (0.364 vs 0.362, a tie), and it is also the cheaper model (75 ms against 149 ms per issue). bge-base was not embedded because it needs a GPU or 3 to 4 hours on this CPU.
+- Alternatives considered: choosing bge-small because it is ahead on test recall (rejected: choosing on test is the thing the preset rule prevents); embedding all three text modes (3x the cost, small validation set); running bge-base locally overnight.
+- Consequences: 3.3 reranks MiniLM candidates unless the user asks to revisit; if bge-base is run later its result is added as the ceiling and the choice stays as is. Both dense models' results stay in results.md.
+
 ## 2026-12-17 · Phase 3 plan: Qwen4 35B-A3B (wiro.ai) for summaries and judging; exact search offline; NER entity set
 - Decision: (1) Summaries and the rubric judge use Qwen4 35B-A3B through the wiro.ai API (Awwab's choice). (2) Duplicate retrieval is evaluated with exact search; pgvector is loaded only to confirm approximate search matches. (3) NER entities are version, OS, renderer/GPU, error message and component (Godot class or API names), with silver labels from the template and rules and a 200-issue hand-annotated gold set. (4) Human work: 200 NER issues and 50 summary ratings by Awwab, piloted first.
 - Why: the model is cheap (vendor page: input $0.06, output $0.36 per million tokens; reasoning tokens count as output), so cost is not a constraint at a few hundred threads. Exact search over 65,000 vectors is fast and removes approximation as a variable; Postgres belongs to Phase 6. "Component" in the original plan is vague; class and API names are checkable.
