@@ -61,6 +61,7 @@ def main() -> None:
     ap.add_argument("model", choices=list(MODELS))
     ap.add_argument("--threads", type=int, default=8)
     ap.add_argument("--latency", action="store_true")
+    ap.add_argument("--k", type=int, default=50, help="candidates per query for --latency")
     ap.add_argument("--verify", default="", help="file of scores to compare on a few queries")
     a = ap.parse_args()
     torch.set_num_threads(4 if a.latency else a.threads)
@@ -79,11 +80,11 @@ def main() -> None:
             times = []
             for n, i in enumerate(pick):
                 t0 = time.perf_counter()
-                score_query(tok, net, texts, int(q_rows[i]), cand[i])
+                score_query(tok, net, texts, int(q_rows[i]), cand[i][: a.k])
                 if n >= 3:  # three warm-up queries are not counted
                     times.append((time.perf_counter() - t0) * 1000)
             print(
-                f"{a.model}: 50 pairs per query, {a.threads if not a.latency else 4} threads: "
+                f"{a.model}: {a.k} pairs per query, 4 threads: "
                 f"p50 {np.percentile(times, 50):.0f} ms, p95 {np.percentile(times, 95):.0f} ms "
                 f"({len(times)} queries)"
             )
