@@ -1,0 +1,12 @@
+<View>
+  <Header value="Issue $issue_number: label every entity (see docs/ner_annotation_guide.md)"/>
+  <Labels name="label" toName="text">
+    <Label value="VERSION" background="#2e86de" hotkey="1"/>
+    <Label value="OS" background="#27ae60" hotkey="2"/>
+    <Label value="RENDERER" background="#e67e22" hotkey="3"/>
+    <Label value="GPU" background="#8e44ad" hotkey="4"/>
+    <Label value="ERROR_MESSAGE" background="#c0392b" hotkey="5"/>
+    <Label value="COMPONENT" background="#16a085" hotkey="6"/>
+  </Labels>
+  <Text name="text" value="$text" saveTextResult="no" granularity="symbol"/>
+</View>
