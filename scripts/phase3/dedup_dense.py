@@ -102,7 +102,9 @@ def main() -> None:
 
     best = max(report, key=lambda n: report[n]["validation"]["mrr"][0])
     print(f"\nmodel carried to 3.3 (best validation MRR): {best}")
-    (OUT / "dense.json").write_text(json.dumps({"best_on_validation": best, **report}, indent=1))
+    (OUT / f"dense_{'_'.join(a.models)}.json").write_text(
+        json.dumps({"best_on_validation": best, **report}, indent=1)
+    )
 
     if not a.no_mlflow:
         os.environ.setdefault("MLFLOW_DISABLE_AGENT_HINT", "1")
