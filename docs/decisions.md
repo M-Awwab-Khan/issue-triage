@@ -11,6 +11,10 @@ Format:
 - Consequences:
 ```
 
+## 2026-12-18 · NER entity set refined: RENDERER and GPU are separate labels; class names only; ambiguous names need code context
+- Why: the plan had one "renderer/GPU" entity, but they are different spans in the engine's own system line (`Vulkan (Forward+)` and `NVIDIA GeForce RTX 4060 Laptop GPU`), and a token classifier cannot label one span with two types, so they are two labels. COMPONENT is limited to class names because the engine's class reference gives a public, checkable list; method and property names would need the XML bodies and make the gold annotation rules heavier. Names that are also everyday words (Node, Image, Control, OS, GDScript, ...) are labelled only in code-like contexts so that silver precision stays high; the cost is lower recall for plain-prose mentions.
+- Alternatives considered: one combined renderer/GPU label; labelling every capitalised class word (would label "Control" in "Control the player"); including API names. Also considered: labelling entities anywhere in the text instead of only inside the version and system fields; rejected because "Windows" or "4.2" in a description is not necessarily this issue's environment.
+- Consequences: the gold annotation guide in 3.6 uses the same six labels and the same field-scoping rule for VERSION, OS, RENDERER and GPU; 3.8 reports per-label F1; the silver-versus-gold gap shows how much the rule choices cost.
 ## 2026-12-18 · The fine-tuned MiniLM (seed 42) is the duplicate first stage; still no reranker
 - Why: it met the pass rule fixed before the run (paired MRR +0.080 [0.058, 0.102] over zero-shot MiniLM on the 700 test queries, seeds 43 and 44 agree), and the gain holds on the 653 test queries whose duplicate groups the model never saw in training (+0.079 [0.055, 0.102]). This answers the open 3.4 item of "No reranker in the duplicate path".
 - Alternatives considered: keeping zero-shot MiniLM (0.416 MRR, 72% recall@50); fine-tuning bge-small or a reranker (not run); re-running the zero-shot rerankers on the better first stage (not run; they were worse than the first stage when it was weaker, and the top-50 ceiling is now 82%).
