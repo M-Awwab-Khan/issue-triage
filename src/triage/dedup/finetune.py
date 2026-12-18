@@ -20,6 +20,7 @@ from __future__ import annotations
 import math
 import time
 from collections.abc import Callable
+from typing import Any
 
 import numpy as np
 import torch
@@ -32,7 +33,7 @@ def mean_pool(hidden: torch.Tensor, mask: torch.Tensor) -> torch.Tensor:
     return (hidden * m).sum(dim=1) / m.sum(dim=1).clamp(min=1e-9)
 
 
-def encode(net, tok, texts: list[str], max_len: int, device: str) -> torch.Tensor:
+def encode(net: Any, tok: Any, texts: list[str], max_len: int, device: str) -> torch.Tensor:
     """Unit-length mean-pooled vectors, with gradients (used in training)."""
     enc = tok(texts, padding=True, truncation=True, max_length=max_len, return_tensors="pt").to(
         device
@@ -77,7 +78,7 @@ def train_biencoder(
     max_len: int = 256,
     device: str = "cuda",
     log: Callable[[str], None] = print,
-):
+) -> tuple[Any, Any, list[float]]:
     """Fine-tune and return (net, tokenizer, loss per epoch).
 
     q, pos: row of each training pair's query and positive. pool: (pairs, M) rows of candidate hard
@@ -116,7 +117,7 @@ def train_biencoder(
                 scale,
             )
             opt.zero_grad()
-            loss.backward()
+            loss.backward()  # type: ignore[no-untyped-call]
             torch.nn.utils.clip_grad_norm_(net.parameters(), 1.0)
             opt.step()
             sched.step()
@@ -130,7 +131,12 @@ def train_biencoder(
 
 @torch.no_grad()
 def embed_with(
-    net, tok, texts: list[str], max_len: int = 256, batch_size: int = 128, device: str = "cuda"
+    net: Any,
+    tok: Any,
+    texts: list[str],
+    max_len: int = 256,
+    batch_size: int = 128,
+    device: str = "cuda",
 ) -> np.ndarray:
     """Unit-length float32 vectors for all texts, in order (texts sorted by length for speed)."""
     order = np.argsort([len(t) for t in texts], kind="stable")
