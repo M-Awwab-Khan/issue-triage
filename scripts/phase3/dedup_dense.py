@@ -93,12 +93,12 @@ def main() -> None:
         report[name] = {
             "validation": ev.evaluate(rv, v_weeks, N_BOOT, SEED),
             "test": ev.evaluate(rtst, t_weeks, N_BOOT, SEED),
-            "test_minus_bm25": ev.paired_difference(bm_test, rtst, t_weeks, N_BOOT, SEED),
+            "test_minus_bm25": ev.paired_difference(rtst, bm_test, t_weeks, N_BOOT, SEED),
         }
         print(f"\n{name}")
         show("validation", report[name]["validation"])
         show("test", report[name]["test"])
-        show("test - bm25 (paired)", report[name]["test_minus_bm25"])
+        show("dense - bm25 (paired)", report[name]["test_minus_bm25"])
 
     best = max(report, key=lambda n: report[n]["validation"]["mrr"][0])
     print(f"\nmodel carried to 3.3 (best validation MRR): {best}")
