@@ -194,3 +194,27 @@ def test_pooling_cls_vs_mean_ignores_padding() -> None:
     assert pool(hidden, mask, "mean").tolist() == [[2.0, 0.0]]
     with pytest.raises(ValueError, match="pooling"):
         pool(hidden, mask, "max")
+
+
+def test_rerank_reorders_only_the_first_k_and_rrf_fuses_orders() -> None:
+    from triage.dedup.candidates import rank_in_lists
+    from triage.dedup.rerank import reorder, rrf
+
+    cand = np.array([[10, 11, 12, 13]])
+    scores = np.array([[0.1, 0.9, 0.5, 5.0]])  # the reranker likes 13 most, but only sees 3 pairs
+    assert reorder(cand, scores).tolist() == [[13, 11, 12, 10]]
+    assert reorder(cand, scores, k=3).tolist() == [[11, 12, 10, 13]]
+    assert reorder(cand, np.zeros((1, 4))).tolist() == [
+        [10, 11, 12, 13]
+    ]  # ties keep first-stage order
+    # fusion: 11 is 2nd for both stages; 13 is 4th then 1st; 10 is 1st then 4th. 11 wins on the sum
+    fused = rrf(cand, scores)[0].tolist()
+    assert fused[0] == 11 and fused[3] == 12 and sorted(fused) == [10, 11, 12, 13]
+    assert rrf(cand, np.array([[4.0, 3.0, 2.0, 1.0]])).tolist() == [[10, 11, 12, 13]]
+    with pytest.raises(ValueError, match="k must"):
+        reorder(cand, scores, k=5)
+    # rank inside a list; a list without a relevant issue keeps its fallback rank
+    ranks = rank_in_lists(
+        np.array([[5, 6, 7], [5, 6, 7]]), [np.array([7, 99]), np.array([42])], np.array([9, 77])
+    )
+    assert ranks.tolist() == [3, 77]

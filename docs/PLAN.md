@@ -86,7 +86,7 @@ Pick by these criteria, and write the choice in `decisions.md`:
                     queue (Redis) ──► triage worker ───────────┤
                                        │  classify (ONNX)      │
                                        │  extract (NER)        │
-                                       │  duplicates: embed → pgvector → rerank
+                                       │  duplicates: embed → pgvector (rerank dropped: 3.3)
                                        │  summarize / draft answer (LLM + RAG agent)
                                        ▼
                      Postgres + pgvector: issues, predictions, embeddings,
@@ -247,7 +247,7 @@ Done when: the transformer beats the Phase 1 baseline on the same test split (or
 **Duplicate detection (retrieval + reranking)** (PRs 3.1 to 3.4)
 - 3.1 Pair builder, time split (train: query before 2024-01, validation: 2024, test: from 2025-01), as-of-query corpus (candidates created strictly before the query, never the query itself), evaluation harness (recall@1/5/10, MRR, bootstrap over queries, any known duplicate counts as a hit) and baselines: TF-IDF cosine and BM25. Report the unmarked-duplicate caveat.
 - 3.2 Zero-shot bi-encoders (`bge-small`, `all-MiniLM`; one larger model as a ceiling) with exact search offline. Load the vectors into pgvector only to check that approximate search matches exact search (Postgres in Docker Compose; the full stack stays in Phase 6).
-- 3.3 Cross-encoder rerank of the top 50: recall and MRR with and without it, and the added CPU p50/p95 per query.
+- 3.3 Cross-encoder rerank of the top 50: recall and MRR with and without it, and the added CPU p50/p95 per query. **Result (2026-12-18):** both zero-shot cross-encoders lowered MRR and were over the latency budget, so there is no reranker in the duplicate path unless 3.4 changes that (decisions.md, results.md).
 - 3.4 Optional: contrastive fine-tune of the bi-encoder (hard negatives from the same area) on the training pairs, on Kaggle. Rule fixed in advance: it counts only if the paired interval against zero-shot is above 0 on the test pairs. The validation set is small, so no fine selection on it.
 
 **NER (version, OS, renderer/GPU, error message, component)** (PRs 3.5 to 3.8)
@@ -438,7 +438,7 @@ Placeholders in `[brackets]` must be replaced by real numbers before use. Delete
 
 - Built an ML system that triages GitHub issues for `[repo]` in shadow mode, from ingestion and labeling through monitored deployment, processing `[N]` live issues a day
 - Fine-tuned `[model]` with LoRA for issue classification, raising macro-F1 from `[A]` (TF-IDF baseline) to `[B]` on a time-based split while training `[x]`% of the parameters
-- Added a cross-encoder reranker to duplicate retrieval, improving recall@5 from `[A]` to `[B]` at `[ms]` extra latency
+- Added a cross-encoder reranker to duplicate retrieval, improving recall@5 from `[A]` to `[B]` at `[ms]` extra latency (not usable: the zero-shot rerankers in 3.3 lowered recall@5 and MRR; keep only if a later result shows a gain)
 - Trained an NER model on template-derived silver labels, reaching `[F1]` entity F1 on a hand-annotated gold set
 - Exposed the triage tools as an MCP server and a LangGraph agent with streaming, memory, citation checks and prompt-injection guardrails
 - Instrumented the pipeline end to end with OpenTelemetry, Prometheus, Grafana and Langfuse, tracking p95 latency, cost per issue and live accuracy against maintainers' delayed labels
