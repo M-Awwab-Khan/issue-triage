@@ -218,3 +218,26 @@ def test_rerank_reorders_only_the_first_k_and_rrf_fuses_orders() -> None:
         np.array([[5, 6, 7], [5, 6, 7]]), [np.array([7, 99]), np.array([42])], np.array([9, 77])
     )
     assert ranks.tolist() == [3, 77]
+
+
+def test_contrastive_loss_masks_the_querys_own_duplicate_group() -> None:
+    import torch
+
+    from triage.dedup.finetune import contrastive_loss
+
+    # two queries; documents: positive of q0, positive of q1, and a hard negative
+    q = torch.tensor([[1.0, 0.0], [0.0, 1.0]])
+    d = torch.tensor([[1.0, 0.0], [0.0, 1.0], [0.8, 0.6]])
+    none = torch.tensor([-1, -1])
+    free = contrastive_loss(q, d, none, torch.tensor([-1, -1, -1]), scale=1.0)
+    manual = torch.nn.functional.cross_entropy(q @ d.T, torch.arange(2))
+    assert torch.isclose(free, manual)
+    # the hard negative (doc 2) is in q0's duplicate group: it must be removed from q0's softmax
+    masked = contrastive_loss(q, d, torch.tensor([7, -1]), torch.tensor([7, -1, 7]), scale=1.0)
+    s0 = (q @ d.T)[0, :2]  # q0 now competes only with doc 1
+    s1 = (q @ d.T)[1]
+    expected = (-torch.log_softmax(s0, 0)[0] + -torch.log_softmax(s1, 0)[1]) / 2
+    assert torch.isclose(masked, expected)
+    # a query's own positive is never masked even though it shares the group id
+    own = contrastive_loss(q, d, torch.tensor([7, 8]), torch.tensor([7, 8, -1]), scale=1.0)
+    assert torch.isfinite(own)

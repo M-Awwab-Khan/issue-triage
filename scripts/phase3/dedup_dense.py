@@ -42,6 +42,11 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("models", nargs="+")
     ap.add_argument("--no-mlflow", action="store_true")
+    ap.add_argument(
+        "--vs",
+        default="",
+        help="also report the paired difference to this dense model (e.g. minilm)",
+    )
     a = ap.parse_args()
 
     issues = pd.read_parquet(
@@ -99,6 +104,17 @@ def main() -> None:
         show("validation", report[name]["validation"])
         show("test", report[name]["test"])
         show("dense - bm25 (paired)", report[name]["test_minus_bm25"])
+
+    if a.vs:
+        base_vec = np.load(OUT / f"emb_{a.vs}.npz")["vectors"].astype(np.float32)
+        base_rep = rt.Representation(base_vec, base_vec)
+        base_ranks = rt.rank_of_best_relevant(base_rep, t_rows, t_rel)
+        for name in a.models:
+            report[name][f"test_minus_{a.vs}"] = ev.paired_difference(
+                test_ranks[name], base_ranks, t_weeks, N_BOOT, SEED
+            )
+            print(f"\n{name} - {a.vs} (paired, test)")
+            show("difference", report[name][f"test_minus_{a.vs}"])
 
     best = max(report, key=lambda n: report[n]["validation"]["mrr"][0])
     print(f"\nmodel carried to 3.3 (best validation MRR): {best}")
