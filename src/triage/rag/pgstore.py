@@ -13,8 +13,9 @@ from typing import Any
 import numpy as np
 import psycopg
 
-DIM = 384
-SCHEMA = f"""
+
+def schema_sql(dim: int) -> str:
+    return f"""
 CREATE EXTENSION IF NOT EXISTS vector;
 CREATE SCHEMA IF NOT EXISTS rag;
 DROP TABLE IF EXISTS rag.chunks;
@@ -26,9 +27,11 @@ CREATE TABLE rag.chunks (
     url        text NOT NULL,
     body       text NOT NULL,
     tsv        tsvector GENERATED ALWAYS AS (to_tsvector('english', body)) STORED,
-    embedding  vector({DIM})
+    embedding  vector({dim})
 );
 """
+
+
 INDEXES = """
 CREATE INDEX chunks_tsv_gin ON rag.chunks USING gin (tsv);
 CREATE INDEX chunks_emb_hnsw ON rag.chunks USING hnsw (embedding vector_cosine_ops);
@@ -46,7 +49,7 @@ def or_query(question: str) -> str:
 
 def load(conn: psycopg.Connection[Any], chunks: list[dict[str, Any]], vecs: np.ndarray) -> None:
     """(Re)create rag.chunks and fill it; indexes are built after the load (much faster)."""
-    conn.execute(SCHEMA)
+    conn.execute(schema_sql(int(vecs.shape[1])))
     with (
         conn.cursor() as cur,
         cur.copy("COPY rag.chunks (chunk_id, path, kind, url, body, embedding) FROM STDIN") as cp,

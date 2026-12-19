@@ -1,14 +1,14 @@
 """Phase 4.3b: Postgres full-text search + pgvector, loaded and scored on the RAG question set.
 
 Usage:
-  python scripts/phase4/pg_retrieval.py --load                 (create rag.chunks, bge-small vectors)
+  python scripts/phase4/pg_retrieval.py --load                 (create rag.chunks with the --dense vectors)
   python scripts/phase4/pg_retrieval.py --split dev
   python scripts/phase4/pg_retrieval.py --split heldout --rank ts_rank_cd   (ONCE, see decisions.md)
 
 DATABASE_URL is read from the environment / .env and never printed. Each question is searched with
 its top 100 results; chunk ids are compared with the expected source (chunk and page level). Ranks
 beyond 100 count as misses (MRR contribution about 0), so MRR here is a slight underestimate of an
-unlimited ranking; recall@k for k <= 20 is exact. Vectors are bge-small with the query instruction.
+unlimited ranking; recall@k for k <= 20 is exact. Vectors: --dense (default bge-base) with the query instruction.
 """
 
 from __future__ import annotations
@@ -41,6 +41,7 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--load", action="store_true")
     ap.add_argument("--split", choices=("dev", "heldout"))
+    ap.add_argument("--dense", choices=("bge-small", "bge-base"), default="bge-base")
     ap.add_argument("--rank", choices=("ts_rank", "ts_rank_cd"), default="ts_rank_cd")
     a = ap.parse_args()
     load_dotenv()
@@ -48,7 +49,7 @@ def main() -> None:
     chunks = [json.loads(x) for x in (RAG / "corpus.jsonl").read_text("utf-8").splitlines()]
     with psycopg.connect(os.environ["DATABASE_URL"]) as conn:
         if a.load:
-            vecs = np.load(RAG / "emb_bge-small.npz")["vectors"]
+            vecs = np.load(RAG / f"emb_{a.dense}.npz")["vectors"]
             t0 = time.time()
             pg.load(conn, chunks, vecs)
             n = conn.execute("SELECT count(*) FROM rag.chunks").fetchone()
@@ -62,7 +63,7 @@ def main() -> None:
         qs = [json.loads(x) for x in (RAG / "questions.jsonl").read_text("utf-8").splitlines()]
         keep = [i for i, q in enumerate(qs) if q["split"] == a.split]
         sel = [qs[i] for i in keep]
-        qv = np.load(RAG / "q_bge-small.npz")["prefixed"][keep]
+        qv = np.load(RAG / f"q_{a.dense}.npz")["prefixed"][keep]
         src = [q["chunk_id"] for q in sel]
         questions = [q["question"] for q in sel]
         print(f"{a.split}: {len(sel)} questions")
