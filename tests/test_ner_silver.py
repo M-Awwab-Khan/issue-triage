@@ -1,4 +1,4 @@
-from triage.ner.silver import Extractor, ner_text
+from triage.ner.silver import Extractor, load_classes, ner_text
 
 CLASSES = [
     "Node",
@@ -101,3 +101,36 @@ def test_ambiguous_class_names_need_code_context() -> None:
     plain = "### Godot version\n\n4.2\n\nOS: Windows, the OS is fine, int is a type"
     assert "COMPONENT" not in got("t", plain)
     assert got("t", "call OS.get_name() or `OS` here")["COMPONENT"] == ["OS", "OS"]
+
+
+def _wide(text):
+    ex = Extractor(load_classes(), wide=True)
+    doc = ner_text("", text)
+    return [(s.label, doc[s.start : s.end]) for s in ex.extract("", text)]
+
+
+def test_wide_reads_entities_outside_template_fields():
+    got = _wide("Crash in Godot 4.2.1 on Windows with Vulkan, tested on Ubuntu 22.04 and RTX 3060.")
+    assert ("VERSION", "4.2.1") in got
+    assert ("OS", "Windows") in got and ("OS", "Ubuntu 22.04") in got
+    assert ("RENDERER", "Vulkan") in got
+    assert ("GPU", "RTX 3060") in got
+
+
+def test_wide_is_off_by_default_and_needs_context():
+    plain = Extractor(load_classes())
+    assert not [
+        s for s in plain.extract("", "Godot 4.2.1 on Windows with Vulkan") if s.label != "COMPONENT"
+    ]
+    got = _wide("The master volume is 3.5 seconds long. Windows are great. Mobile phones.")
+    assert not [g for g in got if g[0] in ("VERSION", "OS", "RENDERER")]
+
+
+def test_wide_splits_renderer_and_keeps_guide_conventions():
+    text = (
+        "### System information\n\nGodot v4.2.stable - Windows 10 (build 19044)"
+        " - Vulkan (Forward+) - NVIDIA GeForce GTX 1060"
+    )
+    got = _wide(text)
+    assert ("OS", "Windows 10") in got
+    assert ("RENDERER", "Vulkan") in got and ("RENDERER", "Forward+") in got
