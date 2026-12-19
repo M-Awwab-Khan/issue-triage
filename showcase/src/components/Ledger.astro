@@ -1,0 +1,89 @@
+---
+import type { Entry } from "../lib/ledger";
+interface Props { entries: Entry[]; kind: "results" | "decisions" }
+const { entries, kind } = Astro.props;
+const phases = ["all", ...Array.from(new Set(entries.map((e) => e.phase))).sort()];
+---
+<div class="ledger" data-kind={kind}>
+  <div class="ledger-controls" data-pagefind-ignore>
+    <input type="search" class="lq" placeholder={kind === "results" ? "Filter results: e.g. MRR, calibration, NER…" : "Filter decisions: e.g. LoRA, latency, gold…"} aria-label="Filter entries" />
+    <div class="chips" role="group" aria-label="Phase filter">
+      {phases.map((p) => <button class="chip" data-phase={p} aria-pressed={p === "all" ? "true" : "false"}>{p === "all" ? "All" : p}</button>)}
+    </div>
+    <span class="count mono small muted"></span>
+  </div>
+  <ol class="entries">
+    {entries.map((e) => (
+      <li class="entry" id={e.slug} data-phase={e.phase} data-text={e.text}>
+        <details>
+          <summary>
+            <span class="e-date mono">{e.date}</span>
+            <span class="e-phase mono">{e.phase}</span>
+            <span class="e-title">{e.title}</span>
+          </summary>
+          <div class="e-body" set:html={e.html} />
+        </details>
+      </li>
+    ))}
+  </ol>
+</div>
+
+<script>
+  document.querySelectorAll<HTMLElement>(".ledger").forEach((root) => {
+    const q = root.querySelector<HTMLInputElement>(".lq")!;
+    const chips = [...root.querySelectorAll<HTMLButtonElement>(".chip")];
+    const items = [...root.querySelectorAll<HTMLElement>(".entry")];
+    const count = root.querySelector(".count")!;
+    let phase = "all";
+    function apply(openMatches = false) {
+      const terms = q.value.toLowerCase().split(/\s+/).filter(Boolean);
+      let n = 0;
+      for (const it of items) {
+        const ok = (phase === "all" || it.dataset.phase === phase) && terms.every((t) => it.dataset.text!.includes(t));
+        it.hidden = !ok;
+        if (ok) n++;
+        if (openMatches && ok && terms.length) it.querySelector("details")!.open = true;
+      }
+      count.textContent = `${n} of ${items.length} entries`;
+    }
+    q.addEventListener("input", () => apply());
+    chips.forEach((c) => c.addEventListener("click", () => {
+      phase = c.dataset.phase!;
+      chips.forEach((x) => x.setAttribute("aria-pressed", String(x === c)));
+      apply();
+    }));
+    const pre = new URLSearchParams(location.search).get("q");
+    if (pre) {
+      // a Source link: open the entry whose title matches, else filter by the words
+      const hit = items.find((it) => it.querySelector(".e-title")!.textContent!.toLowerCase().includes(pre.toLowerCase()));
+      if (hit) { hit.querySelector("details")!.open = true; setTimeout(() => hit.scrollIntoView({ block: "start" }), 50); apply(); }
+      else { q.value = pre; apply(true); }
+    } else if (location.hash) {
+      const el = document.getElementById(decodeURIComponent(location.hash.slice(1)));
+      el?.querySelector("details")?.setAttribute("open", "");
+      apply();
+    } else apply();
+  });
+</script>
+
+<style>
+  .ledger-controls { position: sticky; top: 3.6rem; z-index: 5; background: color-mix(in srgb, var(--page) 92%, transparent); backdrop-filter: blur(6px); padding: 0.7rem 0; display: flex; flex-wrap: wrap; gap: 0.6rem; align-items: center; border-bottom: 1px solid var(--rule); margin-bottom: 1rem; }
+  .lq { flex: 1 1 16rem; font: inherit; font-size: 0.9rem; padding: 0.5rem 0.75rem; border: 1px solid var(--rule-strong); border-radius: 8px; background: var(--surface); color: var(--ink); }
+  .lq:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .chips { display: flex; gap: 0.3rem; flex-wrap: wrap; }
+  .chip { font: inherit; font-family: var(--font-mono); font-size: 0.74rem; padding: 0.25rem 0.6rem; border-radius: 999px; border: 1px solid var(--rule); background: var(--surface); color: var(--ink-2); cursor: pointer; }
+  .chip[aria-pressed="true"] { background: var(--ink); color: var(--page); border-color: var(--ink); }
+  .entries { list-style: none; padding: 0; margin: 0; }
+  .entry { margin: 0 0 0.5rem; }
+  details { background: var(--surface); border: 1px solid var(--rule); border-radius: var(--radius); }
+  details[open] { box-shadow: var(--shadow); }
+  summary { cursor: pointer; display: grid; grid-template-columns: 6.4rem 2.4rem 1fr; gap: 0.6rem; align-items: baseline; padding: 0.65rem 0.9rem; list-style: none; }
+  summary::-webkit-details-marker { display: none; }
+  summary:hover .e-title { color: var(--accent); }
+  .e-date { font-size: 0.74rem; color: var(--muted); }
+  .e-phase { font-size: 0.7rem; color: var(--accent); }
+  .e-title { font-weight: 500; font-size: 0.95rem; line-height: 1.4; }
+  .e-body { padding: 0.2rem 1.1rem 0.9rem 1.1rem; font-size: 0.9rem; border-top: 1px dashed var(--rule); overflow-wrap: anywhere; }
+  .e-body :global(li) { margin: 0.45rem 0; }
+  @media (max-width: 560px) { summary { grid-template-columns: 1fr; gap: 0.1rem; } }
+</style>

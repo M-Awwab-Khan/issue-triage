@@ -1,0 +1,44 @@
+export type NavItem = { href: string; label: string; tag?: string; status?: "done" | "planned" };
+export type NavGroup = { title: string; items: NavItem[] };
+
+const base = import.meta.env.BASE_URL.replace(/\/$/, "");
+export const url = (path: string) => `${base}${path}`;
+
+export const NAV: NavGroup[] = [
+  {
+    title: "Start here",
+    items: [
+      { href: "/", label: "Overview", tag: "00" },
+      { href: "/architecture/", label: "Architecture", tag: "01" },
+    ],
+  },
+  {
+    title: "The build, phase by phase",
+    items: [
+      { href: "/phase-0-data/", label: "Phase 0 · Data", tag: "P0", status: "done" },
+      { href: "/phase-1-baselines/", label: "Phase 1 · Baselines", tag: "P1", status: "done" },
+      { href: "/phase-2-deep-learning/", label: "Phase 2 · Fine-tuning", tag: "P2", status: "done" },
+      { href: "/phase-3-duplicates/", label: "Phase 3 · Duplicates", tag: "P3a", status: "done" },
+      { href: "/phase-3-ner/", label: "Phase 3 · NER", tag: "P3b", status: "done" },
+      { href: "/phase-3-summarization/", label: "Phase 3 · Summaries", tag: "P3c", status: "done" },
+    ],
+  },
+  {
+    title: "How to defend it",
+    items: [
+      { href: "/methodology/", label: "Methodology & rigor", tag: "M" },
+      { href: "/interview/", label: "Interview prep", tag: "Q" },
+      { href: "/glossary/", label: "Glossary", tag: "G" },
+    ],
+  },
+  {
+    title: "The record",
+    items: [
+      { href: "/decisions/", label: "Decision log", tag: "D" },
+      { href: "/results/", label: "Results ledger", tag: "R" },
+      { href: "/roadmap/", label: "Roadmap (Phases 4–9)", tag: "→", status: "planned" },
+    ],
+  },
+];
+
+export const FLAT: NavItem[] = NAV.flatMap((g) => g.items);

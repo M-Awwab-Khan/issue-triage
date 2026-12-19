@@ -1,0 +1,470 @@
+{
+ "type": {
+  "n": 7945,
+  "errors": 826,
+  "confusion": [
+   [
+    7015,
+    169,
+    22,
+    56
+   ],
+   [
+    314,
+    62,
+    8,
+    19
+   ],
+   [
+    79,
+    9,
+    8,
+    3
+   ],
+   [
+    128,
+    18,
+    1,
+    34
+   ]
+  ],
+  "all_three_wrong": 582,
+  "slices": {
+   "author_association": {
+    "CONTRIBUTOR": [
+     2919,
+     0.098
+    ],
+    "MEMBER": [
+     605,
+     0.063
+    ],
+    "NONE": [
+     4421,
+     0.114
+    ]
+   },
+   "body_length": {
+    "1001-3000": [
+     4660,
+     0.102
+    ],
+    "201-1000": [
+     2345,
+     0.121
+    ],
+    "<=200": [
+     3,
+     0.0
+    ],
+    ">3000": [
+     937,
+     0.07
+    ]
+   },
+   "month": {
+    "2025-01": [
+     448,
+     0.096
+    ],
+    "2025-02": [
+     444,
+     0.117
+    ],
+    "2025-03": [
+     514,
+     0.144
+    ],
+    "2025-04": [
+     302,
+     0.129
+    ],
+    "2025-05": [
+     288,
+     0.111
+    ],
+    "2025-06": [
+     338,
+     0.101
+    ],
+    "2025-07": [
+     316,
+     0.136
+    ],
+    "2025-08": [
+     332,
+     0.102
+    ],
+    "2025-09": [
+     320,
+     0.128
+    ],
+    "2025-10": [
+     346,
+     0.139
+    ],
+    "2025-11": [
+     373,
+     0.126
+    ],
+    "2025-12": [
+     321,
+     0.081
+    ],
+    "2026-01": [
+     411,
+     0.114
+    ],
+    "2026-02": [
+     409,
+     0.117
+    ],
+    "2026-03": [
+     344,
+     0.093
+    ],
+    "2026-04": [
+     339,
+     0.056
+    ],
+    "2026-05": [
+     241,
+     0.083
+    ],
+    "2026-06": [
+     274,
+     0.08
+    ],
+    "2026-07": [
+     344,
+     0.09
+    ],
+    "2026-08": [
+     300,
+     0.107
+    ],
+    "2026-09": [
+     269,
+     0.056
+    ],
+    "2026-10": [
+     307,
+     0.046
+    ],
+    "2026-11": [
+     255,
+     0.11
+    ],
+    "2026-12": [
+     110,
+     0.045
+    ]
+   }
+  }
+ },
+ "area_table": [
+  {
+   "area": "topic:2d",
+   "support": 449,
+   "train": 1781,
+   "precision": 0.683,
+   "recall": 0.635,
+   "f1": 0.658
+  },
+  {
+   "area": "topic:3d",
+   "support": 1036,
+   "train": 3340,
+   "precision": 0.687,
+   "recall": 0.73,
+   "f1": 0.708
+  },
+  {
+   "area": "topic:animation",
+   "support": 433,
+   "train": 1087,
+   "precision": 0.848,
+   "recall": 0.901,
+   "f1": 0.873
+  },
+  {
+   "area": "topic:assetlib",
+   "support": 26,
+   "train": 105,
+   "precision": 0.773,
+   "recall": 0.654,
+   "f1": 0.708
+  },
+  {
+   "area": "topic:audio",
+   "support": 167,
+   "train": 571,
+   "precision": 0.904,
+   "recall": 0.898,
+   "f1": 0.901
+  },
+  {
+   "area": "topic:buildsystem",
+   "support": 175,
+   "train": 1045,
+   "precision": 0.744,
+   "recall": 0.68,
+   "f1": 0.71
+  },
+  {
+   "area": "topic:core",
+   "support": 660,
+   "train": 6619,
+   "precision": 0.565,
+   "recall": 0.6,
+   "f1": 0.582
+  },
+  {
+   "area": "topic:dotnet",
+   "support": 241,
+   "train": 1896,
+   "precision": 0.865,
+   "recall": 0.929,
+   "f1": 0.896
+  },
+  {
+   "area": "topic:editor",
+   "support": 3514,
+   "train": 13587,
+   "precision": 0.839,
+   "recall": 0.785,
+   "f1": 0.811
+  },
+  {
+   "area": "topic:export",
+   "support": 204,
+   "train": 679,
+   "precision": 0.564,
+   "recall": 0.691,
+   "f1": 0.621
+  },
+  {
+   "area": "topic:gdextension",
+   "support": 89,
+   "train": 428,
+   "precision": 0.742,
+   "recall": 0.742,
+   "f1": 0.742
+  },
+  {
+   "area": "topic:gdscript",
+   "support": 609,
+   "train": 3391,
+   "precision": 0.729,
+   "recall": 0.755,
+   "f1": 0.742
+  },
+  {
+   "area": "topic:gui",
+   "support": 1062,
+   "train": 2837,
+   "precision": 0.685,
+   "recall": 0.702,
+   "f1": 0.694
+  },
+  {
+   "area": "topic:i18n",
+   "support": 35,
+   "train": 0,
+   "precision": 0.0,
+   "recall": 0.0,
+   "f1": 0.0
+  },
+  {
+   "area": "topic:import",
+   "support": 281,
+   "train": 1352,
+   "precision": 0.753,
+   "recall": 0.779,
+   "f1": 0.766
+  },
+  {
+   "area": "topic:input",
+   "support": 382,
+   "train": 1362,
+   "precision": 0.66,
+   "recall": 0.728,
+   "f1": 0.692
+  },
+  {
+   "area": "topic:multiplayer",
+   "support": 36,
+   "train": 98,
+   "precision": 0.903,
+   "recall": 0.778,
+   "f1": 0.836
+  },
+  {
+   "area": "topic:navigation",
+   "support": 76,
+   "train": 322,
+   "precision": 0.911,
+   "recall": 0.947,
+   "f1": 0.929
+  },
+  {
+   "area": "topic:network",
+   "support": 67,
+   "train": 492,
+   "precision": 0.671,
+   "recall": 0.761,
+   "f1": 0.713
+  },
+  {
+   "area": "topic:particles",
+   "support": 96,
+   "train": 239,
+   "precision": 0.919,
+   "recall": 0.708,
+   "f1": 0.8
+  },
+  {
+   "area": "topic:physics",
+   "support": 331,
+   "train": 1953,
+   "precision": 0.837,
+   "recall": 0.855,
+   "f1": 0.846
+  },
+  {
+   "area": "topic:platforms",
+   "support": 843,
+   "train": 2109,
+   "precision": 0.607,
+   "recall": 0.389,
+   "f1": 0.474
+  },
+  {
+   "area": "topic:plugin",
+   "support": 64,
+   "train": 423,
+   "precision": 0.507,
+   "recall": 0.531,
+   "f1": 0.519
+  },
+  {
+   "area": "topic:rendering",
+   "support": 1280,
+   "train": 6316,
+   "precision": 0.744,
+   "recall": 0.812,
+   "f1": 0.777
+  },
+  {
+   "area": "topic:shaders",
+   "support": 238,
+   "train": 728,
+   "precision": 0.661,
+   "recall": 0.697,
+   "f1": 0.679
+  },
+  {
+   "area": "topic:thirdparty",
+   "support": 105,
+   "train": 570,
+   "precision": 0.239,
+   "recall": 0.2,
+   "f1": 0.218
+  },
+  {
+   "area": "topic:vfx",
+   "support": 5,
+   "train": 1,
+   "precision": 0.0,
+   "recall": 0.0,
+   "f1": 0.0
+  },
+  {
+   "area": "topic:xr",
+   "support": 125,
+   "train": 236,
+   "precision": 0.91,
+   "recall": 0.808,
+   "f1": 0.856
+  }
+ ],
+ "area_pairs": [
+  {
+   "true": "topic:editor",
+   "predicted": "topic:gui",
+   "n": 123,
+   "true_with_both": 0.047
+  },
+  {
+   "true": "topic:gui",
+   "predicted": "topic:editor",
+   "n": 92,
+   "true_with_both": 0.154
+  },
+  {
+   "true": "topic:platforms",
+   "predicted": "topic:editor",
+   "n": 71,
+   "true_with_both": 0.166
+  },
+  {
+   "true": "topic:core",
+   "predicted": "topic:editor",
+   "n": 61,
+   "true_with_both": 0.048
+  },
+  {
+   "true": "topic:platforms",
+   "predicted": "topic:rendering",
+   "n": 61,
+   "true_with_both": 0.13
+  },
+  {
+   "true": "topic:editor",
+   "predicted": "topic:platforms",
+   "n": 55,
+   "true_with_both": 0.04
+  },
+  {
+   "true": "topic:editor",
+   "predicted": "topic:gdscript",
+   "n": 51,
+   "true_with_both": 0.074
+  },
+  {
+   "true": "topic:editor",
+   "predicted": "topic:core",
+   "n": 51,
+   "true_with_both": 0.009
+  },
+  {
+   "true": "topic:editor",
+   "predicted": "topic:rendering",
+   "n": 47,
+   "true_with_both": 0.024
+  },
+  {
+   "true": "topic:core",
+   "predicted": "topic:gdscript",
+   "n": 46,
+   "true_with_both": 0.08
+  },
+  {
+   "true": "topic:gui",
+   "predicted": "topic:platforms",
+   "n": 42,
+   "true_with_both": 0.028
+  },
+  {
+   "true": "topic:rendering",
+   "predicted": "topic:shaders",
+   "n": 37,
+   "true_with_both": 0.034
+  }
+ ],
+ "area": {
+  "n": 9034,
+  "top1_miss": 1817,
+  "all_three_top1_miss": 1079
+ }
+}

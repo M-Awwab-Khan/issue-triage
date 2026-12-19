@@ -1,0 +1,492 @@
+{
+ "any_area_share_recent": 0.845936939246347,
+ "area_counts_recent": {
+  "topic:2d": 2230,
+  "topic:3d": 4376,
+  "topic:animation": 1520,
+  "topic:assetlib": 69,
+  "topic:audio": 507,
+  "topic:buildsystem": 626,
+  "topic:core": 3062,
+  "topic:dotnet": 1323,
+  "topic:editor": 10955,
+  "topic:export": 883,
+  "topic:gdextension": 363,
+  "topic:gdscript": 2736,
+  "topic:gui": 3554,
+  "topic:i18n": 35,
+  "topic:import": 1328,
+  "topic:input": 1444,
+  "topic:multiplayer": 134,
+  "topic:navigation": 374,
+  "topic:network": 333,
+  "topic:particles": 335,
+  "topic:physics": 1427,
+  "topic:platforms": 2198,
+  "topic:plugin": 293,
+  "topic:rendering": 5515,
+  "topic:shaders": 882,
+  "topic:thirdparty": 557,
+  "topic:vfx": 6,
+  "topic:xr": 326
+ },
+ "areas_per_issue_recent": {
+  "0": 0.1541,
+  "1": 0.5122,
+  "2": 0.3,
+  "3": 0.0323,
+  "4": 0.0014,
+  "5": 0.0
+ },
+ "closed_as_duplicate": {
+  "issues_that_are_originals_of_marked_duplicates": 1401,
+  "original_resolved": 778,
+  "total": 829
+ },
+ "closed_as_duplicate_share_by_year": {
+  "2016": 0.0,
+  "2017": 0.0,
+  "2018": 0.0,
+  "2019": 0.0002,
+  "2020": 0.0008,
+  "2021": 0.0007,
+  "2022": 0.0007,
+  "2023": 0.0029,
+  "2024": 0.0085,
+  "2025": 0.0747,
+  "2026": 0.0589
+ },
+ "duplicate_pairs": {
+  "both_issues_in_dataset": 1608,
+  "both_sides": 751,
+  "by_duplicate_year": {
+   "2014": 4,
+   "2015": 4,
+   "2016": 23,
+   "2017": 63,
+   "2018": 84,
+   "2019": 86,
+   "2020": 68,
+   "2021": 109,
+   "2022": 183,
+   "2023": 206,
+   "2024": 75,
+   "2025": 443,
+   "2026": 260
+  },
+  "closed_side": 783,
+  "distinct_originals": 1406,
+  "gap_days_median_when_original_older": 140.0,
+  "gap_days_p90_when_original_older": 1031.8000000000002,
+  "marked_side": 1603,
+  "max_duplicates_per_original": 13,
+  "named_original_newer": 843,
+  "named_original_older": 765,
+  "originals_with_multiple_duplicates": 115,
+  "pairs_union": 1635
+ },
+ "empty_body_share_recent": 0.0004863564224645472,
+ "flag_share_recent": {
+  "flag_crash": 0.0884,
+  "flag_performance": 0.0215,
+  "flag_regression": 0.1336,
+  "flag_usability": 0.0451
+ },
+ "label_stability_recent": {
+  "area_changed_after_cutoff": 0.0985,
+  "issues_with_any_removal": 0.0989,
+  "issues_with_area": 35224.0,
+  "issues_with_more_than_one_type_ever": 0.0819,
+  "issues_with_type": 32443.0,
+  "type_changed_after_cutoff": 0.1096,
+  "type_gained_after_cutoff": 0.0775
+ },
+ "latency_by_kind_recent": {
+  "area": {
+   "median_h": 1.938,
+   "n": 52900,
+   "p90_h": 52.465,
+   "p99_h": 3508.9,
+   "within_3d": 0.915
+  },
+  "flag": {
+   "median_h": 1.26,
+   "n": 12663,
+   "p90_h": 43.843,
+   "p99_h": 2679.55,
+   "within_3d": 0.925
+  },
+  "type": {
+   "median_h": 2.091,
+   "n": 36771,
+   "p90_h": 66.468,
+   "p99_h": 5833.897,
+   "within_3d": 0.903
+  }
+ },
+ "latency_by_label_recent": {
+  "bug": {
+   "median_h": 1.66,
+   "n": 29033,
+   "p90_h": 45.985,
+   "p99_h": 1666.091,
+   "within_3d": 0.922
+  },
+  "discussion": {
+   "median_h": 3.888,
+   "n": 3595,
+   "p90_h": 166.481,
+   "p99_h": 11960.323,
+   "within_3d": 0.86
+  },
+  "documentation": {
+   "median_h": 6.893,
+   "n": 1920,
+   "p90_h": 764.315,
+   "p99_h": 15646.699,
+   "within_3d": 0.821
+  },
+  "enhancement": {
+   "median_h": 5.195,
+   "n": 2223,
+   "p90_h": 884.786,
+   "p99_h": 14259.954,
+   "within_3d": 0.797
+  },
+  "topic:editor": {
+   "median_h": 1.918,
+   "n": 12066,
+   "p90_h": 48.787,
+   "p99_h": 1234.765,
+   "within_3d": 0.922
+  },
+  "topic:gdscript": {
+   "median_h": 1.701,
+   "n": 3033,
+   "p90_h": 40.522,
+   "p99_h": 2234.194,
+   "within_3d": 0.924
+  },
+  "topic:rendering": {
+   "median_h": 1.353,
+   "n": 5963,
+   "p90_h": 31.211,
+   "p99_h": 1765.484,
+   "within_3d": 0.941
+  }
+ },
+ "latency_share_within_3_minutes_recent": 0.15,
+ "non_english": {
+  "by_year": {
+   "2021": 0.0,
+   "2022": 0.0009,
+   "2023": 0.0,
+   "2024": 0.001,
+   "2025": 0.0,
+   "2026": 0.0
+  },
+  "sampled_issues_with_enough_text": 5976,
+  "share_any_non_english_label_upper_bound": 0.0003,
+  "share_confident_non_english": 0.0003,
+  "top_other_languages": {
+   "es": 0.5,
+   "pt": 0.5
+  }
+ },
+ "release_effect": [
+  {
+   "baseline_week": 64.0,
+   "issues_after": 62,
+   "published": "2016-02-23",
+   "ratio": 0.96875,
+   "tag": "2.0-stable"
+  },
+  {
+   "baseline_week": 66.0,
+   "issues_after": 67,
+   "published": "2016-08-09",
+   "ratio": 1.0151515151515151,
+   "tag": "2.1-stable"
+  },
+  {
+   "baseline_week": 121.5,
+   "issues_after": 117,
+   "published": "2018-03-04",
+   "ratio": 0.9629629629629629,
+   "tag": "3.0-stable"
+  },
+  {
+   "baseline_week": 169.0,
+   "issues_after": 148,
+   "published": "2019-04-01",
+   "ratio": 0.8757396449704142,
+   "tag": "3.1-stable"
+  },
+  {
+   "baseline_week": 131.0,
+   "issues_after": 142,
+   "published": "2020-01-29",
+   "ratio": 1.083969465648855,
+   "tag": "3.2-stable"
+  },
+  {
+   "baseline_week": 89.5,
+   "issues_after": 106,
+   "published": "2021-04-21",
+   "ratio": 1.1843575418994414,
+   "tag": "3.3-stable"
+  },
+  {
+   "baseline_week": 122.0,
+   "issues_after": 154,
+   "published": "2021-11-05",
+   "ratio": 1.2622950819672132,
+   "tag": "3.4-stable"
+  },
+  {
+   "baseline_week": 129.5,
+   "issues_after": 186,
+   "published": "2022-08-05",
+   "ratio": 1.4362934362934363,
+   "tag": "3.5-stable"
+  },
+  {
+   "baseline_week": 236.0,
+   "issues_after": 311,
+   "published": "2023-03-01",
+   "ratio": 1.3177966101694916,
+   "tag": "4.0-stable"
+  },
+  {
+   "baseline_week": 150.0,
+   "issues_after": 174,
+   "published": "2023-07-06",
+   "ratio": 1.16,
+   "tag": "4.1-stable"
+  },
+  {
+   "baseline_week": 167.0,
+   "issues_after": 248,
+   "published": "2023-11-30",
+   "ratio": 1.4850299401197604,
+   "tag": "4.2-stable"
+  },
+  {
+   "baseline_week": 145.0,
+   "issues_after": 228,
+   "published": "2024-08-15",
+   "ratio": 1.5724137931034483,
+   "tag": "4.3-stable"
+  },
+  {
+   "baseline_week": 176.0,
+   "issues_after": 165,
+   "published": "2024-09-09",
+   "ratio": 0.9375,
+   "tag": "3.6-stable"
+  },
+  {
+   "baseline_week": 150.5,
+   "issues_after": 218,
+   "published": "2025-03-03",
+   "ratio": 1.4485049833887043,
+   "tag": "4.4-stable"
+  },
+  {
+   "baseline_week": 90.5,
+   "issues_after": 132,
+   "published": "2025-09-15",
+   "ratio": 1.4585635359116023,
+   "tag": "4.5-stable"
+  },
+  {
+   "baseline_week": 106.0,
+   "issues_after": 187,
+   "published": "2026-01-26",
+   "ratio": 1.7641509433962264,
+   "tag": "4.6-stable"
+  },
+  {
+   "baseline_week": 85.0,
+   "issues_after": 109,
+   "published": "2026-06-18",
+   "ratio": 1.2823529411764707,
+   "tag": "4.7-stable"
+  }
+ ],
+ "release_effect_summary": {
+  "median_ratio": 1.282,
+  "median_ratio_4x_releases": 1.454,
+  "minor_releases_measured": 15,
+  "share_with_ratio_above_1": 0.8,
+  "share_with_ratio_above_1_2": 0.6
+ },
+ "rows": 64806,
+ "rows_recent": 39066,
+ "template_code_by_year": {
+  "code_block": {
+   "2016": 0.1774,
+   "2017": 0.182,
+   "2018": 0.2074,
+   "2019": 0.2518,
+   "2020": 0.2916,
+   "2021": 0.3424,
+   "2022": 0.3144,
+   "2023": 0.3002,
+   "2024": 0.3198,
+   "2025": 0.3162,
+   "2026": 0.3461
+  },
+  "empty_body": {
+   "2016": 0.0026,
+   "2017": 0.0073,
+   "2018": 0.0007,
+   "2019": 0.0027,
+   "2020": 0.0008,
+   "2021": 0.0004,
+   "2022": 0.0006,
+   "2023": 0.0003,
+   "2024": 0.0006,
+   "2025": 0.0003,
+   "2026": 0.0008
+  },
+  "template": {
+   "2016": 0.0,
+   "2017": 0.0,
+   "2018": 0.0,
+   "2019": 0.0,
+   "2020": 0.0,
+   "2021": 0.5697,
+   "2022": 0.9871,
+   "2023": 0.9907,
+   "2024": 0.9909,
+   "2025": 0.9906,
+   "2026": 0.9754
+  }
+ },
+ "text_quantiles_recent": {
+  "body_chars": {
+   "0.05": 468.0,
+   "0.25": 785.0,
+   "0.5": 1134.0,
+   "0.75": 1727.0,
+   "0.95": 4224.0,
+   "0.99": 10246.0
+  },
+  "body_words": {
+   "0.05": 57.0,
+   "0.25": 101.0,
+   "0.5": 150.0,
+   "0.75": 226.0,
+   "0.95": 458.0,
+   "0.99": 949.0
+  },
+  "title_chars": {
+   "0.05": 32.0,
+   "0.25": 50.0,
+   "0.5": 65.0,
+   "0.75": 83.0,
+   "0.95": 115.0,
+   "0.99": 145.0
+  }
+ },
+ "type_counts_recent": {
+  "bug": 25035,
+  "conflict": 1552,
+  "discussion": 1651,
+  "documentation": 612,
+  "enhancement": 1039,
+  "none": 9121
+ },
+ "type_share_by_year": {
+  "bug": {
+   "2021": 0.718,
+   "2022": 0.7094,
+   "2023": 0.5469,
+   "2024": 0.5808,
+   "2025": 0.6453,
+   "2026": 0.7181
+  },
+  "conflict": {
+   "2021": 0.0189,
+   "2022": 0.0243,
+   "2023": 0.0387,
+   "2024": 0.0577,
+   "2025": 0.0544,
+   "2026": 0.0442
+  },
+  "discussion": {
+   "2021": 0.0347,
+   "2022": 0.0323,
+   "2023": 0.0509,
+   "2024": 0.055,
+   "2025": 0.0412,
+   "2026": 0.0328
+  },
+  "documentation": {
+   "2021": 0.0181,
+   "2022": 0.0185,
+   "2023": 0.0197,
+   "2024": 0.0156,
+   "2025": 0.0106,
+   "2026": 0.0075
+  },
+  "enhancement": {
+   "2021": 0.0377,
+   "2022": 0.0364,
+   "2023": 0.0287,
+   "2024": 0.0205,
+   "2025": 0.0188,
+   "2026": 0.0144
+  },
+  "none": {
+   "2021": 0.1726,
+   "2022": 0.1791,
+   "2023": 0.3151,
+   "2024": 0.2704,
+   "2025": 0.2297,
+   "2026": 0.183
+  }
+ },
+ "type_share_recent": {
+  "bug": 0.6418,
+  "conflict": 0.0398,
+  "discussion": 0.0423,
+  "documentation": 0.0157,
+  "enhancement": 0.0266,
+  "none": 0.2338
+ },
+ "volume": {
+  "busiest_day": 58,
+  "per_day_2024": 18.69,
+  "per_day_2025": 16.62,
+  "per_day_last_90": 12.32,
+  "spike_weeks": [
+   "2014-12-28",
+   "2015-01-11",
+   "2015-01-18",
+   "2017-08-13",
+   "2017-09-03",
+   "2019-03-03",
+   "2019-03-10",
+   "2019-03-17",
+   "2022-01-30",
+   "2022-09-18",
+   "2023-09-24",
+   "2024-08-18",
+   "2025-12-07",
+   "2026-02-01"
+  ],
+  "spike_weeks_within_2_weeks_of_release": 2,
+  "weeks_spiking": 14
+ },
+ "weekday_share_since_2021": {
+  "Fri": 0.1474,
+  "Mon": 0.1376,
+  "Sat": 0.1381,
+  "Sun": 0.1371,
+  "Thu": 0.15,
+  "Tue": 0.1431,
+  "Wed": 0.1466
+ }
+}

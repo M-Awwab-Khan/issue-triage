@@ -1,0 +1,138 @@
+---
+import Base from "../layouts/Base.astro";
+import TriageHero from "../components/diagrams/TriageHero.astro";
+import Stat from "../components/Stat.astro";
+import Verdict from "../components/Verdict.astro";
+import Callout from "../components/Callout.astro";
+import { RULES } from "../data/rules";
+import { url } from "../data/nav";
+
+const met = RULES.filter((r) => ["met", "adopted"].includes(r.verdict)).length;
+const notMet = RULES.length - met;
+
+const phases = [
+  { tag: "P0", name: "Data", date: "Dec 13", href: "/phase-0-data/", done: true, line: "Chose godotengine/godot after measuring bot vs human labels in 5+ repos; 64,806 issues, cleaned, versioned with DVC." },
+  { tag: "P1", name: "Baselines", date: "Dec 13–14", href: "/phase-1-baselines/", done: true, line: "Time-based splits, keyword rules, TF-IDF + logistic regression. Set the bar: area macro-F1 0.635 on the test period." },
+  { tag: "P2", name: "Fine-tuning", date: "Dec 15–17", href: "/phase-2-deep-learning/", done: true, line: "Own PyTorch loop, ModernBERT multi-head, LoRA, a System One arm, calibration, ONNX int8 on CPU." },
+  { tag: "P3", name: "NLP extras", date: "Dec 17–19", href: "/phase-3-duplicates/", done: true, line: "Duplicate retrieval (fine-tuned bi-encoder), entity extraction (rules beat a tagger), LLM thread summaries with a validated-or-not judge." },
+  { tag: "P4–9", name: "RAG agent → production", date: "next", href: "/roadmap/", done: false, line: "RAG + agent + MCP, eval gates in CI, deployment, OpenTelemetry, drift, anomalies, retraining." },
+];
+---
+<Base title="Overview" wide>
+  <section class="hero">
+    <div class="eyebrow reveal">Portfolio project · Muhammad Awwab Khan · Phases 0–3 complete</div>
+    <h1 class="reveal reveal-2">An ML system that triages GitHub issues, <em>with every number defended</em>.</h1>
+    <p class="lede reveal reveal-3">
+      For each new issue on <code>godotengine/godot</code> it predicts labels, extracts structured fields, finds earlier duplicates
+      and summarizes long threads. It runs in <strong>shadow mode</strong>: it reads public issues and stores predictions, and never writes to a repository it doesn't own.
+      This site walks through how each part was built, why it was built that way, and what the measurements actually show, including the parts that didn't work.
+    </p>
+    <div class="hero-cta reveal reveal-4">
+      <a class="btn primary" href={url("/architecture/")}>See the architecture →</a>
+      <a class="btn" href={url("/phase-0-data/")}>Start at Phase 0</a>
+      <a class="btn" href={url("/interview/")}>Interview prep</a>
+    </div>
+  </section>
+
+  <TriageHero />
+
+  <h2 id="headline-numbers">Headline numbers</h2>
+  <p>
+    Each tile is a claim the project allows itself to make: measured on a held-out test split, with its baseline, and recorded in <code>results.md</code>.
+    Brackets are 95% bootstrap intervals. Each phase page explains how the number was produced.
+  </p>
+  <div class="grid-3">
+    <Stat label="Area classification, macro-F1 (TF-IDF LR → ModernBERT)" from="0.635" value="0.670" note="test 2025→, 9,034 issues · paired +0.035 [+0.025, +0.045]" tone="good" />
+    <Stat label="Duplicate retrieval, MRR (zero-shot → fine-tuned MiniLM)" from="0.416" value="0.496" note="700 test queries · paired +0.080 [0.058, 0.102] · BM25 0.299" tone="good" />
+    <Stat label="Entity extraction, exact micro-F1 (narrow → widened rules)" from="0.639" value="0.829" note="150 fresh issues, model-labelled gold · tagger: 0.776" tone="good" />
+    <Stat label="Thread summaries, faithfulness (owner rating, 1–5)" value="4.63" note="n = 30 · coverage 4.90 · 1.2% of 641 findings unsupported" tone="good" />
+    <Stat label="Type head calibration, ECE (raw → temperature-scaled)" from="0.090" value="0.016" note="T ≈ 4 · fitted out-of-block · decisions unchanged" tone="good" />
+    <Stat label="CPU latency, int8 ONNX, p95 per issue (4 threads)" value="868 ms" note="original 100 ms target MISSED; budget relaxed to 1,000 ms" tone="bad" />
+  </div>
+
+  <h2 id="scoreboard">The scoreboard: rules fixed before the results</h2>
+  <p>
+    Before most measurements, a pass rule was written into <code>decisions.md</code> and committed. The result was then reported against that rule, whichever way it came out.{" "}
+    <strong>{met} of {RULES.length}</strong> rules below passed and <strong>{notMet}</strong> did not. The failures stay in the record next to their baselines.
+  </p>
+  <div class="table-wrap">
+    <table class="scoreboard">
+      <thead><tr><th>#</th><th>Pre-registered question</th><th>Outcome</th><th>Verdict</th></tr></thead>
+      <tbody>
+        {RULES.map((r) => (
+          <tr>
+            <td class="mono">{r.id}</td>
+            <td><a href={url(r.page)}>{r.title}</a><div class="muted small">{r.phase} · {r.date}</div></td>
+            <td class="small">{r.outcome}</td>
+            <td><Verdict v={r.verdict} size="sm" /></td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  </div>
+  <Callout kind="interview" title="Why lead with failures?">
+    Anyone can show a chart that goes up. Being able to say "I pre-registered this rule, it failed, and here is why" shows you can be trusted with an evaluation.
+    It also shows you know where the method stops working: rerankers trained on web search don't transfer to issue-to-issue matching,
+    a model trained on rule output can't beat the rules, and an LLM judge needs validating before anyone trusts it.
+  </Callout>
+
+  <h2 id="timeline">Where the project is</h2>
+  <ol class="timeline">
+    {phases.map((p) => (
+      <li class:list={[{ done: p.done }]}>
+        <a href={url(p.href)}>
+          <span class="t-tag mono">{p.tag}</span>
+          <span class="t-name">{p.name}</span>
+          <span class="t-date mono">{p.date}</span>
+          <span class="t-line">{p.line}</span>
+        </a>
+      </li>
+    ))}
+  </ol>
+
+  <h2 id="how-to-read">How to read this site</h2>
+  <div class="grid-2">
+    <div class="card">
+      <h4>Conventions</h4>
+      <ul class="small">
+        <li><span class="mono">0.670 [0.657, 0.680]</span>: point estimate and 95% bootstrap interval.</li>
+        <li><strong>Paired</strong> differences compare two systems on the <em>same</em> test items. This is the main evidence used throughout.</li>
+        <li><strong>Test</strong> means a held-out period, scored once. <strong>Validation</strong> is where choices were made.</li>
+        <li>Each chart has a <span class="mono">Table</span> toggle with the exact values.</li>
+      </ul>
+    </div>
+    <div class="card">
+      <h4>Stamps and boxes</h4>
+      <p class="small stamps"><Verdict v="met" size="sm" /> <Verdict v="adopted" size="sm" /> passed or adopted &nbsp; <Verdict v="not-met" size="sm" /> <Verdict v="missed" size="sm" /> <Verdict v="dropped" size="sm" /> failed or dropped &nbsp; <Verdict v="dev" size="sm" /> measured on data used to make choices</p>
+      <ul class="small">
+        <li><strong>Why this way</strong>: the reasoning and the alternatives considered.</li>
+        <li><strong>Interview angle</strong>: how to say it in an interview.</li>
+        <li><strong>Limit / caveat</strong>: what the number does <em>not</em> show.</li>
+      </ul>
+    </div>
+  </div>
+</Base>
+
+<style>
+  .hero h1 { max-width: 54rem; font-size: clamp(2.3rem, 5.4vw, 3.9rem); }
+  .hero h1 em { font-style: italic; color: var(--accent); font-weight: 500; }
+  .hero .lede { max-width: 46rem; }
+  .hero-cta { display: flex; flex-wrap: wrap; gap: 0.6rem; margin-top: 1.4rem; }
+  .btn { display: inline-flex; align-items: center; padding: 0.55rem 1rem; border-radius: 8px; border: 1px solid var(--rule-strong); background: var(--surface); color: var(--ink); text-decoration: none; font-size: 0.92rem; font-weight: 500; }
+  .btn:hover { box-shadow: var(--shadow); }
+  .btn.primary { background: var(--ink); color: var(--page); border-color: var(--ink); }
+  .scoreboard td:last-child { white-space: nowrap; }
+  .scoreboard td:first-child { color: var(--muted); }
+  .stamps { line-height: 2.2; }
+  .timeline { list-style: none; padding: 0; margin: 0 0 1.4rem; display: grid; gap: 0.6rem; counter-reset: t; }
+  .timeline li { margin: 0; }
+  .timeline a { display: grid; grid-template-columns: 4rem 1fr auto; gap: 0.15rem 0.9rem; padding: 0.75rem 1rem; background: var(--surface); border: 1px solid var(--rule); border-radius: var(--radius); text-decoration: none; color: var(--ink); position: relative; }
+  .timeline a:hover { box-shadow: var(--shadow); border-color: var(--rule-strong); }
+  .timeline li:not(.done) a { border-style: dashed; background: transparent; }
+  .t-tag { grid-row: span 2; align-self: center; font-size: 0.8rem; color: var(--accent); }
+  .timeline li:not(.done) .t-tag { color: var(--muted); }
+  .t-name { font-family: var(--font-display); font-size: 1.1rem; font-weight: 560; }
+  .t-date { font-size: 0.75rem; color: var(--muted); justify-self: end; }
+  .t-line { grid-column: 2 / 4; font-size: 0.88rem; color: var(--ink-2); }
+  .timeline li.done .t-tag::after { content: " ✓"; color: var(--good); }
+</style>

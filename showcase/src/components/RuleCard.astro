@@ -1,0 +1,41 @@
+---
+import Verdict from "./Verdict.astro";
+import type { VerdictKind } from "../lib/types";
+interface Props {
+  id: string;           // e.g. "R1", "J1", "3.4"
+  title: string;
+  verdict: VerdictKind;
+  rule: string;         // the rule as written in advance
+  outcome: string;      // the measured result
+  date?: string;
+}
+const { id, title, verdict, rule, outcome, date } = Astro.props;
+---
+<article class="rule">
+  <header>
+    <span class="rule-id">{id}</span>
+    <h4 class="rule-title">{title}</h4>
+    <Verdict v={verdict} />
+  </header>
+  <dl>
+    <dt>Rule, fixed before the run{date && <span class="muted"> · {date}</span>}</dt>
+    <dd>{rule}</dd>
+    <dt>What happened</dt>
+    <dd class="outcome">{outcome}</dd>
+  </dl>
+  <div class="rule-extra"><slot /></div>
+</article>
+
+<style>
+  .rule { background: var(--surface); border: 1px solid var(--rule); border-radius: var(--radius); padding: 0.9rem 1.1rem 1rem; margin: 0 0 1.1rem; box-shadow: var(--shadow); position: relative; }
+  header { display: flex; align-items: center; gap: 0.7rem; margin-bottom: 0.5rem; flex-wrap: wrap; }
+  .rule-id { font-family: var(--font-mono); font-size: 0.78rem; color: var(--page); background: var(--ink); padding: 0.05rem 0.45rem; border-radius: 4px; }
+  .rule-title { margin: 0; font-family: var(--font-display); text-transform: none; letter-spacing: 0; font-size: 1.08rem; color: var(--ink); flex: 1; min-width: 10rem; }
+  dl { margin: 0; font-size: 0.92rem; }
+  dt { font-family: var(--font-mono); font-size: 0.68rem; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); margin-top: 0.5rem; }
+  dd { margin: 0.1rem 0 0; }
+  dd.outcome { font-weight: 500; }
+  .rule-extra:empty { display: none; }
+  .rule-extra { font-size: 0.9rem; margin-top: 0.5rem; color: var(--ink-2); }
+  .rule-extra :global(> :last-child) { margin-bottom: 0; }
+</style>

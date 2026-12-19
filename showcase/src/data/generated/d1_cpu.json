@@ -1,0 +1,25 @@
+{
+ "cpu": "AMD64 Family 25 Model 80 Stepping 0, AuthenticAMD",
+ "cores": 12,
+ "torch": "2.15.0+cpu",
+ "dtype": "float32",
+ "issues": 40,
+ "threads_4": {
+  "n": 40,
+  "p50": 12858.95674999847,
+  "p95": 22080.11464999835,
+  "mean": 13935.42588,
+  "tokens_per_issue_mean": 1479.05,
+  "type_argmax_agrees_with_kaggle_fp16": 1.0,
+  "area_top1_agrees_with_kaggle_fp16": 1.0
+ },
+ "threads_12": {
+  "n": 40,
+  "p50": 5805.284250000113,
+  "p95": 10059.03480999768,
+  "mean": 6352.652542500255,
+  "tokens_per_issue_mean": 1479.05,
+  "type_argmax_agrees_with_kaggle_fp16": 1.0,
+  "area_top1_agrees_with_kaggle_fp16": 1.0
+ }
+}

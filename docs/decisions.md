@@ -11,6 +11,18 @@ Format:
 - Consequences:
 ```
 
+## 2026-12-19 · A static showcase site in `showcase/` explains Phases 0–3
+- Decision: add an Astro + MDX static site under `showcase/` that walks through the architecture, each phase, the methods (with formulas and code excerpts), the pre-registered rules and their outcomes, the decision log and the results ledger, plus interview preparation. It is for Awwab's own understanding and for presenting the project. It is not part of the triage system and adds no result.
+- Data rules: numbers are copied from results.md and decisions.md and checked by `scripts/showcase/check_numbers.py`; charts read aggregate reports exported from `data/interim/` by `scripts/showcase/export_aggregates.py`, which refuses personal-data keys, e-mails, @mentions and free text (`tests/test_showcase_data.py`); no raw issue text, titles or usernames; code excerpts are read from `src/` at build time.
+- Alternatives considered: a single published HTML page (easier to share, harder to extend and review); a docs framework such as MkDocs (less control over charts and diagrams); keeping the explanations only in the markdown files (no visuals).
+- Consequences: the site must be rebuilt when results.md changes; deploying it publicly would publish the code excerpts it shows (owner's call, not decided here).
+
+## 2026-12-19 · Phase 3 closed
+- Decision: Phase 3 is closed by its "Done when" criteria (results.md, "Phase 3 CLOSED"). Work moves to Phase 4.
+- Why: all three components have a baseline, a metric table and a stated limit; the duplicate and NER numbers are on test sets not used for any choice; the summary judge's agreement with the owner is measured.
+- What is left open on purpose (not blocking): an independent 50-issue human NER labelling and a review of the round-2 test labels; widened-rule OS precision; a fresh set of injection cases and a stronger defence; a judge validated on summaries with planted errors; latency and ANN checks of the fine-tuned MiniLM (Phase 4).
+- Alternatives considered: holding Phase 3 open until the judge passes J1 (rejected: the rule was set so that failing is reported, not repaired by tuning on the same 50 ratings).
+
 ## 2026-12-19 · Summary judge: rule J1 not met; what the project will and will not claim
 - Why: J1 required the judge to match the owner's ratings on faithfulness (kappa >= 0.60 and Spearman >= 0.70) and on the mean. Faithfulness Spearman was 0.66 [0.42, 0.83], so J1 failed; among real (non-control) summaries it is 0.24. N1 (negative controls) was met.
 - Decisions: (1) per the rule, the judge's scores are reported but not used to claim summary quality; the quality claims rest on the owner's ratings (30 model summaries, 10 lead baselines) and on the claim check, each with its limits. (2) The claim check is kept as the faithfulness measure, because it checks the cited comments directly; its partial verdicts are reported as partial, not as supported. (3) No re-tuning of the judge prompt on these 50 items: that would turn them into a development set. If a better judge is wanted, it needs a new set of owner ratings with more variation in faithfulness (for example summaries with edited, planted errors).

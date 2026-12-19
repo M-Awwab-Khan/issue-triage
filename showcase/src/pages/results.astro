@@ -1,0 +1,13 @@
+---
+import Base from "../layouts/Base.astro";
+import Ledger from "../components/Ledger.astro";
+import { readLedger } from "../lib/ledger";
+const entries = readLedger("results");
+---
+<Base title="Results ledger">
+  <div class="eyebrow">R · The record</div>
+  <h1>Results ledger</h1>
+  <p class="lede">The source of truth: every measured result in the project, newest first, rendered from <code>docs/results.md</code> at build time. Each entry has the number, the split and <em>n</em>, the dataset hash, the commit, the MLflow run ID and the limits.</p>
+  <p class="small muted">{entries.length} entries. The "Source" links under the charts elsewhere on this site open the matching entry here.</p>
+  <Ledger entries={entries} kind="results" />
+</Base>

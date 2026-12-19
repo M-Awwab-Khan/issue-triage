@@ -1,0 +1,13 @@
+---
+import Base from "../layouts/Base.astro";
+import Ledger from "../components/Ledger.astro";
+import { readLedger } from "../lib/ledger";
+const entries = readLedger("decisions");
+---
+<Base title="Decision log">
+  <div class="eyebrow">D · The record</div>
+  <h1>Decision log</h1>
+  <p class="lede">Every decision that changed the plan, newest first, rendered straight from <code>docs/decisions.md</code> at build time. Each entry gives the reasoning, the alternatives considered and the consequences.</p>
+  <p class="small muted">{entries.length} entries. Filter by phase or by word. The phase tags are inferred from the entry text, so treat them as approximate.</p>
+  <Ledger entries={entries} kind="decisions" />
+</Base>
