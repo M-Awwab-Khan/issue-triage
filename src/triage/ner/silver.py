@@ -95,6 +95,70 @@ _NOT_A_METHOD = re.compile(
 )
 
 
+# ---- widened rules (NER round 2): the same four entity types, read anywhere in the text --------
+# Precision first: a bare word that is often not an environment ("Windows", "Mobile", "master")
+# needs a context word. Inside the template fields the original rules still apply.
+_W_VERSION_FULL = re.compile(  # 4.2.1.stable.official, 3.0-beta1, 4.0-dev: unmistakably a release
+    r"(?<![\w.])v?\d+\.\d+(?:\.\d+)?(?:[.\-_ ]?(?:dev|alpha|beta|rc)[.\-_ ]?\d*"
+    r"|[.\-_](?:stable|official|custom_build|mono))+(?:[.\-_](?:stable|official|custom_build|mono|\w+))*",
+    re.IGNORECASE,
+)
+_W_VERSION_CTX = re.compile(  # "Godot 4.2", "version 3.5", "in 3.4", "tested on 4.1.2"
+    r"\b(?:Godot(?: Engine)?|version|ver\.?|release|build|since|from|until|using"
+    r"|tested(?: on| in| with)?|in|on|with|under|v)\s+(?:Godot(?: Engine)?\s+)?"
+    r"(v?\d+\.\d+(?:\.\d+)?)"
+    r"(?![\d.]*\d)(?!\s?(?:px|ms|s|sec|seconds|fps|mb|gb|kb|x|k|hz|degrees|units)\b|%)",
+    re.IGNORECASE,
+)
+_W_VERSION_X = re.compile(r"(?<![\w.])[234]\.x\b")
+_W_MASTER = re.compile(
+    r"\b(?:the |current |latest |git |on |in |from |with |using |newest )(master)\b"
+    r"(?! (?:volume|bus|node|server|scene|branch of the repo))"
+)
+_VER = r"(?: \d+(?:\.\d+)*)?"
+_MAC_NAME = r"(?: (?:Big Sur|Monterey|Ventura|Sonoma|Sequoia|Tahoe|Catalina|Mojave|High Sierra))?"
+_W_OS_DISTRO = re.compile(  # case-insensitive: "linux", "manjaro" are written in lower case too
+    r"(?<![\w])(?:Mac ?OS ?X|macOS|OSX|OS X)"
+    + _MAC_NAME
+    + _VER
+    + r"|(?<![\w])(?:Ubuntu(?: Mate)?|Debian|Fedora|Linux ?Mint|openSUSE|Gentoo|Manjaro|Arch Linux"
+    r"|Pop!_OS|NixOS|SteamOS|FreeBSD|Linux|iOS|Android)" + _VER + r"(?!\w)",
+    re.IGNORECASE,
+)
+_W_OS_WINDOWS = re.compile(
+    r"(?<![\w])(?:Windows(?:\s\d+(?:\.\d+)+|\s?(?:XP|Vista|7|8\.1|8|10|11)\b)"
+    r"|Win(?:dows)?\s?(?:7|10|11|64)\b)(?!\w)"
+)
+_W_WINDOWS_BARE = re.compile(  # "on Windows", "under Windows", "for Windows", "Windows only"
+    r"\b(?:on|under|in|for|using|with|from|of|and|or|than|not on|only on) (Windows)(?![\w.]| \d)"
+    r"|(?<![\w.])(Windows)"
+    r"(?= (?:only|users?|machines?|builds?|platforms?|versions?|systems?|PCs?)\b)"
+)
+_W_RENDERER = re.compile(
+    r"(?<!\w)(?:Vulkan|OpenGL(?: ES)?(?: ?\d(?:\.\d)*)?|GLES ?[23](?:\.\d)?|GL Compatibility"
+    r"|Forward\+|D3D12|Direct3D ?\d*|WebGL ?\d?)(?!\w)"
+)
+_W_RENDERER_CTX = re.compile(  # words that are only a renderer next to a renderer word
+    r"(?<!\w)(Compatibility|Mobile|Forward Plus)(?= (?:renderer|rendering|backend|mode|method)\b)"
+    r"|\b(?:using|on|with|the|in) (Metal)(?= (?:renderer|backend|API|driver)\b|\b(?:[,.)]|$))"
+)
+_W_GPU = re.compile(
+    r"(?:(?:NVIDIA|nVidia|Nvidia|AMD|ATI)\s+)?(?:GeForce\s+|Radeon\s+)?"
+    r"(?:GTX|RTX|GT|RX|MX)\s?-?\d{3,4}(?:\s?(?:Ti|SUPER|Super|XT|M)\b)?"
+    r"(?:\s+(?:Series|Laptop GPU|\d+\s?GB))?"
+    r"|(?:AMD\s+)?Radeon(?:\s+(?:RX|Vega|HD|Pro))?\s+\w*\d\w*(?:\s+(?:XT|Graphics|Series))?"
+    r"|Intel(?:\(R\)|®)? (?:UHD|HD|Iris(?:\(R\)|®)?(?: Xe| Plus)?|Arc)(?: Graphics)?(?: \d{3,4})?"
+    r"|Quadro \w+|Apple M\d(?: Pro| Max| Ultra)?|Adreno(?:\(TM\))? ?\d+|Mali-\w+",
+)
+_W_GPU_SHORT = re.compile(
+    r"(?<![\w])(?:rx|gtx|rtx)\s?\d{3,4}(?:\s?(?:ti|xt))?(?!\w)", re.IGNORECASE
+)
+_BRANCH_FIELD = re.compile(r"(?<![\w/.-])(?:master|main)(?![\w/.-])", re.IGNORECASE)
+_VERSION_TAIL = re.compile(
+    r"(?:\s(?:stable|official|mono|beta\s?\d*|alpha\s?\d*|rc\s?\d*|dev))+(?![\w])", re.IGNORECASE
+)
+
+
 def load_classes(path: str | Path = "configs/ner/godot_classes.txt") -> list[str]:
     lines = Path(path).read_text(encoding="utf-8").splitlines()
     return [ln.strip() for ln in lines if ln.strip() and not ln.startswith("#")]
@@ -115,7 +179,8 @@ def _is_strong(name: str) -> bool:
 
 
 class Extractor:
-    def __init__(self, classes: list[str]) -> None:
+    def __init__(self, classes: list[str], wide: bool = False) -> None:
+        self.wide = wide
         classes = [c for c in classes if c[:1].isupper()]  # drops the builtins int, float, bool
         strong = sorted((c for c in classes if _is_strong(c)), key=len, reverse=True)
         weak = sorted((c for c in classes if not _is_strong(c)), key=len, reverse=True)
@@ -183,8 +248,72 @@ class Extractor:
         for m in _ERROR.finditer(doc):
             text = m.group(1).rstrip()
             spans.append(Span("ERROR_MESSAGE", m.start(1), m.start(1) + len(text), "error-line"))
+        if self.wide:
+            spans = self._refine(doc, spans + self._wide(doc), fields)
         spans += self._components(doc)
         return _resolve(spans)
+
+    @staticmethod
+    def _wide(doc: str) -> list[Span]:
+        """VERSION, OS, RENDERER and GPU anywhere in the text (see the widened rules above)."""
+        out = [
+            Span("VERSION", m.start(), m.end(), "wide-release")
+            for m in _W_VERSION_FULL.finditer(doc)
+        ]
+        for m in _W_VERSION_CTX.finditer(doc):
+            full = _VERSION.match(doc, m.start(1))
+            end = full.end() if full else m.end(1)
+            out.append(Span("VERSION", m.start(1), end, "wide-version-context"))
+        out += [Span("VERSION", m.start(), m.end(), "wide-x") for m in _W_VERSION_X.finditer(doc)]
+        out += [
+            Span("VERSION", m.start(1), m.end(1), "wide-master") for m in _W_MASTER.finditer(doc)
+        ]
+        out += [Span("OS", m.start(), m.end(), "wide-os") for m in _W_OS_DISTRO.finditer(doc)]
+        out += [Span("OS", m.start(), m.end(), "wide-os") for m in _W_OS_WINDOWS.finditer(doc)]
+        for m in _W_WINDOWS_BARE.finditer(doc):
+            g = 1 if m.group(1) else 2
+            out.append(Span("OS", m.start(g), m.end(g), "wide-windows"))
+        out += [
+            Span("RENDERER", m.start(), m.end(), "wide-renderer") for m in _W_RENDERER.finditer(doc)
+        ]
+        for m in _W_RENDERER_CTX.finditer(doc):
+            g = 1 if m.group(1) else 2
+            out.append(Span("RENDERER", m.start(g), m.end(g), "wide-renderer-context"))
+        out += [Span("GPU", m.start(), m.end(), "wide-gpu") for m in _W_GPU.finditer(doc)]
+        out += [Span("GPU", m.start(), m.end(), "wide-gpu") for m in _W_GPU_SHORT.finditer(doc)]
+        return out
+
+    @staticmethod
+    def _refine(doc: str, spans: list[Span], fields: dict[str, tuple[int, int]]) -> list[Span]:
+        """Align spans with the annotation guide: `Vulkan (Forward+)` is two renderer spans, an
+        OS span has no `(build N)` tail, a version takes a following `stable`/`beta 2`/`rc1`, and a
+        branch name (`master`) inside the version field is a version."""
+        out: list[Span] = []
+        for s in spans:
+            t = doc[s.start : s.end]
+            if s.label == "RENDERER" and "(" in t:
+                m = re.fullmatch(r"(.+?) \((.+)\)", t)
+                if m:
+                    out.append(Span("RENDERER", s.start, s.start + len(m.group(1)), s.source))
+                    b = s.start + m.start(2)
+                    out.append(Span("RENDERER", b, b + len(m.group(2)), s.source))
+                    continue
+            if s.label == "OS":
+                m = re.search(r" \(build \d+\)$", t)
+                if m:
+                    s = Span("OS", s.start, s.start + m.start(), s.source)
+            if s.label == "VERSION":
+                tail = _VERSION_TAIL.match(doc, s.end)
+                if tail:
+                    s = Span("VERSION", s.start, tail.end(), s.source)
+            out.append(s)
+        if "version" in fields:
+            a, b = fields["version"]
+            out += [
+                Span("VERSION", a + m.start(), a + m.end(), "wide-branch")
+                for m in _BRANCH_FIELD.finditer(doc[a:b])
+            ]
+        return out
 
     def _components(self, doc: str) -> list[Span]:
         out: list[Span] = []
