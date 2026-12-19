@@ -121,3 +121,30 @@ def from_label_studio(task: dict[str, Any]) -> list[tuple[str, int, int]]:
         v = r["value"]
         out.append((v["labels"][0], from_utf16(doc, v["start"]), from_utf16(doc, v["end"])))
     return sorted(out, key=lambda s: (s[1], s[2]))
+
+
+VALUE_TYPES = frozenset(
+    {
+        "Vector2",
+        "Vector3",
+        "Vector2i",
+        "Rect2",
+        "Color",
+        "Transform2D",
+        "Transform3D",
+        "Basis",
+        "Quaternion",
+        "AABB",
+        "Plane",
+        "String",
+        "Array",
+        "Dictionary",
+        "Object",
+        "Variant",
+    }
+)  # guide ruling: built-in value types are not COMPONENT
+
+
+def drop_value_types(doc: str, spans: list[Any]) -> list[Any]:
+    """Remove COMPONENT spans that name a built-in value type (annotators were inconsistent)."""
+    return [s for s in spans if not (s[0] == "COMPONENT" and doc[s[1] : s[2]] in VALUE_TYPES)]

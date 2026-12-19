@@ -7,7 +7,10 @@ the code the unit tests cover. Re-run this script after editing tokcls.py.
 from __future__ import annotations
 
 import json
+import sys
 from pathlib import Path
+
+WIDE = len(sys.argv) > 1 and sys.argv[1] == "wide"
 
 SRC = Path("src/triage/ner/tokcls.py").read_text(encoding="utf-8")
 cells: list[dict] = []
@@ -152,7 +155,27 @@ nb = {
     "nbformat": 4,
     "nbformat_minor": 5,
 }
-Path("notebooks/16_ner_tokcls_kaggle.ipynb").write_text(
-    json.dumps(nb, indent=1, ensure_ascii=True), encoding="utf-8"
-)
-print("ok", len(cells), "cells")
+text = json.dumps(nb, indent=1, ensure_ascii=True)
+name = "notebooks/16_ner_tokcls_kaggle.ipynb"
+if WIDE:
+    name = "notebooks/17_ner_tokcls_wide_kaggle.ipynb"
+    for old, new in [
+        (
+            "# 16 - Token classifier for issue entities (Kaggle GPU, Phase 3.7)",
+            "# 17 - Token classifier trained on WIDENED silver labels (Kaggle GPU, NER round 2)",
+        ),
+        (
+            "(decisions.md, 2026-12-19): 2 epochs",
+            "(decisions.md, 2026-12-19, rounds 1 and 2): the same 2 epochs",
+        ),
+        ("(15000, 1500, 200)", "(15000, 1500, 350)"),
+        ("pred_val.json", "pred_val_wide.json"),
+        ("pred_gold.json", "pred_gold_wide.json"),
+        ("ner-modernbert-fp16.pt", "ner-modernbert-wide-fp16.pt"),
+        ("kaggle37", "kaggle38"),
+    ]:
+        if old not in text:
+            raise SystemExit(f"notebook text changed, update the substitution: {old}")
+        text = text.replace(old, new)
+Path(name).write_text(text, encoding="utf-8")
+print("ok", name, len(cells), "cells")
