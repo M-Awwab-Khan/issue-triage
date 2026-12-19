@@ -44,3 +44,27 @@ stages:
       hash: md5
       md5: febaa0393a51059d467384cd06fd2713
       size: 587
+  fetch_comments:
+    cmd: python scripts/phase3/threads_fetch.py
+    deps:
+    - path: data/raw/issues.parquet
+      hash: md5
+      md5: 85e5d396ae9a25fd5e6a7c057b479937
+      size: 44157810
+    - path: scripts/phase3/threads_fetch.py
+      hash: md5
+      md5: cce61a76b315b95f5090f3f8f1bee0a1
+      size: 2584
+    - path: src/triage/ingest/github.py
+      hash: md5
+      md5: baf50901f0574a09cec8bb23227bd01e
+      size: 2916
+    - path: src/triage/threads/fetch.py
+      hash: md5
+      md5: a405c46ccd6635ab9cf6528d8175913c
+      size: 7289
+    outs:
+    - path: data/raw/comments.parquet
+      hash: md5
+      md5: 3b22dfe8a7c7e0d00c3b067cba7acb09
+      size: 32935450

@@ -21,3 +21,14 @@ stages:
     outs:
       - data/processed/issues.parquet
       - data/processed/report.json
+  fetch_comments:
+    # Comment threads of issues with 10+ comments (Phase 3.9). Read-only GraphQL; needs GITHUB_TOKEN.
+    # Resumable through data/raw/comments.jsonl (not an output). Private: never commit data/.
+    cmd: python scripts/phase3/threads_fetch.py
+    deps:
+      - data/raw/issues.parquet
+      - src/triage/threads/fetch.py
+      - src/triage/ingest/github.py
+      - scripts/phase3/threads_fetch.py
+    outs:
+      - data/raw/comments.parquet
