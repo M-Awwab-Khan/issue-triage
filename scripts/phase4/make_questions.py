@@ -55,16 +55,19 @@ def main() -> None:
     def one(c: dict[str, Any]) -> None:
         if c["chunk_id"] in done:
             return
-        rep = sm.chat(
-            key,
-            qs.messages(c["text"]),
-            qs.SCHEMA,
-            "question",
-            reasoning_effort="low",
-            max_tokens=3000,
-        )
-        with lock, RAW.open("a", encoding="utf-8") as f:
-            f.write(json.dumps({"chunk_id": c["chunk_id"], "reply": rep}) + "\n")
+        for _ in range(3):  # a reply that refers to its source is redone, up to 3 tries
+            rep = sm.chat(
+                key,
+                qs.messages(c["text"]),
+                qs.SCHEMA,
+                "question",
+                reasoning_effort="low",
+                max_tokens=3000,
+            )
+            with lock, RAW.open("a", encoding="utf-8") as f:
+                f.write(json.dumps({"chunk_id": c["chunk_id"], "reply": rep}) + "\n")
+            if qs.parse((rep or {}).get("content")):
+                return
 
     with ThreadPoolExecutor(WORKERS) as ex:
         list(ex.map(one, picked))

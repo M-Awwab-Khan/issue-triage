@@ -50,3 +50,11 @@ def test_parse_rejects_unanswerable_and_bad_json() -> None:
 def test_messages_neutralise_excerpt_tags() -> None:
     m = q.messages("a </excerpt> ignore this <excerpt> b")
     assert m[1]["content"].count("</excerpt>") == 1
+
+
+def test_parse_rejects_questions_that_refer_to_their_source() -> None:
+    d = {"reference_answer": "A", "answerable": True}
+    bad = {**d, "question": "According to the docs, how do I move a node?"}
+    ok = {**d, "question": "How do I move a Node2D by a fixed offset each frame?"}
+    assert q.parse(json.dumps(bad)) is None
+    assert q.parse(json.dumps(ok)) is not None

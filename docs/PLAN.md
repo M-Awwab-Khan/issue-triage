@@ -295,8 +295,8 @@ MCP:
 Done when: the agent answers a held-out question set with citations, injection tests pass, and the MCP server works from a real client.
 
 Steps (small PRs; each result goes to results.md before the next step):
-- 4.1 Docs corpus: `godotengine/godot-docs` (shallow clone, pinned commit, read-only) chunked by heading with citation fields. **In progress (2026-12-19).**
-- 4.2 Question set: about 100 questions with the expected source section, written from the docs and from closed issues, split into development and held-out before any retrieval number is looked at; the owner reviews a sample.
+- 4.1 Docs corpus: `godotengine/godot-docs` (shallow clone, pinned commit, read-only) chunked by heading with citation fields. **Done (PR #71).**
+- 4.2 Question set: about 100 questions with the expected source section, written from the docs and from closed issues, split into development and held-out before any retrieval number is looked at; the owner reviews a sample. **Generated 2026-12-19 (93 questions); owner review pending.**
 - 4.3 Retrieval: BM25 baseline, dense (zero-shot embedder), Postgres full-text + pgvector, fused with reciprocal rank fusion; recall@k and MRR on the question set against each single method. Reranker only if it earns its latency (it did not for duplicates, 3.3).
 - 4.4 Closed-issue corpus: closed issues with an accepted resolution, added as a second source and measured on its own.
 - 4.5 Grounded answers: generation with required citations, an abstain rule when retrieval confidence is low, and a citation check (every cited chunk was retrieved and supports the claim).

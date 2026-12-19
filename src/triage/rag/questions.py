@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import random
+import re
 from typing import Any
 
 N_MANUAL = 70
@@ -16,6 +17,13 @@ N_CLASS = 30
 DEV_SHARE = 0.4  # 40 development questions, 60 held-out
 MIN_CHARS, MAX_CHARS = 400, 1800
 SEED = 42
+REFERS = re.compile(
+    r"according to|excerpt|the documentation|the docs|the page|described (here|above)", re.I
+)
+REMINDER = (
+    "\n\nReminder: the question must not say 'according to' or refer to the excerpt, the "
+    "documentation or a page; write it as a user who has not read it."
+)
 
 SYSTEM = (
     "You write test questions for a support assistant for the Godot game engine. You are given one "
@@ -91,5 +99,7 @@ def parse(content: str | None) -> dict[str, Any] | None:
         return None
     q, a = d.get("question"), d.get("reference_answer")
     if not isinstance(q, str) or not isinstance(a, str) or len(q.strip()) < 15 or not a.strip():
+        return None
+    if REFERS.search(q):  # refers to its own source: unnatural, and leaks heading words
         return None
     return {"question": q.strip(), "reference_answer": a.strip()}
