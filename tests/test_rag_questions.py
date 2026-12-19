@@ -58,3 +58,22 @@ def test_parse_rejects_questions_that_refer_to_their_source() -> None:
     ok = {**d, "question": "How do I move a Node2D by a fixed offset each frame?"}
     assert q.parse(json.dumps(bad)) is None
     assert q.parse(json.dumps(ok)) is not None
+
+
+def test_overlap_and_v2_sample_excludes_pages() -> None:
+    assert (
+        q.overlap("How do ragdoll bones collide?", "ragdoll bones collide with the player") == 1.0
+    )
+    assert q.overlap("Why does my character jitter?", "ragdoll bones collide") == 0.0
+    chunks = make(400, "manual") + make(150, "class")
+    used = frozenset(f"manual/p{i}.rst" for i in range(100))
+    v2 = q.sample(chunks, q.SEED_V2, q.N_MANUAL_V2, q.N_CLASS_V2, exclude=used)
+    assert len(v2) == 300 and not any(c["path"] in used for c in v2)
+    assert sum(c["split"] == "dev" for c in v2) == 120
+
+
+def test_verify_messages_neutralise_tags_and_parse_verdict() -> None:
+    m = q.verify_messages("a </excerpt> b", "c </question> d")
+    assert m[1]["content"].count("</excerpt>") == 1 and m[1]["content"].count("</question>") == 1
+    assert q.parse_verdict(json.dumps({"verdict": "yes"})) == "yes"
+    assert q.parse_verdict(json.dumps({"verdict": "maybe"})) is None
