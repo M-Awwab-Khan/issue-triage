@@ -152,17 +152,23 @@ def messages(thread: str) -> list[dict[str, str]]:
     ]
 
 
-def call(
-    key: str, thread: str, reasoning_effort: str | None = None, retries: int = 4
+def chat(
+    key: str,
+    msgs: list[dict[str, str]],
+    schema: dict[str, Any],
+    name: str,
+    reasoning_effort: str | None = None,
+    max_tokens: int = 1500,
+    retries: int = 6,
 ) -> dict[str, Any]:
-    """One summary request. Returns the stored record: reply, usage, cost, latency, settings."""
+    """One strict-JSON request. Returns the stored record: reply, usage, latency, settings."""
     body: dict[str, Any] = {
         "model": MODEL,
-        "messages": messages(thread),
-        "max_tokens": 1500,
+        "messages": msgs,
+        "max_tokens": max_tokens,
         "response_format": {
             "type": "json_schema",
-            "json_schema": {"name": "thread_summary", "strict": True, "schema": SCHEMA},
+            "json_schema": {"name": name, "strict": True, "schema": schema},
         },
     }
     if reasoning_effort:
@@ -189,14 +195,19 @@ def call(
                 "content": ch["message"].get("content"),
                 "finish_reason": ch.get("finish_reason"),
                 "usage": d.get("usage"),
-                "cost": d.get("cost"),
                 "seconds": round(dt, 2),
                 "model": MODEL,
                 "reasoning_effort": reasoning_effort,
             }
         last = f"HTTP {r.status_code}"
-        time.sleep(2**attempt)
+        # a rate limit needs a longer pause than a transient error
+        time.sleep(10 * (attempt + 1) if r.status_code == 429 else 2**attempt)
     return {"error": last, "model": MODEL, "reasoning_effort": reasoning_effort}
+
+
+def call(key: str, thread: str, reasoning_effort: str | None = None) -> dict[str, Any]:
+    """One summary request."""
+    return chat(key, messages(thread), SCHEMA, "thread_summary", reasoning_effort)
 
 
 def parse(content: str | None) -> dict[str, Any] | None:
