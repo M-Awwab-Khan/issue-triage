@@ -1,0 +1,274 @@
+---
+layout: ../layouts/Chapter.astro
+title: "Phase 3 · Entity extraction (NER)"
+eyebrow: "Phase 3b · silver rules, a gold set, a token classifier, two rounds"
+lede: "Pull six kinds of structured facts out of free-text issues: Godot version, OS, renderer, GPU, error message and engine class. The plan was a learned tagger that beats the rules. The measurements showed why it couldn't."
+status: "Done 2026-12-19 · PRs 3.5 to 3.8 + round 2"
+files: ["src/triage/ner/silver.py", "src/triage/ner/tokcls.py", "src/triage/ner/evaluate.py", "docs/ner_annotation_guide.md"]
+tldr:
+  - "<strong>Rules</strong> read the issue template fields (silver labels). A <strong>ModernBERT token classifier</strong> trained on those labels was supposed to generalise beyond them."
+  - "<strong>Round 1: a tie.</strong> Model 0.600 vs rules 0.611 exact micro-F1 on 200 gold issues (paired −0.012 [−0.028, +0.008]). Neither found any of the 233 entities written outside template fields: a model trained on rule output cannot learn what the rules never label."
+  - "<strong>Round 2:</strong> widened rules (read anywhere) were frozen at a git tag, then scored on 150 <em>fresh</em> issues: <strong>0.829</strong> vs 0.639 for narrow rules (R1 met, +0.190). The retrained tagger reached 0.776, worse than its teacher (R2 not met)."
+  - "Shipped: the widened rule extractor. Caveat on every number: the gold labels are <strong>model-labelled</strong> (Claude Sonnet 5.5) and only read through by the owner, not human-annotated."
+---
+import Callout from "../components/Callout.astro";
+import RuleCard from "../components/RuleCard.astro";
+import Stat from "../components/Stat.astro";
+import Source from "../components/Source.astro";
+import Verdict from "../components/Verdict.astro";
+import CodeExcerpt from "../components/CodeExcerpt.astro";
+import Overlap from "../components/diagrams/p3-overlap.astro";
+import Bars from "../components/charts/Bars.tsx";
+import Forest from "../components/charts/Forest.tsx";
+import Lines from "../components/charts/Lines.tsx";
+import { RULES } from "../data/rules";
+
+export const rule = (id) => RULES.find((r) => r.id === id);
+export const YEARS = [2014,2015,2016,2017,2018,2019,2020,2021,2022,2023,2024,2025,2026];
+export const COV = {
+  VERSION:   [0, 0.1, 0.2, 3.3, 44.3, 63.8, 74.8, 83.2, 88.8, 94.5, 95.0, 95.2, 94.4],
+  OS:        [0, 0, 0, 3.4, 42.4, 49.1, 60.7, 69.3, 82.5, 85.0, 87.5, 85.4, 86.0],
+  RENDERER:  [0, 0, 0, 0, 1.1, 1.4, 20.3, 28.9, 25.8, 38.3, 62.4, 64.8, 65.3],
+  COMPONENT: [22.9, 27.3, 31.6, 35.9, 41.2, 45.0, 47.1, 54.0, 54.6, 53.2, 53.7, 52.5, 55.9],
+};
+
+## The problem
+
+A triage bot that knows *"Godot 4.3, Windows 11, Vulkan Forward+, NVIDIA RTX 3060, crashes with `ERROR: …` in `DirectionalLight3D`"* can route the issue, group crash reports and spot regressions by version. Since 2022 most issues fill in a template with these fields. The roughly 8,600 issues since 2023 without the template, and every issue before 2021, have the facts only in free prose.
+
+The six entity types (two of them split from one "renderer/GPU" type in the plan, because one span cannot carry two labels):
+
+<div class="table-wrap"><table>
+<thead><tr><th>Label</th><th>What it is</th><th>Illustrative example (made up)</th></tr></thead>
+<tbody>
+<tr><td><code>VERSION</code></td><td>Godot engine version</td><td><code>4.3.stable</code>, <code>v4.2.1</code>, <code>master</code> in the version field</td></tr>
+<tr><td><code>OS</code></td><td>Operating system (+ version)</td><td><code>Windows 11</code>, <code>Ubuntu 24.04</code></td></tr>
+<tr><td><code>RENDERER</code></td><td>Rendering backend / method</td><td><code>Vulkan</code>, <code>Forward+</code>, <code>Compatibility</code></td></tr>
+<tr><td><code>GPU</code></td><td>Graphics card</td><td><code>NVIDIA GeForce RTX 3060</code></td></tr>
+<tr><td><code>ERROR_MESSAGE</code></td><td>The engine's own error line</td><td><code>ERROR: Condition "!p_node" is true.</code></td></tr>
+<tr><td><code>COMPONENT</code></td><td>An engine class name (from the 1,387-name class reference)</td><td><code>CharacterBody3D</code>, <code>Tween</code></td></tr>
+</tbody></table></div>
+
+## Step 1: silver labels from rules (3.5)
+
+**Silver labels** are labels produced automatically, by rules here, and not checked by a person. They are cheap and plentiful but noisy. The extractor in `src/triage/ner/silver.py`:
+
+- **Field-scoped** VERSION / OS / RENDERER / GPU: these are read *only inside* the `### Godot version`, `### Tested versions` and `### System information` fields (or the old bold `**Godot version:**` fields). Godot's own system line (`Godot vX - OS - window - renderer - GPU - CPU`) is split part by part. Why scope them? A "4.2" or "Windows" in a description is not necessarily *this issue's* environment.
+- **ERROR_MESSAGE** = the first line starting `ERROR:`, `SCRIPT ERROR:` or `USER ERROR:`.
+- **COMPONENT** = a dictionary match against the engine's class list. Names that are also everyday words (`Node`, `Image`, `Control`, plus `OS`, `GDScript`, `JSON`) count only in code-like contexts (backticks, `Name.member`, `extends Name`).
+
+<CodeExcerpt file="src/triage/ner/silver.py" symbol="Extractor.extract" title="the rule extractor: fields first, then error lines, then (optionally) the widened rules" maxLines={60} notes={[
+  { at: "fields = self.fields(doc)", text: "Character ranges of the version and system fields. The narrow rules only look inside these." },
+  { at: "line.group(0).split(\" - \")", text: "Godot's own system line has a fixed shape, so each part gets its label by position." },
+  { at: "if self.wide:", text: "Round 2: add VERSION/OS/RENDERER/GPU found anywhere in the text (with context words), then <code>_refine</code> boundaries to match the annotation guide." },
+]} />
+
+<Lines client:visible title="Silver coverage by creation year: share of issues with at least one span (%)" subtitle="Templates appear in 2018; the engine prints renderer and GPU only from Godot 4 (2020 on)" yDigits={0} yDomain={[0, 100]} xLabel="issue creation year" series={[
+  { name: "VERSION", color: "s1", points: YEARS.map((y, i) => ({ x: y, y: COV.VERSION[i] })) },
+  { name: "OS", color: "s3", points: YEARS.map((y, i) => ({ x: y, y: COV.OS[i] })) },
+  { name: "RENDERER", color: "s5", points: YEARS.map((y, i) => ({ x: y, y: COV.RENDERER[i] })) },
+  { name: "COMPONENT", color: "s2", points: YEARS.map((y, i) => ({ x: y, y: COV.COMPONENT[i] })) },
+]} note="ERROR_MESSAGE stays between 3.4% and 7.4% every year. Coverage is not accuracy: accuracy is only measured against gold." />
+<Source entry="Phase 3.5 · NER: entity schema and silver extractor (rules), coverage per year" />
+
+Across all 64,806 issues, 85.6% have at least one span (55,498 issues). The coverage chart already hints at the later result: before 2018, field-scoped rules find almost nothing.
+
+## Step 2: a gold set to measure against (3.6)
+
+A model needs an independent yardstick. **200 issues** were drawn (seed 42) and deliberately stratified toward the hard cases: 100 with no template field and no error line, 30 with no template but an `ERROR:` line (oversampled because rare), and 70 with a template. 130 of the 200 (65%) have no template.
+
+<Callout kind="honest" title="Who made the gold labels, said plainly">
+The plan said Awwab would annotate by hand. Instead the labels were made by <strong>Claude Sonnet 5.5</strong> (six subagents) reading only the written annotation guide (<code>docs/ner_annotation_guide.md</code>), with no silver labels shown. Awwab then <strong>read the set through in Label Studio and approved it without edits</strong>. That was a read-through, not a span-by-span audit. Every NER number on this page is against <em>model-labelled gold, reviewed by the owner</em>, never "human-annotated". This matters: models that read the same guide can share its misreadings, so a high F1 against this set is weaker evidence than agreement with people.
+</Callout>
+
+<div class="grid-3">
+  <Stat label="Gold spans (200 issues)" value="757" note="VERSION 222 · COMPONENT 171 · OS 160 · ERROR 105 · RENDERER 63 · GPU 36" />
+  <Stat label="Self-consistency, exact span F1 (30 issues re-labelled)" value="0.971" note="same model, fresh annotator, same day" />
+  <Stat label="Character-level kappa (same 30)" value="0.993" note="consistency, NOT correctness" />
+</div>
+<Source entry="Phase 3.6 · NER: gold set of 200 issues, labelled by a model, pending human review" />
+
+<Callout kind="caveat" title="0.971 means 'repeatable', not 'right'">
+A second pass by the same model with the same guide agrees with the first at exact span-and-label F1 0.971. That shows the guide is applied consistently. It does not show the labels are correct, because both passes share the same model's blind spots. A real inter-annotator agreement needs a second, independent labeller, such as Awwab labelling 50 issues. That is recorded as open.
+</Callout>
+
+## Step 3: the token classifier (3.7)
+
+### From spans to token tags (BIO)
+A token classifier assigns one label per token. Spans are converted to **BIO tags**: `B-VERSION` for the first token of a version, `I-VERSION` for the following ones, `O` outside any entity. Six labels × (B or I) + O = **13 tags**. Special tokens get −100 so the loss ignores them.
+
+<CodeExcerpt file="src/triage/ner/tokcls.py" symbol="token_labels" title="character spans → BIO tag per token" />
+
+Encoding and decoding silver spans this way recovers **99.2%** of them exactly (12,346 of 12,445). The misses are VERSION boundaries that fall inside a token. That is the ceiling for exact match.
+
+### Long issues: overlapping windows
+ModernBERT reads 512 tokens at a time. Longer issues are cut into **512-token windows that overlap by 128** (about 1.3 windows per issue). At prediction time, overlapping windows average their log-probabilities, so a token near a window edge still gets context from one side.
+
+<CodeExcerpt file="src/triage/ner/tokcls.py" symbol="make_windows" title="window ranges with overlap" />
+
+### Blocking a shortcut: heading-drop augmentation
+The silver labels always sit right after a heading like `### System information`. A model could learn "text after this heading = OS" instead of learning what an OS looks like. So in a **random half of the training issues every markdown heading line is deleted** (spans shifted to match), and the model has to recognise the entity itself.
+
+<CodeExcerpt file="src/triage/ner/tokcls.py" symbol="strip_headers" title="delete heading lines, shift the spans" />
+
+**Settings fixed before the run:** `answerdotai/ModernBERT-base`, 15,000 silver-labelled issues from before 2024-07-01, validation 1,500 issues from 2024-07 to 2024-12, 2 epochs, lr 3e-5, batch 16, AdamW with 10% warm-up, fp16, seed 42, one Kaggle T4 run, no tuning. The 200 gold issues were excluded from train and validation (checked twice).
+
+### How spans are scored
+A predicted span is correct only if it matches a gold span **one-to-one**:
+
+- **Exact**: same label, same start, same end.
+- **Relaxed**: same label, and the overlap is at least half the length of the *longer* span.
+
+Precision, recall and F1 are **micro-averaged** over all spans, so every entity counts once:
+
+$$
+P = \frac{TP}{TP+FP},\quad R = \frac{TP}{TP+FN},\quad F_1 = \frac{2PR}{P+R},\quad
+\text{(TP, FP, FN summed over all issues and labels)}
+$$
+
+Intervals use a bootstrap over **issues**, because spans in one issue are not independent.
+
+<CodeExcerpt file="src/triage/ner/evaluate.py" symbol="match_counts" title="one-to-one exact / relaxed matching per label" />
+
+## Round 1 result: a tie, and why
+
+<RuleCard id="3.7" title={rule("3.7").title} verdict="not-met" rule={rule("3.7").rule} outcome={rule("3.7").outcome} date="2026-12-19" />
+
+On silver validation the model learned the rules well (F1 **0.922**). On gold, exact micro-F1 (all 200): rules **0.611** [0.560, 0.659], model **0.600** [0.545, 0.648]. The rules' recall against gold is only 0.538.
+
+The field analysis (added *after* the pass rule was evaluated) explains the tie:
+
+<div class="table-wrap"><table>
+<thead><tr><th>Gold spans of VERSION / OS / RENDERER / GPU</th><th class="num">count</th><th class="num">found by rules</th><th class="num">found by model</th></tr></thead>
+<tbody>
+<tr><td>inside a version or system field</td><td class="num">248</td><td>recall: VERSION 0.73, OS 0.62, RENDERER 0.42, GPU 0.65</td><td>0.72, 0.67, 0.35, 0.65</td></tr>
+<tr class="hl"><td><strong>outside any field (plain prose)</strong></td><td class="num">233</td><td class="num"><strong>0 of 233</strong></td><td class="num"><strong>0 of 233</strong></td></tr>
+</tbody></table></div>
+<Source entry="Phase 3.7 and 3.8 · NER: token classifier vs the rule extractor on the gold set (pass rule NOT met)" />
+
+<Callout kind="takeaway" title="A student cannot exceed its teacher's label definition">
+The silver rules never label a version or OS written in prose, so the training data has <strong>zero examples</strong> of one. The model was never taught that such things are entities, and it finds none. This is not a capacity problem: the model fits its targets (silver validation F1 0.922; in round 2 the training loss reached 0.0047). More epochs or a bigger model would not help. The fix has to come from the <em>labels</em>.
+</Callout>
+
+## Round 2: widen the rules, test on fresh data
+
+The direct fix is to let the rules read VERSION, OS, RENDERER and GPU **anywhere**, with context words where a bare word is ambiguous (`on Windows`, `Compatibility renderer`, `master` only after "the/current/latest/from"). But the 200-issue gold set had now been *seen*: its errors shaped the new rules. Scoring the new rules on it would be optimistic. So round 2 was designed like a fresh experiment:
+
+<ol>
+<li>The 200 round-1 issues became the <strong>development set</strong>, used to write and debug the widened rules (two tuning passes). Its scores are not evidence.</li>
+<li>A <strong>fresh test set of 150 issues</strong> (seed 43, none of the earlier 200 or the 15,000 training and 1,500 validation issues) was labelled by model annotators with the same, unchanged guide while the rules were being written. Nobody read it.</li>
+<li>The widened rules were <strong>frozen at a git commit</strong> (tag <code>ner-rules-wide-frozen</code>, commit 7fa0791) <em>before</em> any test label was read.</li>
+<li>The tagger was retrained with the <strong>same settings and same 15,000 + 1,500 issues</strong>. Only the silver labels changed.</li>
+</ol>
+
+<RuleCard id="R1" title={rule("R1").title} verdict="met" rule={rule("R1").rule} outcome={rule("R1").outcome} date="2026-12-19" />
+<RuleCard id="R2" title={rule("R2").title} verdict="not-met" rule={rule("R2").rule} outcome={rule("R2").outcome} date="2026-12-19" />
+
+<Bars client:visible title="Exact micro-F1 on the 150 fresh test issues (648 gold spans)" subtitle="95% issue-bootstrap intervals · gold is model-labelled and unreviewed" domain={[0, 1]} rows={[
+  { label: "narrow rules (baseline)", value: 0.639, lo: 0.577, hi: 0.694, color: "base", note: "P 0.754 · R 0.554" },
+  { label: "round-1 tagger", value: 0.629, lo: 0.563, hi: 0.688, color: "s2" },
+  { label: "round-2 tagger (widened labels)", value: 0.776, lo: 0.735, hi: 0.814, color: "s2", note: "P 0.734 · R 0.823" },
+  { label: "widened rules (shipped)", value: 0.829, lo: 0.796, hi: 0.861, color: "s3", note: "P 0.802 · R 0.858" },
+]} legend={[{label:"baseline", color:"base"},{label:"learned tagger", color:"s2"},{label:"widened rules", color:"s3"}]} />
+
+<Forest client:visible title="Paired differences in exact micro-F1 (bootstrap over issues)" rows={[
+  { label: "R1 · widened − narrow rules (all 150)", diff: 0.190, lo: 0.148, hi: 0.242 },
+  { label: "R1 · no template (95)", diff: 0.256, lo: 0.170, hi: 0.362 },
+  { label: "R1 · template (55)", diff: 0.160, lo: 0.104, hi: 0.225 },
+  { label: "R2 · tagger − widened rules (all)", diff: -0.053, lo: -0.079, hi: -0.032 },
+  { label: "R2 · no template", diff: -0.051, lo: -0.099, hi: -0.016 },
+  { label: "R2 · template", diff: -0.054, lo: -0.082, hi: -0.028 },
+  { label: "round-2 − round-1 tagger", diff: 0.147, lo: 0.105, hi: 0.196, note: "reported, not a decision rule" },
+  { label: "round 1 · tagger − rules (200 gold)", diff: -0.012, lo: -0.028, hi: 0.008 },
+]} />
+<Source entry="NER round 2, rules · widened rules vs narrow rules on a fresh test set (pass rule R1 met)" />
+
+<Callout kind="why" title="No sign of overfitting to the development set">
+On the development set (where the rules were tuned) widened rules scored 0.809. On the fresh test set they scored 0.829, not lower. That is what you'd expect if the rules learned general patterns rather than the quirks of 200 issues.
+</Callout>
+
+### Per label, test set (precision / recall / F1)
+
+<div class="table-wrap"><table>
+<thead><tr><th>Label</th><th class="num">gold n</th><th class="num">narrow rules</th><th class="num">widened rules</th><th class="num">round-2 tagger</th></tr></thead>
+<tbody>
+<tr><td>VERSION</td><td class="num">189</td><td class="num">0.79 / 0.41 / 0.54</td><td class="num">0.87 / 0.81 / 0.84</td><td class="num">0.87 / 0.82 / 0.84</td></tr>
+<tr><td>OS</td><td class="num">122</td><td class="num">0.59 / 0.26 / 0.36</td><td class="num">0.71 / 0.81 / 0.76</td><td class="num">0.68 / 0.81 / 0.74</td></tr>
+<tr><td>RENDERER</td><td class="num">70</td><td class="num">0.63 / 0.34 / 0.44</td><td class="num">0.86 / 0.91 / 0.89</td><td class="num">0.62 / 0.64 / 0.63</td></tr>
+<tr><td>GPU</td><td class="num">45</td><td class="num">0.71 / 0.44 / 0.55</td><td class="num">0.76 / 0.76 / 0.76</td><td class="num">0.76 / 0.76 / 0.76</td></tr>
+<tr><td>ERROR_MESSAGE</td><td class="num">84</td><td class="num">0.97 / 0.90 / 0.94</td><td class="num">0.97 / 0.90 / 0.94</td><td class="num">0.82 / 0.88 / 0.85</td></tr>
+<tr><td>COMPONENT</td><td class="num">138</td><td class="num">0.72 / 0.93 / 0.81</td><td class="num">0.72 / 0.93 / 0.81</td><td class="num">0.65 / 0.91 / 0.76</td></tr>
+</tbody></table></div>
+
+Widening raised recall a lot (VERSION 0.41 → 0.81, OS 0.26 → 0.81) **without lowering precision** (overall 0.754 → 0.802). OS is the weakest label at 0.71 precision. The tagger matches the rules on VERSION and GPU and loses most on RENDERER (−0.26 F1), where the rules depend on exact surface forms. Per-label intervals were not computed.
+<Source entry="NER round 2, model · token classifier trained on widened silver labels vs the widened rules (pass rule R2 NOT met)" />
+
+### Would combining rules and model help?
+
+<Overlap />
+
+The model adds almost no correct entity that the rules lack: 7 gold spans, and only 8% of its model-only spans are correct. A union would add about 78 false positives for 7 true positives, so no combination was built. A tagger trained on deterministic rule output learns a **noisy copy of the rules** (silver validation F1 0.890). Its value was learning the widened labels without seeing the rules' code. It does not beat them.
+
+## What ships, and the limits
+
+**Shipped:** the widened rule extractor (`Extractor(..., wide=True)`), exact micro-F1 0.829 [0.796, 0.861] on 150 fresh issues. The ModernBERT tagger stays a documented negative result. Nothing was tuned on the test set after seeing it.
+
+<Callout kind="caveat" title="Limits">
+<ul>
+<li>Gold labels are <strong>model-made</strong>. The round-2 test labels are not reviewed by any person. Label noise and annotator conventions (does a bare "Linux" in prose count?) bound every score.</li>
+<li>150 test issues, one seed, one configuration. Per-label intervals not computed.</li>
+<li>The annotators could not mark spans glued to other text (<code>contextOpenGL ES 3.0</code>) or plurals, a small recall loss for every method.</li>
+<li>Exact match is strict about boundaries; relaxed scores are a little higher (widened rules 0.861, tagger 0.834).</li>
+<li>Next steps if NER mattered more: hand-label a few hundred issues so training labels don't come from the rules, or add rules for the remaining misses and measure on a new held-out set.</li>
+</ul>
+</Callout>
+
+## Interview questions
+
+<details>
+<summary>What are silver labels, and what's their main risk?</summary>
+
+Labels made automatically, here by template-field rules. They're cheap: 15,000 training issues at no labelling cost. The risk showed up directly in this project: a model trained on them learns the labeller's *definition*. The rules never labelled versions written in prose, so the model found 0 of 233 such entities.
+</details>
+
+<details>
+<summary>Why did the tagger tie the rules, and why didn't you just train longer?</summary>
+
+The shortfall was in the labels, not the model. Silver validation F1 was 0.922, so the model fit its targets (the round-1 training log wasn't saved; in round 2 the loss reached 0.0047). The targets never included prose mentions. Training longer on the same labels can't add a concept the labels don't contain, and tuning on the gold set would have made it a development set.
+</details>
+
+<details>
+<summary>How did you avoid fooling yourself in round 2?</summary>
+
+The old gold set had been seen, so it became the development set. A fresh 150-issue test set was labelled without me reading it, the widened rules were frozen at a git tag before any test label was read, and R1 and R2 were written down before scoring. The test score (0.829) is not below the development score (0.809).
+</details>
+
+<details>
+<summary>Explain BIO tagging and the windowing.</summary>
+
+Each token gets B-X (first token of an entity of type X), I-X (inside) or O (outside): 13 tags for 6 types. Special tokens get −100 so the loss ignores them. Issues longer than 512 tokens are split into windows overlapping by 128. Overlapping predictions average their log-probabilities, so tokens at window edges still see context.
+</details>
+
+<details>
+<summary>What is the heading-drop augmentation for?</summary>
+
+The silver spans always follow headings like "### System information", which is a shortcut: "text after this heading is the OS". Deleting every heading in a random half of the training issues forces the model to recognise the entity from what it looks like. It was a good idea, but it couldn't fix the deeper label-definition problem.
+</details>
+
+<details>
+<summary>Exact vs relaxed matching: why report both?</summary>
+
+Exact (same label, start and end) is strict: "Vulkan (Forward+)" as one span vs two is a miss. Relaxed (same label, overlap at least half the longer span) shows how much of the gap is boundary convention rather than a missed entity. Widened rules: 0.829 exact, 0.861 relaxed.
+</details>
+
+<details>
+<summary>Your gold set was made by an LLM. Why should anyone trust these numbers?</summary>
+
+They should trust them less than human gold, and I say so every time a number is quoted ("model-labelled gold, reviewed by the owner"). The self-consistency of 0.971 shows the guide is applied repeatably, not that it's correct. The comparisons are still informative because every system is scored against the same labels. An independent 50-issue human labelling is the recommended next check.
+</details>
+
+<details>
+<summary>Why ship rules instead of a model? Isn't that a step backwards?</summary>
+
+They measured better: 0.829 vs 0.776 on a fresh set, with an interval entirely below zero for the model. They're also cheaper, deterministic and explainable. The decision rule was fixed in advance. Picking the model anyway because it sounds better on a CV would contradict the evidence.
+</details>
