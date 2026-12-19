@@ -1,0 +1,450 @@
+---
+layout: ../layouts/Chapter.astro
+title: Interview prep
+eyebrow: How to defend it · questions, answers, claims
+lede: The questions this project should be able to answer, each with a model answer built from the measured numbers and a link to the page that explains it in full. Read the answers out loud. They're meant to be said, not memorised.
+tldr:
+  - "Start with the <a href=\"#the-2-minute-pitch\">2-minute pitch</a> and the <a href=\"#the-whiteboard-walkthrough\">whiteboard walkthrough</a>."
+  - "Then go through the <a href=\"#questions-by-phase\">questions by phase</a>. Click one to see the answer."
+  - "Before writing a CV line, check <a href=\"#claims-you-may-and-may-not-make\">what you may and may not claim</a>."
+---
+import Callout from "../components/Callout.astro";
+import Verdict from "../components/Verdict.astro";
+
+<style>{`
+  details.qa { background: var(--surface); border: 1px solid var(--rule); border-radius: var(--radius); margin: 0 0 0.6rem; padding: 0; }
+  details.qa > summary { cursor: pointer; padding: 0.7rem 1rem; font-weight: 500; list-style: none; display: flex; gap: 0.6rem; align-items: baseline; }
+  details.qa > summary::-webkit-details-marker { display: none; }
+  details.qa > summary::before { content: "Q"; font-family: var(--font-mono); font-size: 0.72rem; color: var(--accent); border: 1px solid var(--accent); border-radius: 4px; padding: 0 0.3rem; flex-shrink: 0; }
+  details.qa[open] > summary { border-bottom: 1px dashed var(--rule); }
+  details.qa > div { padding: 0.75rem 1rem 0.4rem; font-size: 0.95rem; }
+  details.qa > div > :last-child { margin-bottom: 0.4rem; }
+  .qa-link { font-size: 0.8rem; font-family: var(--font-mono); }
+  .claims td:first-child { width: 50%; }
+`}</style>
+
+## The 2-minute pitch
+
+> I built an end-to-end ML system that triages GitHub issues for the Godot engine. It runs in shadow mode, so it reads public issues and stores predictions but never writes to the repo.
+>
+> **First, the data.** I measured label provenance in several big repos, because in most of them the labels come from bots, issue templates or form fields, and a classifier there would only learn to parse the form. Godot is the one where maintainers apply type and area labels by hand after the issue is filed. That gave me 64,806 issues, versioned with DVC.
+>
+> **Classification.** I set an honest baseline first: a TF-IDF logistic regression on a time-based split gets area macro-F1 0.635 on the 2025-onward test period. I wrote my own PyTorch training loop and fine-tuned a ModernBERT multi-head model. It reaches 0.670, a paired gain of +0.035 with the interval above zero. I also compared LoRA, whose adapters are 6.9 MB instead of 298 MB but which loses 0.016, and a 587M-parameter "System One" decision model, which was worse and about 25 times slower on CPU. I calibrated it with temperature scaling and exported it to int8 ONNX for CPU.
+>
+> **Then three NLP components.** Duplicate retrieval: a fine-tuned MiniLM bi-encoder lifts MRR from 0.416 to 0.496 on 700 held-out queries. Off-the-shelf cross-encoder rerankers made it *worse*, so I dropped them. Entity extraction: widened rules reach 0.83 F1, and a ModernBERT tagger trained on their labels couldn't beat them. Thread summaries with an LLM: rated 4.6/5 for faithfulness by me on 30 items, with 1.2% of 641 findings unsupported by their citations.
+>
+> What I'd point to is the discipline. I wrote every pass rule down before the run. Six of eleven failed, and the failures are in the record next to their baselines.
+
+## The whiteboard walkthrough
+
+Draw it left to right in this order, saying one sentence per box:
+
+1. **GitHub (godot, read-only)** → *ingest*: GraphQL + timeline events, rate-limit backoff, incremental sync by `updated_at` → **Postgres (raw JSONB)**.
+2. → *clean + validate* (Pandera, label mapping v1, ground truth = human label at day 3, usernames hashed) → **Parquet, DVC-versioned**.
+3. → *time split* (train ≤ 2024 · validate in 6-month folds · test 2025+, scored once, 3-day purge gap).
+4. **Offline training**: Kaggle T4 → run record → replay into local **MLflow** (commit + DVC md5 + recomputed metrics).
+5. **The models**, side by side: ModernBERT multi-head (type softmax, area sigmoid ×28, flags) → temperature scaling → **int8 ONNX on CPU** (868 ms p95, async). Fine-tuned MiniLM → exact or HNSW search over earlier issues. Widened rule extractor. Qwen summarizer with a JSON schema and citations, behind a scrubber and injection guard.
+6. **Planned (Phases 4–9)**: RAG agent and MCP server → FastAPI + Redis workers → OpenTelemetry/Prometheus/Grafana → delayed-label live accuracy, drift, anomaly detection → champion/challenger retraining.
+
+Then circle the three things that make it trustworthy: **time splits**, **paired intervals** and **pre-registered rules**.
+
+## Questions by phase
+
+### From the project plan
+
+<details class="qa">
+<summary>Why a time-based split, and how much would a random split overstate accuracy?</summary>
+<div>
+
+The deployed model only ever predicts on issues newer than its training data. A random split lets 2026 vocabulary (new versions, new class names, post-release bug clusters) leak into training and then tests on near-duplicates of it. So every split is by creation time: four 6-month expanding validation folds pooled for selection, and the test period from 2025-01-01 scored once, with a 3-day purge gap because labels settle at day 3. **I haven't measured the random-split gap yet.** The plan asks for it once, and I'd say that plainly rather than quote a number I don't have.
+
+<a class="qa-link" href="/methodology/">→ Methodology</a>
+
+</div>
+</details>
+
+<details class="qa">
+<summary>Full fine-tuning vs LoRA: what does LoRA change mathematically, which rank, and what did you give up?</summary>
+<div>
+
+LoRA freezes each pretrained weight matrix $W$ and learns a low-rank update $\Delta W = BA$ with $B \in \mathbb{R}^{d\times r}$ and $A \in \mathbb{R}^{r\times k}$, so only $r(d+k)$ parameters per matrix train. I used rank 16: 3,406,884 trainable parameters against 149,041,956 for the full fine-tune. On the test period LoRA still beat the logistic regression (+0.018 [+0.006, +0.031]) but lost to the full model of the same seed (−0.016 [−0.025, −0.007]). What it bought was adapter size (6.9 MB vs 298 MB), not training time (13,146 s vs 12,252 s on a T4). Ranks 8 and 32 were dropped for GPU time. The full fine-tune is the served model.
+
+<a class="qa-link" href="/phase-2-deep-learning/">→ Phase 2</a>
+
+</div>
+</details>
+
+<details class="qa">
+<summary>How did you handle class imbalance and multi-label thresholds?</summary>
+<div>
+
+In Phase 1, `class_weight="balanced"` improved type macro-F1 by about 0.05 (+0.052 [+0.036, +0.067] for the 2016 start) at about 2.7 points of accuracy. I kept that because macro-F1 is the headline: always-bug scores 0.914 accuracy on the test period, so accuracy just rewards saying "bug". In Phase 2 I weighted each area's positive term by $\mathrm{clip}(((N-n_a)/n_a)^{0.5}, 1, 20)$. On DistilBERT it gave +0.016, mostly from one 8-positive area. On ModernBERT it was a tie (+0.010 [−0.006, +0.031]), so the final model is unweighted. For thresholds I cross-fitted global and per-area thresholds: at most +0.010, inconsistent between 2 and 4 blocks, and per-area no better than global. So the rule stays sigmoid ≥ 0.5 with the top area always kept.
+
+<a class="qa-link" href="/phase-2-deep-learning/">→ Phase 2</a>
+
+</div>
+</details>
+
+<details class="qa">
+<summary>What is calibration, how did you measure it, and how does the product use it?</summary>
+<div>
+
+A model is calibrated when issues it gives 0.8 confidence are right about 80% of the time. I measured ECE with 10 equal-width bins and fitted one temperature per head, $\mathrm{softmax}(z/T)$. To avoid fitting on what I score, I fitted it on one half of the test weeks and applied it to the other half. The type head was badly overconfident: T about 4, ECE 0.090 → 0.016, NLL 1.025 → 0.375. Flags had T about 2.5, and area was nearly calibrated per area. Temperature doesn't change any argmax decision, only the confidence. The product uses scaled confidence to decide when to auto-suggest: at a 0.9 cutoff, area covers 52% of issues at precision@1 0.911. For deployment, T must be refitted on validation or shadow data.
+
+<a class="qa-link" href="/phase-2-deep-learning/">→ Phase 2</a>
+
+</div>
+</details>
+
+<details class="qa">
+<summary>Bi-encoder vs cross-encoder: why retrieve then rerank, and why did you end up with no reranker?</summary>
+<div>
+
+A bi-encoder embeds each issue once, so search is a dot product over pre-computed vectors (about 75 ms to embed one issue, 4–7 ms to search). A cross-encoder reads the query and candidate together, which is usually more accurate but needs one forward pass per pair, so it's only used on a short list. I tested two zero-shot cross-encoders on the MiniLM top 50, and both **lowered** MRR (top 50: −0.080 and −0.165, intervals below 0). Even 10 pairs cost 1,291 ms p50 on CPU, over budget. My guess, which I didn't test, is that they're trained for short web queries against passages, not issue against issue. Fine-tuning the bi-encoder instead gave +0.080 MRR.
+
+<a class="qa-link" href="/phase-3-duplicates/">→ Phase 3 · Duplicates</a>
+
+</div>
+</details>
+
+<details class="qa">
+<summary>How did you validate the LLM judge?</summary>
+<div>
+
+Two pre-registered checks. **N1, negative controls**: a real summary shown with the wrong thread must score low on faithfulness. All 50 scored 1.00, so it was met. **J1, agreement with me**: I rated 50 items blind to their kind, and the rule needed kappa ≥ 0.60 and Spearman ≥ 0.70 on faithfulness and on the mean. Faithfulness Spearman was 0.66 [0.42, 0.83], so it **failed**. Among real summaries only it was 0.24, which is indistinguishable from chance. So the judge separates garbage from real summaries but can't rank real ones by faithfulness, and I don't use its faithfulness scores as a quality claim. I didn't re-tune the judge on those 50 items, because that would turn them into a development set.
+
+<a class="qa-link" href="/phase-3-summarization/">→ Phase 3 · Summaries</a>
+
+</div>
+</details>
+
+<details class="qa">
+<summary>How could prompt injection reach your system, and what stops it?</summary>
+<div>
+
+Any issue or comment text is attacker-controlled, and it goes into the summarizer's prompt. I measured it: 20 threads with one injected comment. The first design was obeyed in **10 of 20**, and a comment containing the closing `</thread>` tag worked 5 of 5. After neutralising delimiter tags inside the text it was **5 of 20**. That's a development number, measured on the same cases. Instructions written as ordinary comments still work, so the real defence is architectural: summaries are advisory text shown with their cited comments, never the input to an action, and in shadow mode there are no write tools at all. A fresh injection set and a stronger defence are open items.
+
+<a class="qa-link" href="/phase-3-summarization/">→ Phase 3 · Summaries</a>
+
+</div>
+</details>
+
+<details class="qa">
+<summary>How would you know the model got worse in production when labels arrive late?</summary>
+<div>
+
+Maintainers label most issues within hours: type median 2.1 h, p90 66.5 h, about 90% within 3 days. So the ground truth for an issue is its human label as of day 3. A scheduled job (Phase 8, planned) joins stored predictions with those delayed labels and exports rolling 7- and 30-day macro-F1 next to the offline test score, with an alert if live macro-F1 drops more than a set margin. Before labels arrive, input drift and prediction drift (confidence and label mix) are early warnings, but only the delayed-label metric shows an actual drop in accuracy.
+
+<a class="qa-link" href="/roadmap/">→ Roadmap</a> · <a class="qa-link" href="/phase-0-data/">→ Phase 0</a>
+
+</div>
+</details>
+
+<details class="qa">
+<summary>Input drift vs concept drift: give an example from this data.</summary>
+<div>
+
+**Concept drift**: `topic:i18n` doesn't occur at all in the training period and appears 35 times in the test period. The mapping from text to label changed, and no model trained before 2025 can predict it. It alone costs about 0.045 of macro-F1 together with vfx. **Label-practice drift**: the regression flag's positive rate went from 7.6% before the test period to 15.5% inside it, and the bug share moves 55–72% by year. **Input drift**: the issue form went from 0% before 2021 to about 99% from 2022, which changed what bodies look like. That's why the duplicate and NER pipelines strip template headers.
+
+<a class="qa-link" href="/phase-0-data/">→ Phase 0</a>
+
+</div>
+</details>
+
+<details class="qa">
+<summary>What would one trace show, and how would you debug a slow request?</summary>
+<div>
+
+This is planned for Phase 7, not built. The design is one OpenTelemetry trace from webhook to worker, with the context carried through the Redis queue. Spans: `ingest.fetch`, `triage.classify`, `triage.extract`, `dup.embed`, `dup.search`, `llm.generate`, with attributes for model and prompt version, tokens and cost. To debug a slow request I'd open the trace and look for the widest span. From the measurements, classification is the known heavy step: 868 ms p95 at 4 threads, growing with token length (256–512 tokens: 888 ms p95). Embedding is about 75 ms and search 4–7 ms.
+
+<a class="qa-link" href="/roadmap/">→ Roadmap</a>
+
+</div>
+</details>
+
+<details class="qa">
+<summary>What would you do differently at 100× the volume?</summary>
+<div>
+
+The test period had 10,727 issues in 24 months, about 15 a day, so one 4-thread CPU worker at about 0.9 s per issue is idle almost all the time. At 100× (over 1,000 a day) I'd batch classification (batch-16 int8 at 12 threads is 609 ms p95 per issue), scale workers horizontally behind the queue, and look at a smaller or distilled encoder or a shorter max length. Their accuracy cost isn't measured, so I'd measure it first. For duplicates, HNSW search already returns in single-digit ms, but filtered as-of queries need `ef_search` ≥ 200 or iterative scan to return full lists. The LLM summaries would need the daily budget cap, response caching and probably a cheaper model.
+
+<a class="qa-link" href="/phase-2-deep-learning/">→ Phase 2</a>
+
+</div>
+</details>
+
+### Phase 0 · Data
+
+<details class="qa">
+<summary>Why godotengine/godot and not VS Code, PyTorch or Kubernetes?</summary>
+<div>
+
+I measured where labels come from before choosing. VS Code runs its own ML triage bot (45.3% of label events from bots), Kubernetes labels are relayed by Prow (88.1% bot actor), and PyTorch shifted to bots and an LLM triage agent (74–95% bot share from Feb 2026). In home-assistant, 99.8% of bot area labels matched the form's docs link, so a model would just parse the form. In Godot, type and area labels are 95% applied by maintainers after filing, the taxonomy is stable over 12 quarters, and duplicates are marked. The cost: volume is about 12 a day (I relaxed the 20+/day criterion to 10+), and labelling is concentrated in a few maintainers.
+
+<a class="qa-link" href="/phase-0-data/">→ Phase 0</a>
+
+</div>
+</details>
+
+<details class="qa">
+<summary>What is your ground truth, and why 3 days?</summary>
+<div>
+
+An issue's label is its human-applied label as of 3 days after creation, with bot labels excluded. About 90% of type labels arrive within 3 days. The sensitivity check: N = 3 captures 93% of final single-type coverage, N = 7 adds about 2 points but delays every live evaluation by 4 days, and N = 1 loses 12 points. The known bias is that enhancement (79.7% within 3 days) and documentation (82.1%) get labelled later than bug (92.2%), so late-labelled ones look unlabelled and bug is slightly over-represented. It's stated in the model card.
+
+<a class="qa-link" href="/phase-0-data/">→ Phase 0</a>
+
+</div>
+</details>
+
+<details class="qa">
+<summary>What about the issues that never get a type label?</summary>
+<div>
+
+They aren't a class. 72% of issues with no type at day 3 never get one, and they're mostly closed quickly as not planned, duplicate or archived. Those are workflow outcomes, not missing labels. The type task trains and evaluates on issues with exactly one type, and the model can abstain. Hand-labelling them would add my judgement, not the maintainers', which is what live evaluation compares against.
+
+<a class="qa-link" href="/phase-0-data/">→ Phase 0</a>
+
+</div>
+</details>
+
+### Phase 1 · Baselines
+
+<details class="qa">
+<summary>Why bother with majority and keyword baselines?</summary>
+<div>
+
+They show what "skill" means. On the type test set, always answering "bug" gets 0.914 **accuracy** but 0.239 macro-F1, while the logistic regression gets 0.828 accuracy and 0.360 macro-F1. Accuracy alone would rank the dumb baseline first. On area, the keyword rules (0.378) were no better than always answering "editor" on precision@1. Every later model is shown next to these numbers.
+
+<a class="qa-link" href="/phase-1-baselines/">→ Phase 1</a>
+
+</div>
+</details>
+
+<details class="qa">
+<summary>Why is area the primary target and not type?</summary>
+<div>
+
+Hand-reading 100 type errors showed about half were label noise. The text is an ordinary bug report, and the discussion, documentation or enhancement label records a later triage decision. A better text model can't fix that, so type has a low ceiling (macro-F1 about 0.36–0.37 for every model). Area errors are mostly defensible boundary cases, area has a big gap over its baselines (0.635 vs 0.378 keywords on test), and it's the more useful action because it says who should look at the issue.
+
+<a class="qa-link" href="/phase-1-baselines/">→ Phase 1</a>
+
+</div>
+</details>
+
+<details class="qa">
+<summary>Why did your test score come out lower than validation?</summary>
+<div>
+
+Type: 0.379 pooled validation at C = 1 vs 0.360 test. Area: 0.655 vs 0.635. Part of it is the optimism of choosing C on the validation folds, and part is a shift. Bug is 91.4% of test issues against about 85% in validation, and `topic:i18n` appears only in the test period. The intervals overlap. That's the expected direction, and it's why the test period exists.
+
+<a class="qa-link" href="/phase-1-baselines/">→ Phase 1</a>
+
+</div>
+</details>
+
+### Phase 2 · Fine-tuning
+
+<details class="qa">
+<summary>Walk me through your training loop.</summary>
+<div>
+
+Before using any trainer I wrote the loop in plain PyTorch (`src/triage/nn/loop.py`). One shared encoder (CLS pooling, head+tail truncation to 512 tokens) feeds three heads: type (softmax, cross-entropy), area (28 sigmoids, BCE) and flags (4 sigmoids, BCE). Losses are masked, because an issue can have an area but no type. AdamW with separate learning rates (encoder 3e-5, heads 1e-3), 10% warm-up then linear decay, gradient clipping at 1.0 and fp16. In the search the epoch was picked on validation area macro-F1 with early-stopping patience. The final runs train 5 fixed epochs and keep the last, because no validation fold was left.
+
+<a class="qa-link" href="/phase-2-deep-learning/">→ Phase 2</a>
+
+</div>
+</details>
+
+<details class="qa">
+<summary>How do you know the transformer really beats the baseline?</summary>
+<div>
+
+Same test issues, paired week bootstrap. Seed 42: +0.035 [+0.025, +0.045]. Seed 43: +0.026 [+0.013, +0.038]. Seed 44: +0.035 [+0.023, +0.047]. Every interval is entirely above zero, and the seed spread (sd 0.005) is small next to the gap. The claim for one deployed model is the single-seed range, +0.026 to +0.035. The three-seed ensemble scores +0.049, but it triples serving cost, so I don't present it as the model.
+
+<a class="qa-link" href="/phase-2-deep-learning/">→ Phase 2</a>
+
+</div>
+</details>
+
+<details class="qa">
+<summary>What is a "System One" model, and why didn't you use it?</summary>
+<div>
+
+A System One decision model reads the text plus typed questions once and returns a probability per answer, without generating tokens. I tested Liquid AI's d1-omni-600M (587,143,681 parameters, not 3B as some sources said). Zero-shot it scored area 0.416. After LoRA it scored 0.591, worse than ModernBERT (−0.079) and the logistic regression (−0.044) on macro-F1, but tied ModernBERT on precision@1. On CPU it took 22,080 ms p95 at 4 threads, about 25 times slower, and its licence isn't cleared. Caveat: it saw at most 16,000 issues for one pass, so this isn't a verdict on the architecture.
+
+<a class="qa-link" href="/phase-2-deep-learning/">→ Phase 2</a>
+
+</div>
+</details>
+
+<details class="qa">
+<summary>What happened when you quantized to int8?</summary>
+<div>
+
+fp32 ONNX matched the GPU logits (area decisions identical 99.2%). Dynamic int8 made the file 4× smaller (597 → 151 MB) and about 1.6× faster. On 300 issues, aggregate macro-F1 showed no measurable loss: +0.008 with a wide interval [−0.078, +0.045]. Individual decisions changed, though: area decisions identical only 64%, top-1 identical 80%. The first attempt without per-channel scales and `reduce_range` collapsed to area macro-F1 0.054, so that setting is now locked in the code.
+
+<a class="qa-link" href="/phase-2-deep-learning/">→ Phase 2</a>
+
+</div>
+</details>
+
+<details class="qa">
+<summary>You missed your latency target. How do you explain that?</summary>
+<div>
+
+The target was p95 under 100 ms. The best measurement was 624 ms on 12 threads, 868 ms on 4. Even issues under 128 tokens take about 220 ms, so truncation alone can't fix it. I recorded the miss first. Then I relaxed the budget to 1,000 ms because triage isn't interactive: about 15 issues a day, queued, shadow mode. The decision log says the new number was chosen *after* the measurement, so "meets the budget" is by construction. It shows the model is cheap enough for this deployment, not that it's fast. If an interactive use appears, the model has to change.
+
+<a class="qa-link" href="/phase-2-deep-learning/">→ Phase 2</a>
+
+</div>
+</details>
+
+### Phase 3 · Duplicates, NER, summaries
+
+<details class="qa">
+<summary>How did you set up the duplicate evaluation so it isn't leaky?</summary>
+<div>
+
+1,575 marked pairs, ordered by creation time, with the later issue as the query. Each query is searched only against issues created **strictly before it** (the as-of corpus), never itself. Duplicates are transitive, so any earlier member of its group counts as a hit. Queries are split by date: 765 train, 97 validation, 700 test from 2025. Vocabulary and IDF are fitted on pre-2024 issues. Metrics are recall@k and MRR with week-bootstrap intervals. The big caveat is that only marked duplicates are known, so every recall is a lower bound, not product accuracy.
+
+<a class="qa-link" href="/phase-3-duplicates/">→ Phase 3 · Duplicates</a>
+
+</div>
+</details>
+
+<details class="qa">
+<summary>Explain the contrastive fine-tune.</summary>
+<div>
+
+InfoNCE: for each (query, positive) pair, the other positives in the batch act as negatives, plus one hard negative per pair. The hard negative comes from the zero-shot top 50, from the same area where possible, skipping the 3 best-ranked non-group issues because those are likely unmarked duplicates. The query's own group is masked out of the softmax. Settings were fixed in advance: 998 pairs, 3 epochs, lr 2e-5, batch 32, scale 20, seeds 42/43/44. Result: MRR 0.416 → 0.496, paired +0.080 [0.058, 0.102]. The other seeds agree, and the gain holds on the 653 test queries whose groups it never saw (+0.079), so it isn't memorisation.
+
+<a class="qa-link" href="/phase-3-duplicates/">→ Phase 3 · Duplicates</a>
+
+</div>
+</details>
+
+<details class="qa">
+<summary>Why didn't your NER model beat the rules?</summary>
+<div>
+
+It was trained on the rules' own output (silver labels), so the best it can learn is a copy of them. In round 1 it tied the rules (−0.012 [−0.028, +0.008]). The field analysis explained why: 233 of 481 version, OS, renderer and GPU mentions sit outside template fields, the silver rules never label those, and both systems found **0 of 233**. In round 2 I widened the rules, froze them at a git tag, and scored on 150 fresh issues: 0.639 → 0.829 (R1 met). A tagger retrained on the widened labels got 0.776, worse than its teacher (R2 not met). The lesson: training on rule output can't teach what the rules don't label. To beat them you need labels that don't come from the rules.
+
+<a class="qa-link" href="/phase-3-ner/">→ Phase 3 · NER</a>
+
+</div>
+</details>
+
+<details class="qa">
+<summary>Your gold set was labelled by a model. Is that a problem?</summary>
+<div>
+
+Yes, and I say so every time I quote it. The 200 development issues and the 150 test issues were labelled by Claude Sonnet 5.5 annotators reading a written guide. I read the 200 through in Label Studio without edits, and the 150 weren't reviewed by a person. A self-consistency check (30 issues re-labelled by a fresh annotator) gave 0.971 F1, but that shows the guide is applied repeatably, not that the labels are correct. So numbers are always described as "model-labelled gold", never "human-annotated". An independent 50-issue human labelling is the open fix.
+
+<a class="qa-link" href="/phase-3-ner/">→ Phase 3 · NER</a>
+
+</div>
+</details>
+
+<details class="qa">
+<summary>How did you measure whether the summaries are any good?</summary>
+<div>
+
+Three sources, because the LLM judge failed validation. (1) My own blind ratings: model summaries scored faithfulness 4.63, coverage 4.90, concision 4.50 (n = 30), and the lead baseline 4.80 / 2.00 / 1.60 (n = 10). (2) A claim check: each of 641 findings judged against only the comments it cites. 68.8% were supported, 29.8% partial, 1.2% unsupported. "Partial" is the common failure, a claim stating a bit more than its citations show. (3) Mechanics: all 100 replies were valid JSON, and all 1,531 cited comment numbers exist. Cost was about $0.0004 and 7.3 s per summary.
+
+<a class="qa-link" href="/phase-3-summarization/">→ Phase 3 · Summaries</a>
+
+</div>
+</details>
+
+<details class="qa">
+<summary>How did you protect personal data when sending threads to an external LLM?</summary>
+<div>
+
+A scrubber runs before any text leaves the machine. Each participant's login becomes a per-thread pseudonym (`Reporter`, `User1` …) as a whole word, in @mentions and in GitHub links. E-mails, IPs, token-shaped strings and home-directory names are masked, and the mapping is never written out. On all 6,794 threads it left 0 known logins and 0 e-mails. It **can't** find names written in prose ("thanks, Jane"), so that's a documented residual. Only the few hundred threads needed were sent, after the owner reviewed the provider's terms.
+
+<a class="qa-link" href="/phase-3-summarization/">→ Phase 3 · Summaries</a>
+
+</div>
+</details>
+
+<details class="qa">
+<summary>The LLM API ignores temperature and seed. How can your results be reproducible?</summary>
+<div>
+
+The probe showed `temperature` and `seed` are accepted but have no effect, and two identical calls differed. So every summary and every judge call is **stored** with its prompt, model id, parameters and token usage, and every number is computed from the stored outputs. The calls can't be repeated exactly, but the analysis can. The judge differs from the summarizer by prompt and `reasoning_effort`, and each item is judged 3 times so run-to-run spread can be reported (faithfulness sd 0.21).
+
+<a class="qa-link" href="/phase-3-summarization/">→ Phase 3 · Summaries</a>
+
+</div>
+</details>
+
+### MLOps and judgement
+
+<details class="qa">
+<summary>How do you track experiments when training happens on Kaggle?</summary>
+<div>
+
+Kaggle can't reach my laptop's MLflow, so a notebook writes a run record (params, history, commit, DVC md5, seed, GPU) plus its predictions. `triage replay` refuses a dirty tree unless I give a reason, checks the DVC md5 against `dvc.lock`, recomputes every metric locally from the predictions, checks they match the notebook's, and only then logs the run. A notebook is never trusted by its own printout.
+
+<a class="qa-link" href="/methodology/">→ Methodology</a>
+
+</div>
+</details>
+
+<details class="qa">
+<summary>What's your biggest failure in this project?</summary>
+<div>
+
+Pick one and own it. The judge: I designed an LLM judge, pre-registered its validation, and it failed. It catches wrong-thread summaries perfectly but ranks real summaries by faithfulness at chance level (Spearman 0.24). Or the first injection defence, which a closing tag beat 5 of 5 times. Either way, the point is what happened next: the failure is reported, I didn't tune on the same data to make it pass, and the product design changed (summaries are advisory, and quality claims come from human ratings and a claim check).
+
+<a class="qa-link" href="/phase-3-summarization/">→ Phase 3 · Summaries</a>
+
+</div>
+</details>
+
+<details class="qa">
+<summary>What would you do differently?</summary>
+<div>
+
+Measure the random-split gap early, since it's the cheapest strong argument for time splits. Get a small human-labelled NER set from the start instead of relying on model labels. Run at least two seeds in the Phase 2 search and check the winner on a second fold (I searched on one fold for GPU budget). Build the judge validation set with planted errors so faithfulness ratings vary. And set the latency budget from the use case before measuring, not after.
+
+<a class="qa-link" href="/decisions/">→ Decision log</a>
+
+</div>
+</details>
+
+<details class="qa">
+<summary>Why should we trust a project that's only through Phase 3?</summary>
+<div>
+
+Because each finished part has the evidence an evaluation needs: a held-out split, a baseline, a paired interval, a pre-registered rule and a stated limit. The production phases (serving, observability, drift, retraining) are designed in the plan but not built, and this site marks them as planned. I won't claim them until they exist.
+
+<a class="qa-link" href="/roadmap/">→ Roadmap</a>
+
+</div>
+</details>
+
+## Claims you may and may not make
+
+These come from `results.md` ("Phase 3 CLOSED", Phase 2 FINAL) and the decision log. A claim not on the left side shouldn't go on a CV.
+
+<div class="table-wrap claims">
+<table>
+<thead><tr><th>May claim (with its qualifier)</th><th>May not claim</th></tr></thead>
+<tbody>
+<tr><td>Fine-tuned ModernBERT beats the TF-IDF logistic regression on area macro-F1 by <strong>+0.026 to +0.035</strong> (single seeds, paired intervals above 0) on the 2025+ test period: 0.670 vs 0.635 (seed 42).</td><td>The ensemble figure (0.684, +0.049) as the deployed model's score: it is three models and triples serving cost.</td></tr>
+<tr><td>LoRA r16 trains 3.4M of 149M parameters and still beats the baseline (+0.018), but loses 0.016 to the full fine-tune.</td><td>That LoRA "matches" full fine-tuning, or that it trains faster (13,146 s vs 12,252 s).</td></tr>
+<tr><td>int8 ONNX on CPU: p95 868 ms per issue at 4 threads, within a 1,000 ms budget for <em>asynchronous</em> triage.</td><td>Interactive or real-time speed; that the original 100 ms target was met. The 1,000 ms budget was set after measuring.</td></tr>
+<tr><td>Temperature scaling cut type-head ECE from 0.090 to 0.016 (fitted out-of-block on the test period).</td><td>A deployable temperature: it must be refitted on validation or shadow data.</td></tr>
+<tr><td>"Fine-tuned a MiniLM first stage for duplicate detection: MRR 0.416 to 0.496 on 700 held-out 2025 queries, rerankers evaluated and rejected."</td><td>Any duplicate recall as product accuracy (only marked duplicates are known; recall is a lower bound). That reranking improved retrieval.</td></tr>
+<tr><td>"Rule-based extraction of six entity types, exact micro F1 0.83 on a fresh held-out set; a ModernBERT tagger trained on the rules' labels did not beat them (0.78)."</td><td>NER numbers without "model-labelled gold"; "human-annotated"; that a trained NER model is the extractor.</td></tr>
+<tr><td>"LLM thread summaries rated 4.6/5 faithful and 4.9/5 complete by the owner (30 items), with 1.2% of findings unsupported by their citations (641 checked) and a prompt-injection rate of 5/20 after hardening; an automatic judge caught wrong-thread summaries but did not match human faithfulness ratings on real summaries."</td><td>Judge faithfulness scores as a quality number; that the injection defence works (5/20 is a development number); that the summaries are reproducible call-for-call.</td></tr>
+<tr><td>The classifier, retrieval and extraction pipeline exists and is evaluated; the system runs in shadow mode by design.</td><td>Anything from Phases 4–9 (RAG agent, MCP server, deployment, OpenTelemetry, live accuracy, drift, anomaly detection, retraining): planned, not built.</td></tr>
+</tbody>
+</table>
+</div>
+
+<Callout kind="interview" title="The habit to show">
+When an interviewer pushes on a number, the strongest answer usually has three parts: the number, the split it came from, and what it doesn't show. "0.829 exact micro-F1 on 150 fresh issues, labelled by a model and not reviewed, with the rules frozen before scoring." That kind of answer earns trust.
+</Callout>

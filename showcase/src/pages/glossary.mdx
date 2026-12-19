@@ -1,0 +1,99 @@
+---
+layout: ../layouts/Chapter.astro
+title: Glossary
+eyebrow: Reference · every term used on this site
+lede: Short definitions of the ML, statistics and MLOps terms on this site. Each one says where in this project the term matters, with a link.
+---
+export const terms = [
+  ["Area (label)", "The component an issue belongs to: one or more of 28 topic:* labels (editor, rendering, 3d …). Multi-label. The primary classification target.", "/phase-1-baselines/", "Phase 1"],
+  ["As-of corpus", "For a duplicate query, the searchable set is every issue created strictly before it, never the query itself and never anything later. It mirrors what a live system could know.", "/phase-3-duplicates/", "Duplicates"],
+  ["Baseline", "The simplest honest reference a new model must beat on the same data: majority class, keyword rules, TF-IDF + logistic regression, BM25, narrow rules, a lead summary. It stays in every table.", "/phase-1-baselines/", "Phase 1"],
+  ["Bi-encoder", "A model that embeds each text independently into a vector; similarity is a dot product. Fast at search time because document vectors are pre-computed. MiniLM here.", "/phase-3-duplicates/", "Duplicates"],
+  ["BIO tagging", "Token labels that mark entity spans: B-X begins an entity of type X, I-X continues it, O is outside. Six entities give 13 tags.", "/phase-3-ner/", "NER"],
+  ["BM25", "A sparse ranking function: term frequency with saturation (k1) and document-length normalisation (b), weighted by inverse document frequency. The strongest sparse duplicate baseline (MRR 0.299).", "/phase-3-duplicates/", "Duplicates"],
+  ["Bootstrap interval", "Resample the test items (here whole ISO weeks, issues or queries) with replacement many times (1,000), recompute the metric, and take the 2.5th to 97.5th percentiles as a 95% interval.", "/methodology/", "Methodology"],
+  ["Calibration", "Whether predicted confidence matches observed accuracy. Measured by ECE; fixed with temperature scaling.", "/phase-2-deep-learning/", "Phase 2"],
+  ["Canary", "Rolling a new model out to a small share of traffic before full promotion. Planned for Phase 8.", "/roadmap/", "Roadmap"],
+  ["Champion / challenger", "The production model versus a candidate; the candidate replaces it only if it wins on fresh labelled data by a margin. Planned for Phase 8.", "/roadmap/", "Roadmap"],
+  ["Claim check", "Judging each summary finding against only the comments it cites: supported, partial or unsupported. 641 findings: 68.8% / 29.8% / 1.2%.", "/phase-3-summarization/", "Summaries"],
+  ["CLS pooling", "Using the encoder's first-token ([CLS]) vector as the representation of the whole text, fed to the classification heads.", "/phase-2-deep-learning/", "Phase 2"],
+  ["Concept drift", "The relation between inputs and labels changes over time. Example: topic:i18n never appears before 2025 and appears 35 times in the test period.", "/phase-1-baselines/", "Phase 1"],
+  ["Cross-encoder", "A model that reads query and candidate together and outputs one relevance score. Usually more accurate but needs one forward pass per pair, so it reranks a short list. Both zero-shot ones tried here made results worse.", "/phase-3-duplicates/", "Duplicates"],
+  ["Data leakage", "Information that would not be available at prediction time reaching the model: later comments, labels, edits, or future issues through a random split.", "/methodology/", "Methodology"],
+  ["Development number", "A score measured on data that was used to make choices (tuning, fixing a prompt). Optimistic; labelled as such and never used as the final claim.", "/methodology/", "Methodology"],
+  ["DVC", "Data Version Control: tracks datasets as pipeline-stage outputs by md5 in dvc.lock, with the data in a remote instead of git. Every result names the DVC md5 of its data.", "/methodology/", "Methodology"],
+  ["ECE (expected calibration error)", "Bin predictions by confidence (10 equal-width bins), and average |accuracy − confidence| over bins weighted by bin size. Type head: 0.090 raw, 0.016 after scaling.", "/phase-2-deep-learning/", "Phase 2"],
+  ["ef_search", "The HNSW search-time candidate list size. Larger means more accurate and slower; with a filter (as-of rule) the default 40 returned only 33.6 of 50 rows, so 200 or iterative scan is needed.", "/phase-3-duplicates/", "Duplicates"],
+  ["Gold labels", "Labels treated as ground truth for evaluation. Here NER gold was produced by a model and read through by the owner, so it is called model-labelled gold.", "/phase-3-ner/", "NER"],
+  ["Ground-truth window (N = 3 days)", "An issue's label is its human-applied label as of 3 days after creation. Covers about 90% of type labels; sets the delay for live evaluation.", "/phase-0-data/", "Phase 0"],
+  ["Hard negative", "A non-matching example that looks similar to the positive, used to make contrastive training informative. Taken from the zero-shot top 50, same area where possible, skipping the 3 best-ranked ones (likely unmarked duplicates).", "/phase-3-duplicates/", "Duplicates"],
+  ["HNSW", "Hierarchical Navigable Small World graph: an approximate nearest-neighbour index. In pgvector it cost at most 0.003 recall@10 against exact search.", "/phase-3-duplicates/", "Duplicates"],
+  ["InfoNCE", "A contrastive loss: softmax over similarities so the positive scores higher than in-batch and hard negatives, with a temperature (scale 20 here).", "/phase-3-duplicates/", "Duplicates"],
+  ["int8 dynamic quantization", "Storing weights as 8-bit integers and quantizing activations on the fly at inference. 4× smaller (597 → 151 MB), about 1.6× faster, decisions change for some issues.", "/phase-2-deep-learning/", "Phase 2"],
+  ["Label latency", "Time from issue creation to the first human application of a label. Type median 2.1 h, p90 66.5 h.", "/phase-0-data/", "Phase 0"],
+  ["Label noise", "Wrong or inconsistent labels. About half the Phase 1 type errors read by hand were ordinary bug reports labelled discussion, documentation or enhancement, which sets a ceiling no text model can break.", "/phase-1-baselines/", "Phase 1"],
+  ["LoRA", "Low-Rank Adaptation: freeze W and learn ΔW = BA with rank r, training r(d+k) parameters per matrix. Rank 16 here: 3,406,884 trainable of 149,041,956.", "/phase-2-deep-learning/", "Phase 2"],
+  ["Macro-F1", "F1 computed per class and averaged with equal weight, so rare classes count as much as common ones. The headline metric for type and area.", "/phase-1-baselines/", "Phase 1"],
+  ["Micro-F1", "F1 over all (issue, label) decisions pooled, so frequent labels dominate. Reported beside macro-F1 for areas.", "/phase-1-baselines/", "Phase 1"],
+  ["MLflow", "Experiment tracking and model registry. Every run is tagged with git commit, DVC md5 and label-mapping version; the model is registered as issue-triage-modernbert v1 (alias candidate).", "/methodology/", "Methodology"],
+  ["ModernBERT", "A 2024-era BERT-style encoder (answerdotai/ModernBERT-base, about 149M parameters with heads here) used for the classifier and the NER tagger.", "/phase-2-deep-learning/", "Phase 2"],
+  ["MRR (mean reciprocal rank)", "The mean over queries of 1 / rank of the first relevant result. The primary duplicate metric: 0.416 zero-shot, 0.496 fine-tuned.", "/phase-3-duplicates/", "Duplicates"],
+  ["Multi-head model", "One shared encoder with several output heads (type softmax, area sigmoids, flag sigmoids), so one forward pass answers every question.", "/phase-2-deep-learning/", "Phase 2"],
+  ["Negative control", "A case built to fail (a summary shown with the wrong thread). A judge that does not score it low cannot be trusted. All 50 scored 1.00.", "/phase-3-summarization/", "Summaries"],
+  ["ONNX / ONNX Runtime", "A portable model format and its inference engine; used to serve the classifier on CPU without PyTorch.", "/phase-2-deep-learning/", "Phase 2"],
+  ["Paired difference", "Score two systems on the same resampled test items in every bootstrap draw and take the interval of their difference. A beats B only if the whole interval is above 0.", "/methodology/", "Methodology"],
+  ["PEFT", "Parameter-efficient fine-tuning: train a small number of added or selected parameters (LoRA here) instead of the whole model.", "/phase-2-deep-learning/", "Phase 2"],
+  ["Per-channel quantization", "Separate int8 scales per output channel instead of one per tensor. Without it (and reduce_range) the int8 model collapsed to area macro-F1 0.054.", "/phase-2-deep-learning/", "Phase 2"],
+  ["pgvector", "A Postgres extension for vector columns and nearest-neighbour indexes (HNSW); the planned vector store.", "/phase-3-duplicates/", "Duplicates"],
+  ["Precision@1", "Share of issues whose single top-scored area is one of the true areas.", "/phase-1-baselines/", "Phase 1"],
+  ["Pre-registration", "Writing the pass rule into decisions.md and committing it before the run, then reporting against it whatever happens.", "/methodology/", "Methodology"],
+  ["Prompt injection", "Text inside the input (an issue comment) that tries to override the model's instructions. Measured: 10 of 20 obeyed, 5 of 20 after neutralising delimiter tags.", "/phase-3-summarization/", "Summaries"],
+  ["Purge gap", "Dropping issues near a split boundary whose label would only settle after the boundary, so no training label is set during the evaluation period.", "/methodology/", "Methodology"],
+  ["Quadratic-weighted kappa", "Agreement between two raters on an ordinal scale, corrected for chance, penalising big disagreements more (by squared distance). Judge vs owner on faithfulness: 0.87.", "/phase-3-summarization/", "Summaries"],
+  ["Recall@k", "Share of queries with at least one relevant item in the top k results. Here a lower bound, because only marked duplicates are known.", "/phase-3-duplicates/", "Duplicates"],
+  ["Reranker", "A second-stage model (usually a cross-encoder) that reorders the first stage's short list. Dropped from the duplicate path.", "/phase-3-duplicates/", "Duplicates"],
+  ["Rolling-origin validation", "Several validation folds that move forward in time, each trained on everything before it (expanding window). Four 6-month folds here, pooled for selection.", "/methodology/", "Methodology"],
+  ["RRF (reciprocal rank fusion)", "Merge rankings by summing 1 / (c + rank) across systems (c = 60). Tried as reranker fusion; planned for hybrid RAG retrieval.", "/phase-3-duplicates/", "Duplicates"],
+  ["Run record", "A JSON file a Kaggle notebook writes (params, history, commit, DVC md5, seed, GPU) plus predictions; replayed locally into MLflow with metrics recomputed.", "/methodology/", "Methodology"],
+  ["Scrubber", "Code that replaces logins with per-thread pseudonyms and masks e-mails, IPs, tokens and home paths before thread text leaves the machine.", "/phase-3-summarization/", "Summaries"],
+  ["Shadow mode", "The system predicts on real traffic but takes no action; predictions are stored and compared with the labels humans apply later.", "/architecture/", "Architecture"],
+  ["Silver labels", "Labels produced automatically (here by rules over template fields), noisier and narrower than gold. A model trained on them learns to copy the rules.", "/phase-3-ner/", "NER"],
+  ["Spearman correlation", "Correlation of ranks: do two raters order items the same way? Judge vs owner on faithfulness: 0.66 overall, 0.24 on real summaries only.", "/phase-3-summarization/", "Summaries"],
+  ["System One model", "A single-pass decision model that reads text plus typed questions and returns a probability per answer without generating tokens. Tested: LiquidAI d1-omni-600M.", "/phase-2-deep-learning/", "Phase 2"],
+  ["Temperature scaling", "Divide logits by one fitted scalar T before softmax/sigmoid. Changes confidence, never the argmax decision. Type head T about 4.", "/phase-2-deep-learning/", "Phase 2"],
+  ["TF-IDF", "Term frequency × inverse document frequency: a sparse text vector that up-weights words rare across the corpus. With word and character n-grams it feeds the Phase 1 logistic regression.", "/phase-1-baselines/", "Phase 1"],
+  ["Time-based split", "Train on older issues, validate and test on newer ones, never shuffled. Matches deployment and avoids future-vocabulary leakage.", "/methodology/", "Methodology"],
+  ["Week bootstrap", "Bootstrap that resamples whole ISO weeks, because issues within a week are correlated (release bursts). Gives honest, wider intervals.", "/methodology/", "Methodology"],
+  ["Wilson interval", "A confidence interval for a proportion that behaves well at small n. 5 of 20 injections obeyed has a 95% Wilson interval of about 11% to 47%.", "/phase-3-summarization/", "Summaries"],
+];
+export const letters = [...new Set(terms.map((t) => t[0][0].toUpperCase()))];
+
+<style>{`
+  .g-letters { display: flex; flex-wrap: wrap; gap: 0.3rem; margin: 0 0 1.6rem; position: sticky; top: 3.7rem; background: var(--page); padding: 0.4rem 0; z-index: 2; }
+  .g-letters a { font-family: var(--font-mono); font-size: 0.82rem; width: 1.9rem; height: 1.9rem; display: inline-flex; align-items: center; justify-content: center; border: 1px solid var(--rule); border-radius: 6px; background: var(--surface); text-decoration: none; color: var(--ink); }
+  .g-letters a:hover { border-color: var(--accent); color: var(--accent); }
+  .g-sec { scroll-margin-top: 7rem; }
+  .g-sec h2 { font-family: var(--font-mono); font-size: 1rem; color: var(--accent); border-top: 1px solid var(--rule); padding-top: 0.6rem; margin: 1.8rem 0 0.6rem; }
+  dl.g { margin: 0; }
+  dl.g dt { font-family: var(--font-display); font-size: 1.08rem; font-weight: 560; margin-top: 1rem; scroll-margin-top: 7rem; }
+  dl.g dd { margin: 0.2rem 0 0; color: var(--ink-2); font-size: 0.94rem; }
+  dl.g dd a { font-family: var(--font-mono); font-size: 0.76rem; margin-left: 0.3rem; white-space: nowrap; }
+`}</style>
+
+<nav class="g-letters" aria-label="Jump to letter">
+  {letters.map((l) => <a href={`#letter-${l}`}>{l}</a>)}
+</nav>
+
+{letters.map((l) => (
+  <section class="g-sec" id={`letter-${l}`}>
+    <div class="g-sec-h"><h2>{l}</h2></div>
+    <dl class="g">
+      {terms.filter((t) => t[0][0].toUpperCase() === l).map((t) => (
+        <>
+          <dt id={t[0].toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")}>{t[0]}</dt>
+          <dd>{t[1]} <a href={t[2]}>→ {t[3]}</a></dd>
+        </>
+      ))}
+    </dl>
+  </section>
+))}

@@ -1,0 +1,113 @@
+---
+layout: ../layouts/Chapter.astro
+title: Roadmap (Phases 4–9)
+eyebrow: What comes next · planned, not built
+lede: Phases 0–3 built and evaluated the models. Phases 4–9 turn them into a running, monitored system. Nothing on this page exists yet. Each phase is listed with its goal, the skills it adds, its "done when" criteria, and what it inherits from Phase 3.
+tldr:
+  - "<strong>Phase 4</strong>: RAG answers with citations, a LangGraph agent with streaming, memory and guardrails, and the same tools exposed over MCP."
+  - "<strong>Phase 5</strong>: every golden set runs in CI, and a metric drop blocks the merge."
+  - "<strong>Phases 6–7</strong>: deploy with Docker Compose + GitHub Actions, then trace every prediction end to end with OpenTelemetry, Prometheus, Grafana and Langfuse."
+  - "<strong>Phase 8</strong>: live accuracy from maintainers' delayed labels, drift, issue-volume anomaly detection, a feedback UI and champion/challenger retraining."
+  - "If time runs short, the minimum path that still tells the whole story is <strong>0 → 1 → 2 → 6 → 7</strong>, then 8."
+---
+import Callout from "../components/Callout.astro";
+import Verdict from "../components/Verdict.astro";
+
+<Callout kind="caveat" title="Planned, not built">
+Everything below comes from <code>docs/PLAN.md</code>. None of it is implemented, and no number on this page is a result. The architecture diagram on the <a href="/architecture/">Architecture</a> page shades these parts as planned. Per the project rule, a line goes on a CV only once the thing is built.
+</Callout>
+
+## What Phase 3 hands over
+
+| Carried forward | Status at the end of Phase 3 | What the next phases must do |
+|---|---|---|
+| Fine-tuned MiniLM (seed 42) as the duplicate first stage | MRR 0.496 on 700 test queries | Re-measure ANN (pgvector) and CPU latency **for the fine-tuned vectors**, which weren't re-measured. Retrain on all pairs up to the deployment date |
+| No reranker in the duplicate path | Both zero-shot cross-encoders lowered MRR | Reranking over *documents* in Phase 4 is a different task and is decided separately |
+| Widened rule extractor for six entity types | Exact micro-F1 0.829 on 150 fresh, model-labelled issues | OS precision (0.71) is the weakest label. An independent human-labelled check is still open |
+| Thread summarizer (Qwen4 35B-A3B via wiro.ai) | Advisory text with citations; injection 5 of 20 after hardening (development number) | Never drives an action. A fresh injection set and a stronger defence before any claim |
+| ModernBERT int8 ONNX classifier | p95 868 ms at 4 threads; budget 1,000 ms asynchronous | Re-check latency in the real container (cold start, queueing, concurrency). Refit temperatures on validation or shadow data |
+
+## Phase 4 · RAG, agent, MCP
+
+**Goal:** an agent that drafts grounded answers, with streaming, memory and guardrails, and the same tools exposed over MCP.
+
+- **RAG corpus**: the godot-docs repository, FAQ pages and closed issues with an accepted resolution, chunked by heading, with source URL and section kept for citations.
+- **Hybrid retrieval**: Postgres full-text search + pgvector, fused with reciprocal rank fusion, then a reranker. Every answer cites sources, and with low retrieval confidence the agent says it doesn't know.
+- **Agent (LangGraph)** with tools `get_issue`, `search_docs`, `search_issues`, `find_duplicates`, `predict_labels`, `extract_fields`, `summarize_thread`. Per-issue memory in a Postgres checkpointer, and tokens plus tool events streamed over SSE.
+- **Guardrails**: issue text is delimited untrusted data, every claim needs a citation that resolves to a retrieved chunk, no secrets are echoed, a per-mode tool allowlist (no write tools in shadow mode), and a cost/latency budget enforced in code.
+- **MCP server** (FastMCP) exposing the read-only tools, tested from a real MCP client.
+
+*Adds:* reranking in a RAG pipeline, a real MCP server, streaming, memory and guardrails.
+*Done when:* the agent answers a held-out question set with citations, injection tests pass, and the MCP server works from a real client.
+
+## Phase 5 · Evaluation as a system
+
+**Goal:** quality is measured on every change, and a drop blocks the release.
+
+- Golden sets versioned with DVC: classification test slice, duplicate pairs, NER gold, about 100 RAG questions, about 50 rated summarization threads, about 30 prompt-injection cases.
+- `triage eval all` runs every suite and writes a report. The LLM judge has a fixed rubric and model, **and its agreement with human ratings is measured**. Phase 3 already showed why that matters (J1 not met).
+- Prompts versioned with IDs, and every eval run records model and prompt versions.
+- CI runs a fast eval subset on every pull request and fails beyond a tolerance against the last release.
+
+*Adds:* agent evaluation and LLMOps tooling.
+*Done when:* CI blocks a pull request that lowers a tracked metric beyond tolerance (demonstrated once on purpose).
+
+## Phase 6 · Serving and deployment
+
+**Goal:** the system runs on a server, processes live issues, and redeploys from a git push.
+
+- FastAPI: `/triage`, `/agent` (SSE), `/health`, `/metrics`. The webhook only verifies (`X-Hub-Signature-256`) and enqueues, and Redis workers do the work.
+- A least-privilege GitHub App: read-only on the target repo (or polling with a token), write access only on the owned test repo.
+- Docker images per service, one Compose stack (API, worker, Postgres, Redis, MLflow, observability). GitHub Actions: lint → type check → tests → eval gate → build and push to GHCR → deploy over SSH. Pinned image tags for one-command rollback. Rate and request-size limits.
+
+*Adds:* deployment, CI/CD, containers.
+*Done when:* a push to `main` deploys, a new issue on the target repo is triaged in shadow mode within a minute, and the test repo gets labels and a comment.
+
+## Phase 7 · Observability
+
+**Goal:** for any prediction you can see what happened, how long it took, what it cost, and how quality is trending.
+
+- OpenTelemetry auto-instrumentation plus custom spans (`ingest.fetch`, `triage.classify`, `triage.extract`, `dup.embed`, `dup.search`, `rag.retrieve`, `llm.generate`, `agent.tool.*`), with model/prompt version, tokens and cost as attributes, and trace context carried through the queue.
+- Prometheus metrics (request latency, predictions by label, confidence, abstentions, LLM tokens and cost, queue depth, ingest lag, live macro-F1, drift), structured JSON logs to Loki, LLM traces in Langfuse, and Grafana dashboards committed as JSON.
+- Alerts: p95 `/triage` latency, error rate, daily LLM cost, ingest lag, a live macro-F1 drop, and issue-volume anomalies.
+
+*Adds:* monitoring beyond logs, owned cost, latency and quality metrics.
+*Done when:* one trace shows webhook → LLM call with cost attached, dashboards show live data, and one alert has fired and been received.
+
+## Phase 8 · Monitoring, anomalies, feedback, retraining
+
+**Goal:** close the loop. Know when the model degrades, notice unusual events, learn from corrections.
+
+- **Delayed ground truth**: join predictions with the human labels that arrive later, using the 3-day window from Phase 0. Rolling 7- and 30-day macro-F1 next to the offline test score.
+- **Drift** with Evidently: text statistics, embedding drift, prediction and confidence distributions. Keep input drift, prediction drift and a measured drop in live accuracy separate.
+- **Anomaly detection** on daily new-issue counts, overall and per predicted area, comparing a rolling z-score on STL residuals with an Isolation Forest, evaluated on marked historical events. Phase 0 found stable releases lift weekly volume by a median of about 28% (4.x about 45%), so release dates are a known regressor, not anomalies.
+- **Feedback UI** (approve / correct / flag), with corrections stored as training and evaluation data.
+- **Retraining**: refresh → retrain → challenger vs champion on the latest labelled window → register only if it wins by a margin. Then shadow → canary → promote through the MLflow registry, with rollback as a registry stage change.
+
+*Adds:* anomaly detection, human feedback loops, retraining automation.
+*Done when:* the live-metric panel shows real numbers, an anomaly caught on historical data is documented, and one retraining cycle has run end to end with its decision recorded.
+
+## Phase 9 · Write-up
+
+README with the architecture, how to run it, a results table and screenshots. A project note for the personal site. Posts, one per finding worth telling (likely: why random splits lie for issue data, full fine-tuning vs LoRA on a small budget, what a reranker actually bought, monitoring with labels that arrive late). CV lines filled only from `results.md`.
+
+## The skills map: built vs planned
+
+The project exists to close specific gaps from AI/ML job postings (PLAN.md §1). Status after Phase 3:
+
+| Gap from the postings | Where | Status |
+|---|---|---|
+| Trained classification, NER, summarization models | Phases 1–3 | <Verdict v="kept" size="sm" /> classifier trained and evaluated; NER tagger trained (did not beat rules); summaries via an LLM API, evaluated |
+| Fine-tuning with defensible numbers (LoRA, before/after metrics) | Phase 2 | <Verdict v="kept" size="sm" /> full fine-tune vs LoRA r16 vs baseline, paired intervals |
+| Reranking in a RAG pipeline | Phases 3, 4 | Duplicate reranking tested and <Verdict v="dropped" size="sm" />; RAG reranking planned (Phase 4) |
+| Experiment tracking and LLMOps tools (MLflow, LangSmith/Langfuse, W&B) | Phases 1, 2, 5, 7 | MLflow tracking + registry built; Langfuse planned |
+| Monitoring beyond logs: dashboards, alerts, owned metrics | Phases 7, 8 | Planned |
+| Anomaly detection | Phase 8 | Planned |
+| A real MCP server | Phase 4 | Planned |
+| Agent evaluation and human feedback loops | Phases 5, 8 | LLM-judge validation against human ratings done (Phase 3); CI gates and feedback UI planned |
+| Streaming, memory and guardrails in a named project | Phase 4 | Prompt-injection guard measured (Phase 3); agent streaming and memory planned |
+| Deployment, CI/CD, containers | Phase 6 | Docker Compose used for MLflow and Postgres/pgvector; deployment and CI/CD planned |
+
+<Callout kind="interview" title="How to talk about unfinished phases">
+"The models are built and evaluated. The production layer is designed but not built: here's the plan and the criteria I'll judge it by." That's a stronger answer than vague claims, and it shows you know what "done" means for each part.
+</Callout>
