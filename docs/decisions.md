@@ -11,6 +11,13 @@ Format:
 - Consequences:
 ```
 
+## 2026-12-19 · Phase 4.3: retrieval evaluation design and pass rule (fixed before any score is computed)
+- Decision: (1) Methods, all over the 13,445 chunks: BM25 (the Phase 3 implementation, vocabulary from the whole corpus), zero-shot dense (all-MiniLM-L6-v2 at 256 tokens; bge-small and bge-base at 512, with and without BGE's query instruction), and reciprocal rank fusion (k = 60, not tuned) of BM25 with a dense method. Postgres full-text search and pgvector are added in a second PR (4.3b) and compared against the same offline numbers. (2) Metrics: recall@1/5/10/20 and MRR at chunk level (the source chunk) and at page level (any chunk of the source page); intervals are a bootstrap over questions (1,000 resamples, seed 42). (3) Choices (dense model, query instruction) are made on the 38 development questions only. (4) The 55 held-out questions are scored once per method, after the choices are fixed.
+- Pass rule H1: the hybrid (RRF of BM25 and the chosen dense method) is adopted if its held-out chunk-level MRR is at least the better of its two parts; otherwise the better single method is adopted and the hybrid is reported as not helping. Fusion is also compared on page-level recall@10.
+- Why: 55 questions give wide intervals (a difference of about 0.1 MRR is near the noise), so the rule uses the point estimate and the report shows the paired interval; we do not claim a win the interval does not support. Fusion at k = 60 is the usual default, and tuning it on 38 questions would overfit.
+- Known bias (see 4.2): questions share about 59% of their content words with their source chunk, which favours BM25. Page-level scores are higher by construction (any chunk of the page counts).
+- Alternatives not taken: a cross-encoder reranker now (it did not help duplicates, 3.3, and the first question is whether fusion helps); fine-tuning the embedder (no training pairs for docs yet).
+
 ## 2026-12-19 · Phase 4.2: owner keeps all 93 questions, no per-item review
 - Decision: the owner judged every question good and asked not to drop any, so the 30-item good / ambiguous / bad review below was not done and all 93 questions (38 development, 55 held-out) are kept.
 - Why: the owner's view is that a user could ask any of them. That is a fair test of whether the question is natural; it is not a test of whether the source chunk answers it, which is what retrieval scores depend on.
