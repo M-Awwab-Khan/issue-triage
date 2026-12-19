@@ -1,0 +1,599 @@
+---
+layout: ../layouts/Chapter.astro
+title: "Phase 2 · Fine-tuning a transformer"
+eyebrow: "Phase 2 · Deep learning and fine-tuning"
+lede: "A ModernBERT encoder with three heads, trained with a hand-written PyTorch loop, has to beat the Phase 1 logistic regression on the same test issues. It did, by 3 to 4 points of area macro-F1. LoRA, a System One decision model, tuned thresholds and the 100 ms CPU target did not hold up, and this page covers why for each."
+status: "Done 2026-12-17"
+files: ["src/triage/nn/loop.py", "src/triage/nn/model.py", "src/triage/nn/encode.py", "src/triage/nn/export.py", "src/triage/eval/calibration.py"]
+tldr:
+  - "<strong>Model:</strong> one <code>ModernBERT-base</code> encoder with three linear heads (type softmax, 28-area sigmoid, 4 flag sigmoids). One forward pass answers everything."
+  - "<strong>Win:</strong> area macro-F1 <strong>0.670</strong> vs the logistic regression's 0.635 on the 2025→ test period, paired <strong>+0.035 [+0.025, +0.045]</strong>; all three seeds beat it."
+  - "<strong>Negative results kept:</strong> LoRA r16 is 0.016 worse than the full fine-tune; d1-omni-600M is worse and about 25× slower on CPU; tuned thresholds give no reliable gain; class weighting is a tie."
+  - "<strong>Calibration:</strong> the type head is overconfident (temperature T ≈ 4); scaling drops its ECE from 0.090 to 0.016 without changing any decision."
+  - "<strong>Serving:</strong> int8 ONNX is 4× smaller and 1.6× faster, but p95 is 868 ms at 4 threads. The 100 ms target was <strong>missed</strong>; the budget was relaxed to 1,000 ms for asynchronous triage, and the decision log records that this was chosen after seeing the measurement."
+---
+import Callout from "../components/Callout.astro";
+import Verdict from "../components/Verdict.astro";
+import RuleCard from "../components/RuleCard.astro";
+import Stat from "../components/Stat.astro";
+import Source from "../components/Source.astro";
+import CodeExcerpt from "../components/CodeExcerpt.astro";
+import MultiHead from "../components/diagrams/p2-multihead.astro";
+import Bars from "../components/charts/Bars.tsx";
+import Forest from "../components/charts/Forest.tsx";
+import Lines from "../components/charts/Lines.tsx";
+import Heatmap from "../components/charts/Heatmap.tsx";
+import cal from "../data/generated/calibration.json";
+import onnx from "../data/generated/onnx.json";
+import ea from "../data/generated/error_analysis.json";
+
+export const s42 = cal.find((r) => r.run === "f-modernbert-s42");
+export const areaRows = [...ea.area_table]
+  .sort((a, b) => b.f1 - a.f1)
+  .map((r) => ({ label: r.area.replace("topic:", ""), value: r.f1, color: r.f1 < 0.5 ? "s2" : "s1", note: `test support ${r.support}, training support ${r.train}; P ${r.precision} R ${r.recall}` }));
+export const latRows = ["fp32", "int8"].flatMap((p) => [1, 4, 12].map((t) => ({
+  group: p === "fp32" ? "fp32 ONNX (597 MB)" : "int8 ONNX (151 MB)",
+  label: `${t} thread${t > 1 ? "s" : ""}`,
+  value: Math.round(onnx.latency[`${p}, ${t} threads`].batch1_ms.p95),
+  color: p === "int8" ? "s1" : "base",
+  note: `p50 ${Math.round(onnx.latency[`${p}, ${t} threads`].batch1_ms.p50)} ms · batch 1 · real token lengths (median 429)`,
+})));
+
+<div class="grid-3">
+  <Stat label="Area macro-F1, test period (seed 42)" from="0.635" value="0.670" note="LR → ModernBERT · 9,034 issues · [0.657, 0.680]" tone="good" />
+  <Stat label="Paired gain over the logistic regression" value="+0.035" note="[+0.025, +0.045] · seeds 43/44: +0.026, +0.035" tone="good" />
+  <Stat label="CPU p95, int8 ONNX, 4 threads, batch 1" value="868 ms" note="100 ms target missed · budget relaxed to 1,000 ms" tone="bad" />
+</div>
+
+## The problem
+
+Phase 1 left a clear bar. On the test period (issues created from 2025-01-01, scored once) a **balanced TF-IDF logistic regression** reached area macro-F1 **0.635 [0.621, 0.646]**, micro-F1 0.698 and precision@1 0.760. For type it reached four-class macro-F1 0.360. Phase 2 asked whether a fine-tuned transformer could beat that bar, under the same rules:
+
+- **Same test issues, paired comparison.** The claim "beats the baseline" needs the paired macro-F1 difference to have a 95% interval entirely above 0.
+- **Area is the primary target** (28 multi-label `topic:*` areas). Type is reported next to it. Flags (regression, crash, usability, performance) are report-only because Phase 1 built no flag baseline to beat and their positive rates drift over time (regression 7.6% before the test period, 15.5% inside it).
+- **Choices are made on validation only.** The test period is touched once per final configuration.
+- It must run on a CPU within a latency budget, because serving has no GPU.
+
+<Source entry="Phase 1 complete: tuned type setting adopted, bars for Phase 2" file="decisions" />
+
+<Callout kind="definition" title="Macro-F1 versus micro-F1 for 28 areas">
+For each area, F1 is the harmonic mean of precision and recall. **Macro-F1** averages the 28 per-area F1 scores, so every area counts equally and a rare area like `xr` matters as much as `editor`. **Micro-F1** pools all issue × area decisions first, so it is dominated by the frequent areas. **Precision@1** is the share of issues whose single top-scored area is one of their true areas. Macro-F1 is the headline because the point of triage is to route the *unusual* issue correctly, not to keep saying "editor".
+</Callout>
+
+## The model: one encoder, three heads
+
+<MultiHead />
+
+### From text to a vector
+
+A transformer **encoder** turns a sequence of token ids into one vector per token. Each layer uses *self-attention*, which lets every token build its representation by attending to every other token, followed by a small feed-forward network. After pre-training on large amounts of text, these vectors carry meaning that depends on context. Fine-tuning keeps training all of those weights on our labelled issues.
+
+To classify the whole issue we need **one** vector. The model takes the final hidden state of the special `[CLS]` token placed at the start (**CLS pooling**), applies dropout 0.1, and feeds that vector *h* to three linear layers. Mean pooling over all tokens is also implemented and was not the chosen setting.
+
+### Why one shared encoder
+
+The three questions (what kind of issue, which part of the engine, is it a crash or regression) read the same evidence. Sharing the encoder means one forward pass, one model to serve and monitor, and the frequent heads help train the representation that the rare ones use. PLAN.md calls this the **"System One"** shape: read the text once and return a probability for every allowed answer, with no generated tokens.
+
+<CodeExcerpt
+  file="src/triage/nn/model.py"
+  symbol="MultiHeadModel"
+  title="the whole model"
+  notes={[
+    { at: "self.encoder = encoder", text: "Any Hugging Face encoder works here (DistilBERT, ModernBERT, DeBERTa), and tests pass a tiny fake one with no download." },
+    { at: "return hidden[:, 0]", text: "CLS pooling: position 0 of every sequence is the <code>[CLS]</code> token." },
+    { at: "Outputs are raw logits", text: "No softmax or sigmoid inside the model. The losses take logits directly, which is numerically safer, and decoding applies the activation later." },
+  ]}
+/>
+
+### Building the input: head + tail truncation
+
+The input is `[CLS] title [SEP] body [SEP]`, at most **512 tokens**. The title is kept, cut to 64 tokens. The body gets the remaining budget, and when it doesn't fit the code keeps the **first 75% of the budget from the start and the last 25% from the end** (`head_fraction: 0.75`). The middle is dropped. Issue bodies often end with the useful part: a log, an error line, "tested on 4.3, still happens". At 512 tokens about one issue in five is truncated (19.1% for this tokenizer in the scoping measurement; 19% of training issues in the data check). Before tokenizing, very long texts are clipped to 6,000 characters at each end so huge pasted logs don't dominate tokenization time.
+
+<CodeExcerpt
+  file="src/triage/nn/encode.py"
+  symbol="head_tail_body"
+  notes={[
+    { at: "ids[-0:]", text: "A subtle Python trap the comment guards against: <code>ids[-0:]</code> is the whole list, not an empty one." },
+  ]}
+/>
+
+<Callout kind="caveat">
+Only the **title and original body** go in: what existed when the issue was opened. Comments, later edits, labels and assignees are never inputs. The project calls this the leakage rule. A 1,024-token ModernBERT run was planned and dropped for time, so the cost of truncation is not measured.
+</Callout>
+
+<Source entry="Phase 2 · scoping measurements (no model trained)" />
+
+## The training loop, written by hand
+
+PLAN.md required one training loop written in plain PyTorch before any use of the Hugging Face `Trainer`, because interviews ask about it. Every knob lives in a frozen `TrainSettings` dataclass that is saved with the run, so no setting hides in a notebook cell.
+
+### Losses: one per head, masked
+
+<CodeExcerpt
+  file="src/triage/nn/model.py"
+  symbol="multitask_loss"
+  notes={[
+    { at: "F.cross_entropy", text: "Type is one-of-four, so it uses cross-entropy over a softmax." },
+    { at: "binary_cross_entropy_with_logits", text: "Areas and flags are independent yes/no questions, so each gets its own sigmoid and binary cross-entropy. An issue can have two areas." },
+    { at: "_mean_over(type_row, batch[\"type_mask\"])", text: "Masking: an issue with no type label still trains the area head. Each head averages only over rows that carry its label, and a batch with no labelled row adds 0, not NaN." },
+  ]}
+/>
+
+For one issue with type class $y$, area labels $a_j \in \{0,1\}$ and flag labels $f_k$:
+
+$$
+\mathcal{L} \;=\; \underbrace{-\log \operatorname{softmax}(z^{\text{type}})_{y}}_{\text{cross-entropy}}
+\;+\; \frac{1}{28}\sum_{j=1}^{28} \underbrace{-\bigl[a_j \log \sigma(z_j) + (1-a_j)\log(1-\sigma(z_j))\bigr]}_{\text{BCE per area}}
+\;+\; \frac{1}{4}\sum_{k=1}^{4} \mathrm{BCE}(f_k, z^{\text{flag}}_k)
+$$
+
+### The loop
+
+<CodeExcerpt
+  file="src/triage/nn/loop.py"
+  symbol="train_one_epoch"
+  title="one epoch"
+  notes={[
+    { at: "optimizer.zero_grad(set_to_none=True)", text: "Clear the old gradients. Setting them to None rather than zeros saves memory." },
+    { at: "torch.autocast", text: "Mixed precision (fp16) on the GPU: the forward pass runs in half precision for speed and memory." },
+    { at: "v.float()", text: "The loss is computed in float32, because log-probabilities lose precision in fp16." },
+    { at: "scaler.scale(loss).backward()", text: "Gradient scaling: multiply the loss before backward so small fp16 gradients don't underflow to zero." },
+    { at: "scaler.unscale_", text: "Divide the gradients back to their true size <em>before</em> clipping, otherwise the clip threshold would apply to scaled values." },
+    { at: "clip_grad_norm_", text: "Gradient clipping at norm 1.0: if the gradient vector is longer than 1, shrink it. This guards against an occasional exploding step." },
+    { at: "scheduler.step()", text: "The learning-rate schedule advances once per batch, not per epoch." },
+  ]}
+/>
+
+### Two learning rates, and warm-up then linear decay
+
+<CodeExcerpt file="src/triage/nn/loop.py" symbol="make_optimizer" />
+
+The encoder is already pre-trained, so it gets a small learning rate (**3e-5**): big steps would wreck what it knows (catastrophic forgetting). The heads start from random weights, so they get a large one (**1e-3**). Weight decay 0.01 applies to weight matrices but not to biases or LayerNorm weights, which are not the large matrices weight decay is meant to shrink.
+
+<CodeExcerpt file="src/triage/nn/loop.py" symbol="linear_warmup_decay" />
+
+$$
+\eta_t = \eta_{\max}\cdot
+\begin{cases}
+t / t_w & t < t_w \quad\text{(warm-up, first 10\% of steps)}\\[2pt]
+\dfrac{T - t}{T - t_w} & t \ge t_w \quad\text{(linear decay to 0)}
+\end{cases}
+$$
+
+Warm-up matters because AdamW's running estimates of the gradient's mean and variance are poor in the first steps. Large early steps based on them can push a pre-trained model somewhere it doesn't recover from.
+
+### Choosing the epoch, then the final run
+
+During the search, `fit` evaluates on the validation fold after each epoch, keeps the best epoch's weights in memory (a checkpoint), and stops early after `patience` epochs without improvement. For the **final** run there is no validation fold left (all pre-2025 issues are used for training), and the test period must never pick an epoch. So `fit_fixed` trains for a number of epochs fixed in advance (5) and keeps the **last** epoch.
+
+<CodeExcerpt file="src/triage/nn/loop.py" symbol="fit_fixed" />
+
+### Decoding: from logits to labels
+
+<CodeExcerpt
+  file="src/triage/nn/decode.py"
+  symbol="area_prediction"
+  notes={[
+    { at: "pred[np.arange(len(pred)), top] = True", text: "Every issue gets at least one area: the top-scored one is always included, even below 0.5. This is the same rule as the Phase 1 baseline, so the comparison is like-for-like." },
+  ]}
+/>
+
+<Callout kind="interview" title="“Walk me through your training loop”">
+Shuffled DataLoader seeded per run, with a collate function that pads to the longest sequence in the batch. For each batch: zero the grads, forward under fp16 autocast, compute the masked multitask loss in fp32, scale and backward, unscale, clip to norm 1.0, take the optimizer step, update the scaler, step the scheduler. AdamW has four parameter groups (encoder vs heads × decay vs no decay) with learning rates 3e-5 and 1e-3, 10% linear warm-up, then linear decay. In the search, evaluate after each epoch with early stopping and keep the best epoch's weights. In the final run, train a fixed 5 epochs and keep the last, because the test set may never choose anything.
+</Callout>
+
+## The search (validation only)
+
+The search ran on one validation fold: train on issues before 2024-07-01 (48,362 issues), validate on 2024-07-01 to 2025-01-01 (3,339 issues: 2,290 with a type, 2,769 with an area). The logistic regression's predictions on the same issues are the paired reference (area 0.663, type 0.367, flags 0.560 on this fold). Each run trained for hours on a free Kaggle T4, so about 12 to 15 configurations were planned, not a grid.
+
+<div class="table-wrap">
+<table>
+<thead><tr><th>Run</th><th>Change</th><th class="num">Area macro-F1</th><th class="num">vs LR (paired)</th><th>Reading</th></tr></thead>
+<tbody>
+<tr><td>E1</td><td>DistilBERT, 4 epochs</td><td class="num">0.634</td><td class="num">−0.028 [−0.051, −0.004]</td><td>Worse than the LR. Still rising at the last epoch: undertrained.</td></tr>
+<tr><td>E1b</td><td>DistilBERT, 8 epochs</td><td class="num">0.670</td><td class="num">+0.007 [−0.011, +0.032]</td><td>Tie on macro-F1. Better micro-F1 and precision@1, so rare areas are still unsolved.</td></tr>
+<tr><td>E5</td><td>E1b + area positive weights</td><td class="num">0.686</td><td class="num">+0.023 [+0.006, +0.047]</td><td>vs E1b +0.016, but mostly one area (<code>assetlib</code>, 8 positives).</td></tr>
+<tr class="hl"><td>E3</td><td>ModernBERT-base, 5 epochs</td><td class="num">0.691</td><td class="num">+0.029 [+0.011, +0.049]</td><td>First run to beat the LR on the headline metric.</td></tr>
+<tr><td>E5</td><td>E3 + area positive weights</td><td class="num">0.702</td><td class="num">+0.039 [+0.026, +0.057]</td><td>vs E3: +0.010 [−0.006, +0.031], a tie.</td></tr>
+</tbody>
+</table>
+</div>
+
+<Source entry="Phase 2 · E3 ModernBERT-base, search fold, seed 42 (validation only)" />
+
+### Class weighting for rare areas
+
+With plain BCE, saying "no" to a rare area is almost always right, so the model learns to rarely say yes. A **positive weight** makes a missed positive cost more. For area $a$ with $n_a$ positives among $N$ labelled training rows:
+
+$$
+w_a = \operatorname{clip}\!\left(\left(\frac{N - n_a}{n_a}\right)^{0.5},\; 1,\; 20\right),
+\qquad
+\mathrm{BCE}_a = -\bigl[w_a\, y\log\sigma(z) + (1-y)\log(1-\sigma(z))\bigr]
+$$
+
+Power 1 would be full inverse frequency, with weights in the thousands for the rarest areas and unstable training. The square root with a cap of 20 is a compromise. The weights come from **training rows only**, never from validation.
+
+<CodeExcerpt file="src/triage/nn/model.py" symbol="area_pos_weight" />
+
+<Callout kind="honest" title="Weighting was a tie on ModernBERT">
+On DistilBERT the gain (+0.016 [+0.002, +0.033]) came mostly from one area with 8 validation positives (`topic:assetlib`, F1 0.462 → 0.842), which alone accounts for about +0.014 of the macro average. ModernBERT already handled that area (0.875 with and without weights), and weighting was a tie: +0.010 [−0.006, +0.031]. The final model uses **unweighted** losses.
+</Callout>
+
+### Tuned thresholds (E5b)
+
+<RuleCard
+  id="2.T"
+  title="Do tuned area thresholds beat the fixed 0.5 rule?"
+  verdict="dropped"
+  date="2026-12-16"
+  rule="Tune one global threshold, or one per area, on a grid from 0.05 to 0.95. Tune on other time blocks and score on the held-out block (cross-fitting with 2 or 4 blocks), then compare paired against the 0.5 rule."
+  outcome="Point changes from −0.003 to +0.010. 2 of 12 intervals had a lower bound above 0, and neither held with 4 blocks; with 12 comparisons a couple are expected by chance. Per-area thresholds were no better than one global value. Fixed 0.5 kept."
+/>
+
+Cross-fitting matters because thresholds chosen on the same rows they are scored on always look good. Per-area thresholds would also overfit areas with few positives and add a 28-row parameter table to deploy and monitor.
+
+### The decision to stop searching
+
+After E5 the search had answered its question: ModernBERT-base beats the logistic regression by 3 to 4 points on the search fold, and weighting and thresholds are ties. The final configuration was **declared before any test scoring**: ModernBERT-base, 512 tokens, CLS pooling, no area weighting, AdamW 3e-5 / 1e-3, 5 epochs, trained on *all* labelled issues before 2025-01-01, last epoch kept, seeds 42, 43 and 44.
+
+<Callout kind="caveat">
+Dropped for time and quota: E0 frozen embeddings, E2 DeBERTa-v3-small, LoRA ranks 8 and 32, the 1,024-token run, and the check on the earlier fold. The winner was chosen on **one validation fold**, so fold-specific luck is not ruled out.
+</Callout>
+
+<Source entry="Phase 2 ends the model search and runs the final set (declared before any test scoring)" file="decisions" />
+
+## Result on the test period
+
+<RuleCard
+  id="2.A"
+  title="The transformer beats the Phase 1 baseline on the test period"
+  verdict="met"
+  date="2026-12-17"
+  rule="Area macro-F1, paired difference against the balanced logistic regression on the same 9,034 test issues, 95% week-bootstrap interval entirely above 0."
+  outcome="Seed 42 +0.035 [+0.025, +0.045]; seed 43 +0.026 [+0.013, +0.038]; seed 44 +0.035 [+0.023, +0.047]. Every interval is above 0."
+/>
+
+<Bars
+  client:visible
+  title="Area macro-F1 on the test period (2025→, 9,034 issues)"
+  subtitle="95% intervals from resampling whole ISO weeks (1,000 resamples). Gray = Phase 1 baseline."
+  domain={[0.35, 0.72]}
+  ref1={{ value: 0.635, label: "LR bar 0.635" }}
+  rows={[
+    { label: "TF-IDF logistic regression", value: 0.635, lo: 0.621, hi: 0.646, color: "base", note: "Phase 1 baseline, refit on the same issues" },
+    { label: "d1-omni-600M zero-shot", value: 0.416, lo: 0.401, hi: 0.429, color: "s2", note: "no training, one area per issue" },
+    { label: "d1-omni-600M LoRA r16", value: 0.591, lo: 0.576, hi: 0.603, color: "s2", note: "16,000 issues, one pass, one area per issue" },
+    { label: "ModernBERT LoRA r16 (s42)", value: 0.653, lo: 0.640, hi: 0.665, color: "s3", note: "3,406,884 trainable parameters" },
+    { label: "ModernBERT full, seed 42", value: 0.670, lo: 0.657, hi: 0.680, color: "s1", note: "the registered model" },
+    { label: "ModernBERT full, seed 43", value: 0.661, lo: 0.648, hi: 0.671, color: "s1" },
+    { label: "ModernBERT full, seed 44", value: 0.669, lo: 0.657, hi: 0.680, color: "s1" },
+    { label: "3-seed ensemble (upper bound)", value: 0.684, lo: 0.673, hi: 0.694, color: "s1", note: "averaged logits; three times the serving cost" },
+  ]}
+/>
+
+<Forest
+  client:visible
+  title="Paired differences in area macro-F1 (test period)"
+  subtitle="Each row compares two systems on the same issues. The interval must clear 0 to count."
+  rows={[
+    { label: "Full s42 − LR", diff: 0.035, lo: 0.025, hi: 0.045 },
+    { label: "Full s43 − LR", diff: 0.026, lo: 0.013, hi: 0.038 },
+    { label: "Full s44 − LR", diff: 0.035, lo: 0.023, hi: 0.047 },
+    { label: "Ensemble − LR", diff: 0.049, lo: 0.039, hi: 0.061, note: "not a single deployable model" },
+    { label: "LoRA r16 − LR", diff: 0.018, lo: 0.006, hi: 0.031 },
+    { label: "LoRA r16 − full (same seed)", diff: -0.016, lo: -0.025, hi: -0.007 },
+    { label: "d1 LoRA − LR", diff: -0.044, lo: -0.057, hi: -0.031 },
+    { label: "d1 LoRA − ModernBERT (1 area)", diff: -0.013, lo: -0.024, hi: -0.001, note: "ModernBERT forced to one area, like-for-like" },
+  ]}
+/>
+
+- Seed spread: mean area macro-F1 **0.667**, sd **0.005** over three seeds. That is small next to the 0.026 to 0.035 gap to the LR, so the win is not seed luck.
+- The claim for **one deployed model** is the single-seed range (+0.026 to +0.035). The ensemble's +0.049 needs three models and is reported as an upper bound only.
+- **Type** macro-F1 0.371 / 0.370 / 0.364 against the baseline's 0.360, and flags 0.564 / 0.538 / 0.555. No paired test was run for these heads, so no win is claimed.
+
+<Source entry="Phase 2 · FINAL: ModernBERT-base multi-head, 3 seeds, and LoRA r16, TEST PERIOD (scored once per run)" />
+
+## Full fine-tuning versus LoRA
+
+### What LoRA changes mathematically
+
+In a full fine-tune every weight matrix $W \in \mathbb{R}^{d\times k}$ is updated. **LoRA** (low-rank adaptation) freezes $W$ and learns a low-rank correction:
+
+$$
+W' \;=\; W \;+\; \frac{\alpha}{r}\,B A,
+\qquad B \in \mathbb{R}^{d\times r},\; A \in \mathbb{R}^{r\times k},\; r \ll \min(d,k)
+$$
+
+Only $A$ and $B$ train: $r(d+k)$ numbers per adapted matrix instead of $dk$. $B$ starts at zero, so training begins exactly at the pre-trained model. The bet is that the change fine-tuning needs has low rank. Here: rank $r = 16$, $\alpha = 32$ (the code defaults to $2r$), dropout 0.05, on ModernBERT's attention and MLP projections (`Wqkv`, `Wo`, `Wi`). The three heads train fully. Encoder learning rate 3e-4 (ten times the full fine-tune's), because the adapters start from zero.
+
+<div class="table-wrap">
+<table>
+<thead><tr><th></th><th class="num">Full fine-tune (s42)</th><th class="num">LoRA r16 (s42)</th></tr></thead>
+<tbody>
+<tr><td>Trainable parameters</td><td class="num">149,041,956</td><td class="num">3,406,884</td></tr>
+<tr><td>Area macro-F1 (test)</td><td class="num">0.670 [0.657, 0.680]</td><td class="num">0.653 [0.640, 0.665]</td></tr>
+<tr><td>Paired, LoRA − full</td><td class="num">—</td><td class="num">−0.016 [−0.025, −0.007]</td></tr>
+<tr><td>Micro-F1, paired</td><td class="num">—</td><td class="num">−0.007 [−0.012, −0.002]</td></tr>
+<tr><td>Precision@1, paired</td><td class="num">—</td><td class="num">−0.001 [−0.007, +0.006]</td></tr>
+<tr><td>Type / flags macro-F1</td><td class="num">0.371 / 0.564</td><td class="num">0.373 / 0.548</td></tr>
+<tr><td>Training time (Kaggle T4)</td><td class="num">12,252 s</td><td class="num">13,146 s</td></tr>
+<tr><td>Saved weights</td><td class="num">298 MB</td><td class="num">6.9 MB adapters</td></tr>
+</tbody>
+</table>
+</div>
+
+<Callout kind="why" title="Why LoRA saved size, not time">
+LoRA shrinks what you **store and optimize**: the gradients and AdamW state exist only for the adapters, so memory and checkpoint size fall a lot (6.9 MB against 298 MB). It does not shrink the **compute**. Every batch still runs the full forward pass through all of ModernBERT, and backpropagation still pushes activation gradients back through every frozen layer to reach the adapters. With the same model and data, wall-clock time was about the same (slightly longer). LoRA pays off when GPU memory is the limit or when you keep many task adapters on one base model. Neither applied here.
+</Callout>
+
+<Callout kind="honest">
+The full fine-tune is the deployed model: LoRA lost 0.016 on the primary metric, with one seed. The full model's seed spread (0.005) is smaller than that gap, so the loss is unlikely to be seed noise. Ranks 8 and 32 were dropped for time, so "r16 is the best rank" is not claimed.
+</Callout>
+
+<Source entry="Final ModernBERT is a full fine-tune; LoRA r16 stays a documented, smaller alternative" file="decisions" />
+
+## The System One arm: an off-the-shelf decision model
+
+A **decision model** (PLAN.md's "System One") reads text plus a set of typed questions once and returns a probability for every allowed answer, without generating text. Liquid AI's `d1-omni-600M` is an open model of this kind. Phase 2 tested it as a zero-shot baseline ("how far without our data") and with LoRA.
+
+- **Size check:** 587,143,681 parameters, not "3B" as some secondary sources said. **Licence:** LFM Open License v1.0 (commercial use is not licensed above USD 10M annual revenue). Legal/compliance has not verified it.
+- **Encoding A, 33 questions per issue** (28 yes/no areas, type, 4 flags): the model runs its whole trunk once per question, so about 15,055 input tokens and 0.84 s per issue on a T4. Area macro-F1 was 0.328 on a 300-issue probe. Training through it would take about 28 hours per epoch.
+- **Encoding B, 2 questions** (one choice over 28 areas, one over 4 types): 85 ms per issue on a T4, but only **one area per issue** and no flags.
+
+<div class="table-wrap">
+<table>
+<thead><tr><th>Test period</th><th class="num">Area macro-F1</th><th class="num">Precision@1</th><th class="num">Type macro-F1</th><th class="num">Parameters</th><th class="num">CPU p95 (4 thr.)</th></tr></thead>
+<tbody>
+<tr class="hl"><td>ModernBERT full (s42)</td><td class="num">0.670 [0.657, 0.680]</td><td class="num">0.799</td><td class="num">0.371</td><td class="num">149,041,956</td><td class="num">868 ms (int8)</td></tr>
+<tr><td>d1 LoRA r16</td><td class="num">0.591 [0.576, 0.603]</td><td class="num">0.795 [0.786, 0.805]</td><td class="num">0.312 [0.290, 0.333]</td><td class="num">587,143,681</td><td class="num">22,080 ms</td></tr>
+<tr><td>d1 zero-shot</td><td class="num">0.416 [0.401, 0.429]</td><td class="num">0.486 [0.474, 0.499]</td><td class="num">0.299 [0.281, 0.318]</td><td class="num">587,143,681</td><td class="num">22,080 ms</td></tr>
+<tr class="base"><td>Phase 1 LR</td><td class="num">0.635 [0.621, 0.646]</td><td class="num">0.760</td><td class="num">0.360</td><td class="num">—</td><td class="num">—</td></tr>
+</tbody>
+</table>
+</div>
+
+After LoRA, d1 matches ModernBERT on **precision@1** (−0.004 [−0.011, +0.004]) but loses on rare-area macro-F1 and on type (−0.059 [−0.087, −0.028]). On CPU it is about **25 times slower** than the int8 ModernBERT at the same thread count. Zero-shot, it says "bug" for almost everything (bug recall 0.980, discussion recall 0.003).
+
+<Callout kind="caveat" title="Not a verdict on the architecture">
+The comparison is not budget-matched. d1 saw at most 16,000 issues for one pass; ModernBERT saw all 40,556 for five epochs. A longer d1 run was not tried, because its size and unverified licence already rule it out for CPU serving.
+</Callout>
+
+<Source entry="Phase 2 · System One arm, CPU latency of d1-omni-600M (measured), and MLflow registry" />
+
+## Calibration: can the confidence be trusted?
+
+The product plan is to **auto-label only when the model is confident**, and to abstain otherwise. That only works if "0.9 confident" means right about 90% of the time.
+
+$$
+\mathrm{ECE} \;=\; \sum_{b=1}^{10} \frac{|B_b|}{n}\,\bigl|\,\mathrm{acc}(B_b) - \mathrm{conf}(B_b)\,\bigr|
+$$
+
+Sort predictions into 10 confidence bins. In each bin compare the average confidence with the actual accuracy, then take the bin-size-weighted average gap. 0 is perfect; 0.05 means off by 5 points on average.
+
+**Temperature scaling** divides the logits by one learned number $T$ per head before the softmax or sigmoid:
+
+$$
+p = \operatorname{softmax}(z / T), \qquad T^\ast = \arg\min_T \; \mathrm{NLL}\bigl(\operatorname{softmax}(z/T),\, y\bigr)
+$$
+
+$T > 1$ softens overconfident probabilities. Dividing every logit by the same positive number doesn't change their order, so **no decision changes**: argmax, top-1 and macro-F1 stay identical (checked in the script). Only the stated confidence becomes honest.
+
+<CodeExcerpt file="src/triage/eval/calibration.py" symbol="fit_temperature" notes={[{ at: "method=\"bounded\"", text: "A one-dimensional search over log T between 0.05 and 20, minimising log-loss." }]} />
+
+<Callout kind="why" title="Fitted out-of-block">
+The final models had no validation set left. So the test weeks were cut into two consecutive blocks: fit $T$ on one, score on the other, then swap. No number is scored with a temperature fitted on the same issues. This measures how much scaling **could** help. A deployed $T$ must be refitted on validation or shadow-mode data.
+</Callout>
+
+<div class="grid-3">
+  <Stat label="Type head ECE (top-label)" from="0.090" value="0.016" note="T 4.1 / 4.4 · NLL 1.025 → 0.375" tone="good" />
+  <Stat label="Area top-1 confidence ECE" from="0.100" value="0.051" note="T 1.56 / 1.52 · still 5 points off" tone="neutral" />
+  <Stat label="Flags ECE" from="0.041" value="0.008" note="T 2.6 / 2.5" tone="good" />
+</div>
+
+<figure class="card" style="margin-bottom:1.4rem">
+  <img src={`${import.meta.env.BASE_URL.replace(/\/$/, "")}/figures/calibration_s42.png`} alt="Reliability curves for the type, area and flag heads of seed 42, before and after temperature scaling, with bin counts" style="width:100%;height:auto;border-radius:6px;background:#fff" loading="lazy" />
+  <figcaption class="small muted" style="margin-top:0.5rem">Reliability curves, seed 42 (from <code>docs/figures/calibration_s42.png</code>). The diagonal is perfect calibration. The "after" type curve has a point near 0.3 with very few cases.</figcaption>
+</figure>
+
+The type head is badly overconfident (T ≈ 4). Training ran a fixed 5 epochs and kept the last, so the outputs are sharper than the evidence supports. The other seeds agree: type ECE 0.086 → 0.018 and 0.088 → 0.024.
+
+### Selective answering: coverage versus precision
+
+<Lines
+  client:visible
+  title="Answer only when scaled confidence ≥ cutoff (seed 42, test period)"
+  subtitle="Solid = share of issues answered (coverage). Dashed = quality on the answered ones (area precision@1, type accuracy)."
+  yDomain={[0.45, 1]}
+  yDigits={2}
+  xLabel="confidence cutoff"
+  hline={{ y: 0.9, label: "precision 0.9" }}
+  series={[
+    { name: "Area coverage", color: "s1", points: s42.selective.map((s) => ({ x: s.threshold, y: s.area_coverage })) },
+    { name: "Area precision@1", color: "s1", dashed: true, points: s42.selective.map((s) => ({ x: s.threshold, y: s.area_p_at_1 })) },
+    { name: "Type coverage", color: "s2", points: s42.selective.map((s) => ({ x: s.threshold, y: s.type_coverage })) },
+    { name: "Type accuracy", color: "s2", dashed: true, points: s42.selective.map((s) => ({ x: s.threshold, y: s.type_accuracy })) },
+  ]}
+/>
+
+PLAN.md's rule is "auto-label only where precision ≥ 0.9". At cutoff 0.9 the area head answers **52%** of issues at precision@1 **0.911**, and type answers 68% at accuracy 0.957. Overall precision@1 without abstaining is 0.799. Seeds 43 and 44 are within 0.01.
+
+<Source entry="Phase 2 · calibration of the final ModernBERT runs (test period; temperature fitted out-of-block)" />
+
+## Error analysis: where the model is wrong, and why
+
+<Heatmap
+  client:visible
+  title="Type confusion, seed 42 (test period, 7,945 issues)"
+  subtitle="Rows = true label, columns = predicted. Color = share of the row (that row's recall on the diagonal)."
+  rows={["bug", "discussion", "documentation", "enhancement"]}
+  cols={["bug", "discussion", "documentation", "enhancement"]}
+  values={ea.type.confusion}
+/>
+
+826 type errors (10.4%). Recall: bug 0.966, discussion 0.154, documentation 0.081, enhancement 0.188. Four confusions make up 690 of the 826 errors (84%), almost all of them "it's really a bug report" in one direction or the other. 582 errors (70%) are made by all three seeds.
+
+<Callout kind="honest" title="The type head has a label-noise ceiling">
+70 confident errors that all three seeds make were read by hand (one reader, the assistant, not a maintainer). Of the 40 type errors, **25 (62%) were label noise**: an ordinary bug report labelled discussion, documentation or enhancement. 12 were ambiguous and only 3 were real model misses. Phase 1's hand reading found about half label noise on validation. So type macro-F1 near 0.37 has little headroom from a better text model: the labels seem to record a later triage decision, not what the report says. Decision: type stays report-only, and further effort goes to area.
+</Callout>
+
+<Bars
+  client:visible
+  title="Area F1 per label, seed 42 (test period)"
+  subtitle="Orange = F1 below 0.5. Hover for support, precision and recall."
+  domain={[0, 1]}
+  rows={areaRows}
+/>
+
+- **F1 correlates with log training support** (r = 0.62). The exception is `core`: plenty of training data (6,619), yet F1 0.58. It behaves as a catch-all label.
+- `i18n` (no training examples: the label first appears in 2025) and `vfx` (1 training example) are 0 and cannot be learned from this training period.
+- The most common top-1 confusions are boundary cases between a catch-all and a specific area (editor → gui 123, gui → editor 92, platforms → editor 71). They are not explained by labels co-occurring.
+- **A fixable group:** of the 30 hand-read area misses, 9 were model misses where the text names macOS, Android or Wayland and the model chose editor, core or 3d. `platforms` has recall 0.389.
+- Top-3 contains a true area for 96.0% of issues.
+
+<Source entry="Phase 2 · ERROR ANALYSIS of the final ModernBERT (seed 42), test period (diagnostic; nothing tuned)" />
+
+<Callout kind="caveat">
+The test period is spent. This analysis explains the model and chooses nothing. Any fix (for example platform cues) must be evaluated on fresh data from shadow mode, not on this test period.
+</Callout>
+
+## Serving on a CPU: ONNX, int8 and latency
+
+### Export and quantization
+
+The seed-42 model is exported to **ONNX** (opset 17, dynamic batch and sequence length), a portable graph format that ONNX Runtime executes on CPU without PyTorch. The fp32 export is faithful to the GPU run: type argmax and area top-1 identical on 100% of a 300-issue sample, area macro-F1 0.628 vs 0.629.
+
+**Dynamic int8 quantization** stores each weight matrix as 8-bit integers plus a scale, and quantizes activations on the fly. The file shrinks from 597 MB to **151 MB** and inference gets faster.
+
+<CodeExcerpt
+  file="src/triage/nn/export.py"
+  symbol="quantize_int8"
+  notes={[
+    { at: "per_channel=True", text: "One scale per output column instead of one per matrix. A single outlier column no longer forces a coarse scale on all the others." },
+    { at: "reduce_range=True", text: "7-bit weights: on x86 CPUs without VNNI instructions, 8-bit products can saturate the intermediate accumulator." },
+  ]}
+/>
+
+<Callout kind="honest" title="The first int8 attempt collapsed">
+Without `per_channel` and `reduce_range`, the int8 model's area macro-F1 fell to **0.054** (on 1,000 issues), and type argmax agreed with fp32 only 6% of the time. With them, aggregate quality held (macro-F1 0.637 vs 0.628, paired +0.008 [−0.078, +0.045], a wide interval). Individual decisions still change: area decisions identical 64%, area top-1 identical 80%, type argmax 94%. A 300-issue sample cannot rule out that some of those changes are harmful.
+</Callout>
+
+### Latency
+
+<Bars
+  client:visible
+  title="CPU latency per issue, p95, batch 1 (ms)"
+  subtitle="AMD desktop CPU, 12 logical cores, onnxruntime, 100 real test issues. The original 100 ms target sits at the far left; every configuration misses it."
+  digits={0}
+  unit=" ms"
+  domain={[0, 3200]}
+  ref1={{ value: 1000, label: "relaxed budget 1,000 ms" }}
+  rows={latRows}
+/>
+
+<RuleCard
+  id="2.L"
+  title="Quantized ONNX model: p95 under 100 ms per issue on CPU"
+  verdict="missed"
+  date="2026-12-17"
+  rule="PLAN.md Phase 2 'done when': p95 under 100 ms per issue, set before anything was measured."
+  outcome="Best p95 624 ms (int8, 12 threads). 868 ms at 4 threads. Even issues under 128 tokens take about 220 ms p95 at 4 threads, so truncation alone cannot reach 100 ms."
+/>
+
+Cost grows with length (int8, 4 threads: 0–127 tokens p95 220 ms, 128–255 p95 365 ms, 256–512 p95 888 ms). Tokenization is about 6 ms of that. d1 is slower still.
+
+### Relaxing the budget, and saying so
+
+The budget changed to **p95 under 1,000 ms per issue** (int8, batch 1, 4 threads, real lengths), with the model behind a queue. The reasoning:
+
+- 100 ms assumed an interactive request, but triage isn't interactive. The test period had 10,727 issues in 24 months, about 15 a day, so a 4-thread worker at about 0.9 s per issue is idle almost all the time.
+- Shadow mode never writes to the target repo, so nothing waits on a synchronous reply.
+- A smaller model that met 100 ms would give up measured accuracy (0.670 vs 0.635) for a speed this use doesn't need.
+
+<Callout kind="honest" title="The honesty note recorded with this decision">
+The new number was chosen **after** the measurement, and the model passes it with a 13% margin, so "meets the budget" is true by construction. It shows the model is cheap enough for this volume. It is **not** evidence of interactive speed. If a use appears that needs under 100 ms (say a live preview in the issue form), the model must be replaced and the decision revisited.
+</Callout>
+
+<Source entry="CPU latency budget relaxed: p95 under 1,000 ms per issue, int8, 4 threads, served asynchronously" file="decisions" />
+
+## Tracking when the GPU can't reach MLflow
+
+Training ran on free Kaggle and Colab GPUs. The MLflow server runs on the laptop (127.0.0.1), which notebooks can't reach, and the project rule is that no number goes into `results.md` without an MLflow run carrying the git commit and dataset hash. The solution is a **run record**:
+
+1. The notebook writes a JSON record: run name, every parameter, per-epoch metrics, git commit, `git_dirty` flag and changed files, the dataset md5 read from `dvc.lock`, seed, timings, GPU type. Next to it go the **predictions** as Parquet (issue number, truth, probabilities). A secret check refuses to write any record that contains a credential.
+2. A local `triage replay` checks the dataset md5 and refuses a dirty tree (unless `--accept-dirty "reason"` is given, which tags the run). It **recomputes every metric from the predictions** with `src/triage/eval`, compares them with the notebook's printout, and logs an MLflow run.
+3. Only replayed, recomputed numbers go into `results.md`. A notebook isn't trusted on its own printout.
+
+The deployed candidate is registered as `issue-triage-modernbert` version 1 with alias **`candidate`**, not production, because its reference temperatures were fitted on the test period and must be refitted on validation or shadow data. The registered model holds the int8 ONNX file (151 MB), metadata (labels, input layout, decision rules, temperatures, latency) and a **model card** (`docs/model-cards/issue-triage-modernbert.md`) covering data, metrics, limits and intended use.
+
+<Source entry="Phase 2 tracking: run records replayed into the local MLflow" file="decisions" />
+
+## Limits of Phase 2
+
+- One validation fold chose the winner; the earlier-fold check was dropped.
+- Calibration temperatures come from the test period, fitted out-of-block. A deployed T needs fresh data.
+- int8 changes individual decisions (area decisions identical 64% on 300 issues); the harm is unmeasured.
+- The latency figures come from one Windows desktop CPU, not the serving container.
+- The type head has a label-noise ceiling; flags have no test-period baseline and drifting positive rates.
+- The test period is spent for these configurations. Any later change must be judged on shadow-mode data.
+
+## Interview questions for this phase
+
+<details>
+<summary><strong>Why ModernBERT and not a bigger model or an LLM?</strong></summary>
+
+The task is classification into fixed label sets, which an encoder does in one pass with calibrated probabilities. On the search fold ModernBERT-base (E3, 0.691) was ahead of the same setup on DistilBERT (E1b, 0.670); that pair was not tested with a paired interval, so "better than DistilBERT" is not claimed, and it beat the LR on test by +0.035. A 587M decision model (d1) was worse on macro-F1 and about 25× slower on CPU. Serving is CPU-only, so size is a real cost.
+</details>
+
+<details>
+<summary><strong>Why two learning rates?</strong></summary>
+
+The encoder is pre-trained; a large step (like 1e-3) would destroy its representations, so it gets 3e-5. The heads are random initial linear layers that need to move far quickly, so they get 1e-3. The optimizer has four parameter groups, also separating weights that get weight decay from biases and LayerNorm weights that don't.
+</details>
+
+<details>
+<summary><strong>How did you handle multi-label imbalance?</strong></summary>
+
+Per-area sigmoid with BCE, masked so only area-labelled rows count. I tried positive weights $\mathrm{clip}(((N-n_a)/n_a)^{0.5}, 1, 20)$: a small gain on DistilBERT that came mostly from one 8-example area, and a tie on ModernBERT (+0.010 [−0.006, +0.031]). I tried tuned thresholds with cross-fitting: no reliable gain (at most +0.010). So the final model uses plain BCE and the 0.5 + top-1 rule. Rare-area performance has to come from data and the encoder, not from decoding tricks.
+</details>
+
+<details>
+<summary><strong>Full fine-tuning vs LoRA: what did you give up?</strong></summary>
+
+LoRA freezes W and learns W + (α/r)BA with r = 16, α = 32: 3,406,884 trainable parameters against 149,041,956. It lost 0.016 [−0.025, −0.007] macro-F1 against the full model of the same seed, larger than the 0.005 seed spread. It saved storage (6.9 MB vs 298 MB) and optimizer memory, but not time (13,146 s vs 12,252 s), because forward and backward still traverse the whole network. I deployed the full model.
+</details>
+
+<details>
+<summary><strong>What is calibration, and how does the product use it?</strong></summary>
+
+A model is calibrated when its 0.9-confidence predictions are right about 90% of the time. I measure ECE with 10 bins. The type head was overconfident (ECE 0.090, T ≈ 4); temperature scaling, fitted out-of-block, brought it to 0.016 without changing any decision. The product auto-labels only above a confidence cutoff: at 0.9 the area head answers 52% of issues at precision@1 0.911 and abstains on the rest.
+</details>
+
+<details>
+<summary><strong>You relaxed the latency target after missing it. Isn't that moving the goalposts?</strong></summary>
+
+Yes, and the decision log says so: the 1,000 ms budget was chosen after measuring 868 ms, so passing it is by construction. The justification is the use case: about 15 issues a day, asynchronous, shadow mode, so a 0.9 s classification is cheap. Getting under 100 ms would have cost measured accuracy. What I don't claim is interactive speed; a live-preview feature would need a smaller model, and that decision would be revisited.
+</details>
+
+<details>
+<summary><strong>Why is type macro-F1 only 0.371?</strong></summary>
+
+Mostly label noise. In a hand read of confident errors that all three seeds make, 62% were ordinary bug reports carrying a discussion, documentation or enhancement label, which seems to record a later maintainer decision rather than the text. Bug recall is 0.966; the small classes are where the noise lives. So I kept type as report-only and moved effort to area.
+</details>
+
+<details>
+<summary><strong>How can a Kaggle result be trusted if Kaggle can't log to your MLflow?</strong></summary>
+
+The notebook writes a run record with the commit, dirty flag, dataset md5 and full predictions. Locally, a replay checks the hash, refuses a dirty tree unless an override reason is given, **recomputes the metrics from the predictions**, and only then logs to MLflow. Every number in `results.md` is the recomputed one.
+</details>
+
+<details>
+<summary><strong>Why keep the last epoch in the final run instead of the best?</strong></summary>
+
+"Best" needs a held-out set to judge it. The final model trained on all pre-2025 data, so the only held-out set left was the test period, and choosing an epoch on it would leak. The number of epochs (5) was fixed in advance from the search, and the last epoch is kept. The price is some overconfidence (see calibration), which temperature scaling fixes.
+</details>
+
+<details>
+<summary><strong>What does int8 quantization actually do, and what went wrong?</strong></summary>
+
+Weights are stored as 8-bit integers with a scale, and activations are quantized on the fly (dynamic quantization). The file is 4× smaller and about 1.6× faster. The first attempt, with one scale per matrix and full 8-bit range, collapsed (area macro-F1 0.054). Per-channel scales and reduce_range (7-bit, to avoid accumulator saturation on CPUs without VNNI) fixed the aggregate, but area decisions are identical to fp32 for only 64% of 300 issues.
+</details>
