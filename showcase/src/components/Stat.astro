@@ -1,0 +1,29 @@
+---
+interface Props {
+  value: string;
+  label: string;
+  note?: string;           // split, n, caveat
+  from?: string;           // baseline or "before" value, shown struck
+  tone?: "good" | "bad" | "neutral";
+}
+const { value, label, note, from, tone = "neutral" } = Astro.props;
+---
+<div class={`stat stat-${tone}`}>
+  <div class="stat-label">{label}</div>
+  <div class="stat-value">
+    {from && <span class="stat-from">{from}<span aria-hidden="true"> → </span><span class="visually-hidden"> to </span></span>}
+    <span>{value}</span>
+  </div>
+  {note && <div class="stat-note">{note}</div>}
+</div>
+
+<style>
+  .stat { background: var(--surface); border: 1px solid var(--rule); border-radius: var(--radius); padding: 0.85rem 1rem 0.9rem; box-shadow: var(--shadow); position: relative; overflow: hidden; }
+  .stat::after { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; background: var(--rule-strong); }
+  .stat-good::after { background: var(--good); }
+  .stat-bad::after { background: var(--bad); }
+  .stat-label { font-size: 0.8rem; color: var(--ink-2); line-height: 1.35; }
+  .stat-value { font-family: var(--font-display); font-size: 1.9rem; font-weight: 600; line-height: 1.15; margin-top: 0.25rem; font-variation-settings: "opsz" 144; letter-spacing: -0.01em; }
+  .stat-from { font-size: 1.1rem; color: var(--muted); font-weight: 400; }
+  .stat-note { font-size: 0.74rem; color: var(--muted); margin-top: 0.35rem; line-height: 1.4; font-family: var(--font-mono); }
+</style>

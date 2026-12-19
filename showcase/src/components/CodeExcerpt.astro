@@ -1,0 +1,62 @@
+---
+// Shows a real excerpt of the repository's code, read at build time so it never drifts.
+// Pick a Python function/class by `symbol`, or a line range with `start`/`end`.
+import { Code } from "astro:components";
+import fs from "node:fs";
+import path from "node:path";
+import { extractSymbol, REPO_ROOT } from "../lib/code";
+
+interface Props {
+  file: string;                 // path relative to the repository root
+  symbol?: string;              // e.g. "train_one_epoch" or "Trainer.fit"
+  start?: number;               // 1-based, inclusive
+  end?: number;
+  lang?: string;
+  title?: string;
+  notes?: { at: string; text: string }[]; // "at" is a short code fragment the note refers to
+  maxLines?: number;
+}
+const { file, symbol, start, end, lang = file.endsWith(".py") ? "python" : file.endsWith(".yaml") ? "yaml" : "text", title, notes = [], maxLines = 90 } = Astro.props;
+const full = fs.readFileSync(path.join(REPO_ROOT, file), "utf-8").replace(/\r\n/g, "\n");
+const lines = full.split("\n");
+let from = 1, to = lines.length;
+if (symbol) {
+  const r = extractSymbol(lines, symbol);
+  if (!r) throw new Error(`CodeExcerpt: symbol "${symbol}" not found in ${file}`);
+  [from, to] = r;
+} else if (start) {
+  from = start; to = end ?? Math.min(lines.length, start + 40);
+}
+let snippet = lines.slice(from - 1, to);
+let truncated = false;
+if (snippet.length > maxLines) { snippet = snippet.slice(0, maxLines); truncated = true; to = from + maxLines - 1; }
+const code = snippet.join("\n") + (truncated ? "\n# … (truncated; see the file for the rest)" : "");
+---
+<figure class="excerpt">
+  <figcaption>
+    <span class="file"><svg width="13" height="13" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 1.5h5l3.5 3.5v9.5h-8.5z M9 1.5V5h3.5" fill="none" stroke="currentColor" stroke-width="1.3"/></svg>{file}</span>
+    <span class="lines mono">L{from}–{to}</span>
+    {title && <span class="title">{title}</span>}
+  </figcaption>
+  <Code code={code} lang={lang as any} themes={{ light: "github-light", dark: "github-dark-dimmed" }} />
+  {notes.length > 0 && (
+    <ol class="notes">
+      {notes.map((n) => (
+        <li><code>{n.at}</code> <span set:html={n.text} /></li>
+      ))}
+    </ol>
+  )}
+</figure>
+
+<style>
+  .excerpt { margin: 0 0 1.5rem; }
+  figcaption { display: flex; flex-wrap: wrap; gap: 0.3rem 0.8rem; align-items: center; font-size: 0.76rem; color: var(--ink-2); background: var(--surface-2); border: 1px solid var(--rule); border-bottom: 0; border-radius: var(--radius) var(--radius) 0 0; padding: 0.45rem 0.8rem; }
+  .file { display: inline-flex; gap: 0.35rem; align-items: center; font-family: var(--font-mono); }
+  .lines { color: var(--muted); }
+  .title { margin-left: auto; font-style: italic; }
+  .excerpt :global(pre) { border-radius: 0 0 var(--radius) var(--radius); margin: 0; max-height: 34rem; }
+  .notes { margin: 0; padding: 0.7rem 1rem 0.7rem 2.2rem; font-size: 0.86rem; background: var(--surface); border: 1px solid var(--rule); border-top: 0; border-radius: 0 0 var(--radius) var(--radius); }
+  .excerpt:has(.notes) :global(pre) { border-radius: 0; }
+  .notes li { margin: 0.3rem 0; }
+  .notes li::marker { font-family: var(--font-mono); color: var(--accent); }
+</style>

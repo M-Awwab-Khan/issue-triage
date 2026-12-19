@@ -1,0 +1,74 @@
+{
+ "dvc_outs": {
+  "data/raw/issues.parquet": "85e5d396ae9a25fd5e6a7c057b479937",
+  "data/processed/issues.parquet": "fb077d8721b1db4a1952a95969b7414f",
+  "data/processed/report.json": "febaa0393a51059d467384cd06fd2713",
+  "data/raw/comments.parquet": "3b22dfe8a7c7e0d00c3b067cba7acb09"
+ },
+ "files": {
+  "eda": {
+   "source": "data/interim/eda_summary.json",
+   "sha256": "68a2c58ef9d7646328e847597ceacc2f291414e31bf5c8e7719e32f651231676"
+  },
+  "calibration": {
+   "source": "data/interim/calibration/report.json",
+   "sha256": "c75ae7d0f77b012d51521c07683890abfe74fbf24d53ee27689da9a3cd2a0ca5"
+  },
+  "onnx": {
+   "source": "data/interim/onnx/report.json",
+   "sha256": "60e063baacdb0c3adc8e8777b315f030ee823110eb9a0d21fab2cdff5893edc6"
+  },
+  "d1_cpu": {
+   "source": "data/interim/d1_cpu/report.json",
+   "sha256": "3722a913ef050accc054c1a7a5a9c9a049b7d0f2816d11902c09d6306203ba83"
+  },
+  "error_analysis": {
+   "source": "data/interim/error_analysis/report.json",
+   "sha256": "54332ae3cd8e0a5736f33264ba9825973d56297ede7688feda591aa47e495082"
+  },
+  "final_test_area": {
+   "source": "data/interim/final_test_area.json",
+   "sha256": "3dc75cc907c1041d649d6b4e5e72c686a3775135b6810fe224e15987ac7a6863"
+  },
+  "final_test_type": {
+   "source": "data/interim/final_test_type.json",
+   "sha256": "07033485c0b62105b34d8a59f91ee9860c54479cde1ed9078999c355bfd16d04"
+  },
+  "tuning_area": {
+   "source": "data/interim/tuning_area.json",
+   "sha256": "f6068e0a635b26cfe7184e1c1917a529aa7578f76935d4e68fc111184c654db6"
+  },
+  "tuning_type": {
+   "source": "data/interim/tuning_type.json",
+   "sha256": "7761d2388bbc8c4274fb05c65ed8272a3cdc36b32b4f1af0e655a904ab5af0b6"
+  },
+  "dedup_baselines": {
+   "source": "data/interim/dedup/baselines.json",
+   "sha256": "dc92537942c68aa08f67616af85f8c5346ff3e6488436ec755cbb4ca1cd36146"
+  },
+  "dedup_dense": {
+   "source": "data/interim/dedup/dense.json",
+   "sha256": "b239fcd473bfce8d3ddc383dc9681698a8e4a4c42dd70f3c439407d542fe734f"
+  },
+  "dedup_dense_bge_base": {
+   "source": "data/interim/dedup/dense_bge-base.json",
+   "sha256": "c5afd7b9a0e54a30bfa6c6ee9763340abf6f2793e9faab6b70c3ef22f131734f"
+  },
+  "dedup_finetuned": {
+   "source": "data/interim/dedup/dense_minilm-ft-s42_minilm-ft-s43_minilm-ft-s44.json",
+   "sha256": "924fc16ceeda3ae6525b4b5bd5a6a0cfc29e2a2d465da4c7759d925c0a6b8282"
+  },
+  "dedup_rerank": {
+   "source": "data/interim/dedup/rerank.json",
+   "sha256": "81ef19d70a80170e3e3d2ae0d1ea409dfc7bd23c037d6ce005c9766dd78c44b3"
+  },
+  "dedup_ann": {
+   "source": "data/interim/dedup/ann_minilm.json",
+   "sha256": "041d23617befcc921a8e1e63edacd9bfa121b4abda56b8164f78cc6c67654694"
+  },
+  "dedup_encode_latency": {
+   "source": "data/interim/dedup/encode_latency.json",
+   "sha256": "5a67f5451b7652b4a43582ec2573f028609139eb30dbeb31c69b512871910583"
+  }
+ }
+}

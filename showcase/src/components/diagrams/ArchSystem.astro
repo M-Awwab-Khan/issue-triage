@@ -1,0 +1,131 @@
+---
+// Target architecture (PLAN.md §4) with each block marked built / partly built / planned.
+// Click or focus a block to read what it is and how far it got.
+type S = "built" | "partial" | "planned";
+type B = { id: string; x: number; y: number; w: number; h: number; label: string; sub?: string; s: S; info: string };
+const B: B[] = [
+  { id: "gh", x: 20, y: 16, w: 300, h: 54, label: "GitHub · godotengine/godot", sub: "shadow mode: read-only", s: "built",
+    info: "The target repository. The project only reads it: authenticated GraphQL queries for issues, timelines (label events) and comment threads. It never comments, labels or opens PRs there (AGENTS.md hard rule)." },
+  { id: "ghtest", x: 640, y: 16, w: 300, h: 54, label: "GitHub · own test repo", sub: "active mode: labels + comments", s: "planned",
+    info: "A repository Awwab owns, where the system is allowed to write labels and comments so the full loop can be demonstrated. Phase 6." },
+  { id: "ingest", x: 20, y: 104, w: 420, h: 60, label: "Ingest", sub: "GraphQL client · backoff on 403/429 · incremental by updated_at → Postgres raw JSONB", s: "built",
+    info: "Built in Phase 0 as a batch sync (src/triage/ingest/): GitHubClient with retry delays from the rate-limit headers, sync_repo with an updated_at watermark, full timelines, raw payloads in Postgres. Webhooks and a live worker come in Phase 6." },
+  { id: "queue", x: 470, y: 104, w: 200, h: 60, label: "Redis queue", sub: "webhook only enqueues", s: "planned",
+    info: "Planned for Phase 6: the webhook handler verifies the signature and enqueues; workers do the slow work. The 868 ms CPU classification is why triage is asynchronous." },
+  { id: "worker", x: 20, y: 196, w: 920, h: 176, label: "Triage worker", sub: "", s: "partial",
+    info: "The worker that runs all five tasks on a new issue. Each model below was built and measured in Phases 2–3; the worker that wires them together is Phase 6." },
+  { id: "cls", x: 40, y: 236, w: 168, h: 116, label: "Classify", sub: "ModernBERT multi-head · int8 ONNX · area, type, flags", s: "built",
+    info: "Phase 2. One shared ModernBERT-base encoder, three heads. Area macro-F1 0.670 on the 2025+ test period vs 0.635 for the TF-IDF baseline. int8 ONNX, p95 868 ms at 4 CPU threads. Registered in MLflow as issue-triage-modernbert v1 (alias candidate)." },
+  { id: "ner", x: 222, y: 236, w: 168, h: 116, label: "Extract", sub: "widened rules · 6 entity types", s: "built",
+    info: "Phase 3. VERSION, OS, RENDERER, GPU, ERROR_MESSAGE, COMPONENT. The widened rule extractor scored exact micro-F1 0.829 on a fresh, model-labelled test set; a ModernBERT tagger trained on its labels did not beat it (0.776)." },
+  { id: "dup", x: 404, y: 236, w: 168, h: 116, label: "Duplicates", sub: "fine-tuned MiniLM · exact or pgvector · over earlier issues", s: "built",
+    info: "Phase 3. Contrastively fine-tuned all-MiniLM-L6-v2 embeds each issue; search over all earlier issues. MRR 0.496 vs 0.416 zero-shot and 0.299 BM25 on 700 test queries. Cross-encoder rerank was tested and dropped." },
+  { id: "sum", x: 586, y: 236, w: 168, h: 116, label: "Summarize", sub: "Qwen4 35B-A3B · JSON schema · cited", s: "built",
+    info: "Phase 3. Scrubbed thread between delimiters, strict JSON (problem, findings with cited comment numbers, status, next step). Owner-rated faithfulness 4.63/5 (n = 30); 1.2% of findings unsupported. Advisory only: injection still worked 5 of 20 times." },
+  { id: "rag", x: 768, y: 236, w: 152, h: 116, label: "Draft answer", sub: "RAG + LangGraph agent", s: "planned",
+    info: "Phase 4. Hybrid retrieval (Postgres full-text + vectors, RRF) over the docs and resolved issues, citations required, abstain on low confidence; tools also exposed over MCP." },
+  { id: "pg", x: 20, y: 404, w: 920, h: 54, label: "Postgres + pgvector", sub: "issues · predictions · embeddings · feedback · delayed labels · model and prompt versions", s: "partial",
+    info: "Postgres holds the raw issues today (Docker Compose, bound to localhost). pgvector was used in Phase 3 to check approximate (HNSW) search against exact search. The predictions, feedback and delayed-label tables arrive with serving and monitoring." },
+  { id: "api", x: 20, y: 490, w: 290, h: 54, label: "FastAPI", sub: "/triage · /agent (SSE) · /health · /metrics", s: "planned",
+    info: "Phase 6: REST plus Server-Sent Events for streaming agent output; rate and size limits on public endpoints." },
+  { id: "mcp", x: 335, y: 490, w: 290, h: 54, label: "MCP server", sub: "same read-only tools", s: "planned",
+    info: "Phase 4: search_docs, search_issues, find_duplicates, predict_labels, extract_fields as MCP tools, tested from a real client." },
+  { id: "fb", x: 650, y: 490, w: 290, h: 54, label: "Feedback UI", sub: "approve / correct / flag", s: "planned",
+    info: "Phase 8: corrections are stored with who and when and become training and evaluation data." },
+  { id: "obs", x: 20, y: 576, w: 620, h: 54, label: "Observability", sub: "OpenTelemetry → Tempo · Prometheus · Loki · Grafana · Langfuse", s: "planned",
+    info: "Phase 7: one trace from webhook to LLM call with cost attached; dashboards; alerts on latency, errors, cost, ingest lag and live macro-F1. Phase 8 adds drift, anomaly detection and retraining." },
+  { id: "off", x: 665, y: 576, w: 275, h: 54, label: "Offline", sub: "DVC · MLflow · Kaggle GPUs · results.md", s: "built",
+    info: "Built and used in every phase: DVC versions the datasets (local remote + Cloudflare R2 for the cleaned layer), MLflow tracks every run with its git commit and data hash, Kaggle T4s train, and run records are replayed into the local MLflow." },
+];
+const arrows: [number, number, number, number][] = [
+  [170, 70, 170, 104], [440, 134, 470, 134], [570, 164, 570, 196], [480, 372, 480, 404], [165, 458, 165, 490], [480, 458, 480, 490], [795, 458, 795, 490], [790, 196, 790, 70],
+];
+---
+<figure class="arch full" aria-label="Target system architecture">
+  <div class="arch-legend">
+    <span><i class="lg built"></i>built &amp; measured</span>
+    <span><i class="lg partial"></i>partly built</span>
+    <span><i class="lg planned"></i>planned (Phases 4–8)</span>
+    <span class="muted">Click a block for details</span>
+  </div>
+  <div class="arch-wrap">
+    <svg viewBox="0 0 960 646" role="group" aria-label="Architecture blocks">
+      <defs>
+        <marker id="ah" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+          <path d="M0,0 L10,5 L0,10 z" fill="var(--ink-2)" />
+        </marker>
+      </defs>
+      {arrows.map(([x1, y1, x2, y2]) => <line x1={x1} y1={y1} x2={x2} y2={y2} stroke="var(--ink-2)" stroke-width="1.4" marker-end="url(#ah)" />)}
+      {B.map((b) => (
+        <g class={`blk ${b.s} ${b.id === "worker" ? "container" : ""}`} data-id={b.id} tabindex="0" role="button" aria-label={`${b.label}: ${b.s}`}>
+          <rect x={b.x} y={b.y} width={b.w} height={b.h} rx="9" />
+          <circle cx={b.x + 14} cy={b.y + 17} r="4.5" class="dot" />
+          <text x={b.x + 26} y={b.y + 22} class="lbl">{b.label}</text>
+          {b.sub && b.id !== "worker" && (
+            b.w < 200
+              ? b.sub.split(" · ").map((line, i) => <text x={b.x + 12} y={b.y + 44 + i * 16} class="sub">{line}</text>)
+              : <text x={b.x + 12} y={b.y + 42} class="sub">{b.sub}</text>
+          )}
+        </g>
+      ))}
+    </svg>
+  </div>
+  <div class="arch-info" aria-live="polite">
+    <div class="ai-k">Block</div>
+    <div class="ai-t">Triage worker</div>
+    <p class="ai-p">Select a block to see what it does and how far it got. Solid blocks with a green dot exist and were measured; dashed blocks are the plan for Phases 4–8.</p>
+  </div>
+  <script type="application/json" id="arch-data" set:html={JSON.stringify(Object.fromEntries(B.map((b) => [b.id, { label: b.label, s: b.s, info: b.info }])))} />
+</figure>
+
+<script>
+  const data = JSON.parse(document.getElementById("arch-data")!.textContent!);
+  const box = document.querySelector(".arch-info")!;
+  const S: Record<string, string> = { built: "Built & measured", partial: "Partly built", planned: "Planned" };
+  function show(id: string) {
+    const d = data[id]; if (!d) return;
+    box.querySelector(".ai-k")!.textContent = S[d.s];
+    box.querySelector(".ai-t")!.textContent = d.label;
+    box.querySelector(".ai-p")!.textContent = d.info;
+    box.className = `arch-info ${d.s}`;
+    document.querySelectorAll(".blk").forEach((g) => g.classList.toggle("sel", (g as HTMLElement).dataset.id === id));
+  }
+  document.querySelectorAll<SVGGElement>(".blk").forEach((g) => {
+    const id = g.dataset.id!;
+    g.addEventListener("click", (e) => { e.stopPropagation(); show(id); });
+    g.addEventListener("focus", () => show(id));
+    g.addEventListener("keydown", (e) => { if ((e as KeyboardEvent).key === "Enter") show(id); });
+  });
+</script>
+
+<style>
+  .arch { margin: 1rem 0 2rem; max-width: 64rem; }
+  .arch-legend { display: flex; flex-wrap: wrap; gap: 0.4rem 1.2rem; font-size: 0.78rem; color: var(--ink-2); margin-bottom: 0.6rem; }
+  .arch-legend span { display: inline-flex; align-items: center; gap: 0.4rem; }
+  .lg { width: 18px; height: 12px; border-radius: 3px; display: inline-block; border: 1.5px solid var(--ink); background: var(--surface); }
+  .lg.partial { border-color: var(--warn); }
+  .lg.planned { border-style: dashed; border-color: var(--muted); background: transparent; }
+  .arch-wrap { overflow-x: auto; background: var(--surface); border: 1px solid var(--rule); border-radius: var(--radius); padding: 0.6rem; box-shadow: var(--shadow); }
+  .arch-wrap svg { min-width: 680px; width: 100%; height: auto; display: block; font-family: var(--font-body); }
+  .blk { cursor: pointer; outline: none; }
+  .blk rect { fill: var(--surface-2); stroke: var(--ink); stroke-width: 1.5; transition: fill 0.15s; }
+  .blk.partial rect { stroke: var(--warn); }
+  .blk.planned rect { fill: transparent; stroke: var(--muted); stroke-dasharray: 5 4; }
+  .blk.container rect { fill: transparent; }
+  .blk:hover rect, .blk:focus-visible rect { fill: var(--accent-soft); }
+  .blk.container:hover rect { fill: transparent; }
+  .blk.sel rect { stroke: var(--accent); stroke-width: 2.5; }
+  .dot { fill: var(--good); }
+  .partial .dot { fill: var(--warn); }
+  .planned .dot { fill: none; stroke: var(--muted); stroke-width: 1.5; }
+  .lbl { font-size: 14px; font-weight: 600; fill: var(--ink); }
+  .planned .lbl { fill: var(--ink-2); }
+  .sub { font-size: 11px; fill: var(--ink-2); font-family: var(--font-mono); }
+  .arch-info { margin-top: 0.8rem; background: var(--surface); border: 1px solid var(--rule); border-left: 3px solid var(--ink-2); border-radius: 0 var(--radius) var(--radius) 0; padding: 0.7rem 1rem; min-height: 6.5rem; }
+  .arch-info.built { border-left-color: var(--good); }
+  .arch-info.partial { border-left-color: var(--warn); }
+  .arch-info.planned { border-left-color: var(--muted); }
+  .ai-k { font-family: var(--font-mono); font-size: 0.68rem; text-transform: uppercase; letter-spacing: 0.1em; color: var(--muted); }
+  .ai-t { font-family: var(--font-display); font-size: 1.1rem; font-weight: 600; }
+  .ai-p { margin: 0.2rem 0 0; font-size: 0.92rem; color: var(--ink-2); }
+</style>

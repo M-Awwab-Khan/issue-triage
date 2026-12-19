@@ -1,0 +1,138 @@
+---
+layout: ../layouts/Chapter.astro
+title: Architecture
+eyebrow: "01 · System design"
+lede: "What the finished system looks like, which parts exist today, and the offline research pipeline that produced every number on this site."
+wide: true
+tldr:
+  - "<strong>Two loops.</strong> An <em>online</em> loop (ingest → triage worker → store → API) that is mostly planned, and an <em>offline</em> loop (data → train → evaluate → record) that is built and was used for every phase."
+  - "<strong>Every model in the triage worker exists and was measured</strong>: classifier (Phase 2), extractor, duplicate retriever and summarizer (Phase 3). Wiring them into a live service is Phase 6."
+  - "<strong>Shadow mode by design:</strong> the system reads <code>godotengine/godot</code> and stores predictions; maintainers label issues days later, which gives free delayed ground truth for live monitoring."
+  - "<strong>Reproducibility chain:</strong> git commit + DVC dataset hash + MLflow run ID for every number. GPU runs happen on Kaggle and are replayed into the local MLflow from a run record."
+---
+import ArchSystem from "../components/diagrams/ArchSystem.astro";
+import Flow from "../components/diagrams/Flow.astro";
+import Callout from "../components/Callout.astro";
+import CodeExcerpt from "../components/CodeExcerpt.astro";
+
+## The target system
+
+The diagram is the architecture from `docs/PLAN.md` §4, coloured by how far each block has got.
+Click a block to see what it is and the number it was measured at.
+
+<ArchSystem />
+
+<Callout kind="why" title="Why asynchronous, queue-based triage?">
+Triage doesn't need an answer within a page load. On the test period godot gets about 15 new issues a day (10,727 in 24 months).
+The classifier takes about 0.9 s per issue on 4 CPU threads, so one worker is idle almost all the time.
+A queue lets the webhook return immediately and keeps slow work (LLM summaries) off the request path.
+This is also why the CPU latency budget was relaxed from 100 ms to 1,000 ms after measurement. The <a href="/phase-2-deep-learning/">Phase 2 page</a> covers that decision and why it is not a claim of interactive speed.
+</Callout>
+
+### Two modes
+
+<div class="grid-2">
+  <div class="card">
+    <h4>Shadow mode · godotengine/godot</h4>
+    <p class="small">Reads public issues through the API, predicts, and stores predictions. It has <strong>no write tools at all</strong>, so in shadow mode the agent cannot label or comment even if a prompt injection told it to. Maintainers label issues later (90%+ of bug labels within 3 days, from the Phase 0 latency analysis), so every prediction eventually gets real ground truth. That is how live accuracy, drift and retraining become measurable (Phase 8).</p>
+  </div>
+  <div class="card">
+    <h4>Active mode · a test repo Awwab owns</h4>
+    <p class="small">The only place the system may write: labels and comments, so the full loop can be demonstrated end to end without touching someone else's project. Least-privilege GitHub App: read-only on the target, write only on the test repo (Phase 6).</p>
+  </div>
+</div>
+
+## The offline loop that produced every number
+
+This is the part that exists today. It goes from the GitHub API to a line in `results.md`, and each arrow leaves a hash or ID behind so the number can be traced back.
+
+<Flow label="Offline research pipeline" steps={[
+  { kind: "source", title: "GitHub GraphQL", body: "Issues, full timelines (who added which label, when), duplicate events; authenticated, backoff on 403/429 using reset headers.", code: "triage.ingest.github" },
+  { kind: "store", title: "Postgres raw (JSONB)", body: "Incremental sync by updated_at watermark. Private, bound to localhost in Docker Compose.", code: "triage.ingest.sync" },
+  { kind: "process", title: "export_raw → Parquet", body: "DVC stage 1. Raw layer contains usernames and emails, so it never leaves the laptop.", code: "dvc stage export_raw" },
+  { kind: "process", title: "clean", body: "Drop PRs and bots, ground-truth rule (human label at 3 days), label mapping v1, hashed authors, Pandera schemas on every load.", code: "dvc stage clean" },
+  { kind: "store", title: "Cleaned Parquet (DVC)", body: "Versioned by md5 in dvc.lock; pushed to a private Cloudflare R2 bucket so Kaggle can pull it.", code: "fb077d87… (md5)" },
+  { kind: "model", title: "Train", body: "Baselines on the laptop CPU; transformers on Kaggle T4 GPUs (no GPU locally).", code: "triage train / notebooks" },
+  { kind: "record", title: "Run record + predictions", body: "Kaggle can't reach the local MLflow, so the notebook writes a JSON record (commit, dataset md5, params, metrics) plus predictions as Parquet.", code: "triage.nn.record" },
+  { kind: "process", title: "Replay → MLflow", body: "Checks dataset md5 and clean git tree, recomputes metrics locally from predictions, logs the run with tags.", code: "triage replay" },
+  { kind: "record", title: "results.md", body: "One entry per result: number, split, n, dataset hash, commit, MLflow run ID, limits. Nothing is quoted anywhere else unless it is here.", code: "docs/results.md" },
+]} />
+
+<Callout kind="interview" title="“How do you know a number is reproducible?”">
+Every result entry names three things: the <strong>git commit</strong> the code ran at, the <strong>DVC md5</strong> of the dataset (raw <code>85e5d396…</code>, cleaned <code>fb077d87…</code>), and the <strong>MLflow run ID</strong> holding params, metrics and artifacts.
+Kaggle notebooks never report numbers directly. They write a run record that a local script replays. The replay refuses a dirty tree or a dataset hash mismatch, and it recomputes every metric from the saved predictions with the project's own evaluation code.
+A notebook's printout is never trusted by itself.
+</Callout>
+
+The replay entry point, as it is in the repo:
+
+<CodeExcerpt file="src/triage/train/replay.py" symbol="replay" maxLines={60} title="replaying a Kaggle run record into MLflow" />
+
+### Data versioning
+
+`dvc.yaml` defines three stages. `dvc repro` rebuilds whatever is out of date, and `dvc.lock` pins the md5 of every output, which is the hash quoted in results.md.
+
+<CodeExcerpt file="dvc.yaml" start={1} end={36} lang="yaml" title="the dataset pipeline" />
+
+## Stack, and what each piece is for
+
+<div class="table-wrap">
+<table>
+<thead><tr><th>Concern</th><th>Choice</th><th>Status</th><th>Why this one</th></tr></thead>
+<tbody>
+<tr><td>Language / env</td><td>Python 3.12, <code>uv</code> lockfile</td><td>in use</td><td>Fast, reproducible environments; lockfile committed.</td></tr>
+<tr><td>Data</td><td>GitHub GraphQL + timeline events → Postgres JSONB → Parquet</td><td>in use</td><td>The timeline API is the only way to know <em>who</em> applied a label (bot vs human).</td></tr>
+<tr><td>Data versioning</td><td>DVC; local remote + Cloudflare R2 (cleaned layer only)</td><td>in use</td><td>R2 is S3-compatible with no egress fees for notebook downloads; the raw layer (usernames, emails) is never uploaded.</td></tr>
+<tr><td>Validation</td><td>Pandera</td><td>in use</td><td>Schema checks on every load; a broken export fails loudly.</td></tr>
+<tr><td>Classical ML</td><td>scikit-learn, LightGBM</td><td>in use</td><td>Honest baselines (Phase 1).</td></tr>
+<tr><td>Deep learning</td><td>PyTorch (own loop), Transformers, PEFT, sentence-transformers</td><td>in use</td><td>ModernBERT multi-head, LoRA, contrastive fine-tune, token classifier.</td></tr>
+<tr><td>GPU</td><td>Kaggle T4 (free quota)</td><td>in use</td><td>The laptop has no GPU; runs are replayed locally.</td></tr>
+<tr><td>Tracking</td><td>MLflow 3.18.1 (SQLite, Docker Compose, localhost)</td><td>in use</td><td>Runs + model registry; moves to Postgres at deployment.</td></tr>
+<tr><td>Serving format</td><td>ONNX Runtime, dynamic int8</td><td>in use</td><td>4× smaller (151 MB vs 597 MB), about 1.6× faster on CPU.</td></tr>
+<tr><td>Vector search</td><td>pgvector (HNSW)</td><td>checked</td><td>Approximate search lost at most 0.003 recall@10 vs exact.</td></tr>
+<tr><td>LLM</td><td>Qwen4 35B-A3B via wiro.ai</td><td>in use</td><td>Cheap ($0.06 / $0.36 per M tokens); usernames scrubbed before anything is sent.</td></tr>
+<tr><td>Agent, MCP, API</td><td>LangGraph, FastMCP, FastAPI + SSE</td><td>planned</td><td>Phase 4 and 6.</td></tr>
+<tr><td>Queue</td><td>Redis + arq/RQ</td><td>planned</td><td>Phase 6.</td></tr>
+<tr><td>Observability</td><td>OpenTelemetry, Prometheus, Grafana, Tempo/Jaeger, Loki, Langfuse</td><td>planned</td><td>Phase 7.</td></tr>
+<tr><td>Drift / anomalies</td><td>Evidently; STL residual z-scores, Isolation Forest</td><td>planned</td><td>Phase 8.</td></tr>
+<tr><td>Quality gates</td><td>ruff, mypy, pytest (40+ test modules)</td><td>in use</td><td>Every PR passes lint, types and tests.</td></tr>
+</tbody>
+</table>
+</div>
+
+## Repository map
+
+<div class="grid-2">
+<div class="card">
+<h4>src/triage/ — the library</h4>
+
+- `ingest/`: GitHub client, incremental sync, label-actor (bot) checks
+- `data/`: cleaning, label mapping, Pandera schemas
+- `features/`: text normalisation, simple features
+- `train/`: time splits, baselines, MLflow tracking, run-record replay
+- `models/`: baselines, fitted models, registry
+- `nn/`: own PyTorch loop, multi-head model, LoRA, d1 arm, ONNX export, thresholds
+- `eval/`: metrics, bootstrap intervals, calibration, multi-label metrics
+- `dedup/`: pairs, as-of retrieval, embeddings, fine-tune, rerank, evaluation
+- `ner/`: silver rules, gold set, token classifier, evaluation
+- `threads/`: comment fetch, scrubber, summarizer, judge
+
+</div>
+<div class="card">
+<h4>Around it</h4>
+
+- `scripts/phase0…3/`: one script per measurement, each named in its results entry
+- `notebooks/`: EDA, error analysis, and the Kaggle training notebooks
+- `configs/`: label mapping, experiment YAMLs, NER class list and Label Studio config
+- `tests/`: unit tests for every module (splits contract, metrics, scrubber, …)
+- `deploy/`: Docker Compose (Postgres + pgvector, MLflow)
+- `docs/`: PLAN, results, decisions, model card, annotation guide
+- `data/`: **private**, gitignored, DVC-tracked
+- `showcase/`: this site
+
+</div>
+</div>
+
+<Callout kind="caveat">
+The online half of the diagram is a design, not a running system. Nothing on this site claims live traffic, live accuracy, dashboards or alerts yet. Those are Phases 6–8 on the <a href="/roadmap/">roadmap</a>.
+</Callout>

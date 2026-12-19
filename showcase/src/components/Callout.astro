@@ -1,0 +1,46 @@
+---
+type Kind = "why" | "interview" | "caveat" | "definition" | "honest" | "note" | "takeaway";
+interface Props { kind?: Kind; title?: string }
+const { kind = "note", title } = Astro.props;
+const LABELS: Record<Kind, string> = {
+  why: "Why this way",
+  interview: "Interview angle",
+  caveat: "Limit / caveat",
+  definition: "Definition",
+  honest: "Honest result",
+  note: "Note",
+  takeaway: "Takeaway",
+};
+const ICONS: Record<Kind, string> = {
+  why: "M12 3a6 6 0 0 0-3.5 10.9V16h7v-2.1A6 6 0 0 0 12 3ZM9.5 19h5M10.5 21.5h3",
+  interview: "M4 5h16v10H9l-5 4V5Z",
+  caveat: "M12 3 2.5 20h19L12 3Zm0 6v5m0 3v.5",
+  definition: "M5 4h10l4 4v12H5V4Zm10 0v4h4M8 12h8M8 16h6",
+  honest: "M5 12.5 10 17l9-10",
+  note: "M12 8v.5M12 11v6M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Z",
+  takeaway: "M4 12h13m-5-6 6 6-6 6",
+};
+---
+<aside class={`callout callout-${kind}`}>
+  <div class="callout-head">
+    <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path d={ICONS[kind]} fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" /></svg>
+    <span class="callout-label">{LABELS[kind]}</span>
+    {title && <span class="callout-title">{title}</span>}
+  </div>
+  <div class="callout-body"><slot /></div>
+</aside>
+
+<style>
+  .callout { --c: var(--ink-2); --bg: var(--surface); margin: 0 0 1.4rem; border: 1px solid var(--rule); border-left: 3px solid var(--c); background: var(--bg); border-radius: 0 var(--radius) var(--radius) 0; padding: 0.8rem 1.05rem 0.85rem; }
+  .callout-why { --c: var(--info); --bg: color-mix(in srgb, var(--info-soft) 55%, var(--surface)); }
+  .callout-interview { --c: var(--accent); --bg: color-mix(in srgb, var(--accent-soft) 50%, var(--surface)); }
+  .callout-caveat { --c: var(--warn); --bg: color-mix(in srgb, var(--warn-soft) 55%, var(--surface)); }
+  .callout-definition { --c: var(--ink-2); }
+  .callout-honest { --c: var(--bad); --bg: color-mix(in srgb, var(--bad-soft) 45%, var(--surface)); }
+  .callout-takeaway { --c: var(--good); --bg: color-mix(in srgb, var(--good-soft) 50%, var(--surface)); }
+  .callout-head { display: flex; align-items: center; gap: 0.45rem; color: var(--c); margin-bottom: 0.3rem; flex-wrap: wrap; }
+  .callout-label { font-family: var(--font-mono); font-size: 0.7rem; letter-spacing: 0.1em; text-transform: uppercase; font-weight: 500; }
+  .callout-title { font-family: var(--font-display); font-size: 1.02rem; color: var(--ink); font-weight: 560; }
+  .callout-body { font-size: 0.95rem; }
+  .callout-body :global(> :last-child) { margin-bottom: 0; }
+</style>

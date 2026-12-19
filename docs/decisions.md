@@ -11,6 +11,12 @@ Format:
 - Consequences:
 ```
 
+## 2026-12-19 · A static showcase site in `showcase/` explains Phases 0–3
+- Decision: add an Astro + MDX static site under `showcase/` that walks through the architecture, each phase, the methods (with formulas and code excerpts), the pre-registered rules and their outcomes, the decision log and the results ledger, plus interview preparation. It is for Awwab's own understanding and for presenting the project. It is not part of the triage system and adds no result.
+- Data rules: numbers are copied from results.md and decisions.md and checked by `scripts/showcase/check_numbers.py`; charts read aggregate reports exported from `data/interim/` by `scripts/showcase/export_aggregates.py`, which refuses personal-data keys, e-mails, @mentions and free text (`tests/test_showcase_data.py`); no raw issue text, titles or usernames; code excerpts are read from `src/` at build time.
+- Alternatives considered: a single published HTML page (easier to share, harder to extend and review); a docs framework such as MkDocs (less control over charts and diagrams); keeping the explanations only in the markdown files (no visuals).
+- Consequences: the site must be rebuilt when results.md changes; deploying it publicly would publish the code excerpts it shows (owner's call, not decided here).
+
 ## 2026-12-19 · Phase 3 closed
 - Decision: Phase 3 is closed by its "Done when" criteria (results.md, "Phase 3 CLOSED"). Work moves to Phase 4.
 - Why: all three components have a baseline, a metric table and a stated limit; the duplicate and NER numbers are on test sets not used for any choice; the summary judge's agreement with the owner is measured.

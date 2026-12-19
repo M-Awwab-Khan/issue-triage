@@ -1,0 +1,29 @@
+---
+// A responsive left-to-right (wrapping) flow of steps; each step has a kind that sets its marker.
+type Step = { title: string; body: string; kind?: "source" | "store" | "process" | "model" | "record"; code?: string };
+interface Props { steps: Step[]; label: string }
+const { steps, label } = Astro.props;
+const KIND: Record<string, string> = { source: "Source", store: "Stored", process: "Step", model: "Train / score", record: "Record" };
+---
+<ol class="flow" aria-label={label}>
+  {steps.map((s, i) => (
+    <li class={`fstep k-${s.kind ?? "process"}`}>
+      <span class="fk">{String(i + 1).padStart(2, "0")} · {KIND[s.kind ?? "process"]}</span>
+      <span class="ft">{s.title}</span>
+      <span class="fb">{s.body}</span>
+      {s.code && <code class="fc">{s.code}</code>}
+    </li>
+  ))}
+</ol>
+
+<style>
+  .flow { list-style: none; padding: 0; margin: 0 0 1.6rem; display: grid; grid-template-columns: repeat(auto-fill, minmax(13.5rem, 1fr)); gap: 1.4rem 1.6rem; max-width: 64rem; }
+  .fstep { position: relative; margin: 0; background: var(--surface); border: 1px solid var(--rule); border-top: 3px solid var(--c, var(--ink)); border-radius: 0 0 var(--radius) var(--radius); padding: 0.65rem 0.8rem 0.75rem; display: flex; flex-direction: column; gap: 0.2rem; box-shadow: var(--shadow); }
+  .fstep:not(:last-child)::after { content: "→"; position: absolute; right: -1.25rem; top: 42%; color: var(--accent); font-size: 1.1rem; font-weight: 600; }
+  .k-source { --c: var(--s1); } .k-store { --c: var(--s3); } .k-process { --c: var(--ink-2); } .k-model { --c: var(--s2); } .k-record { --c: var(--accent); }
+  .fk { font-family: var(--font-mono); font-size: 0.64rem; letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted); }
+  .ft { font-family: var(--font-display); font-weight: 600; font-size: 1rem; line-height: 1.25; }
+  .fb { font-size: 0.82rem; color: var(--ink-2); line-height: 1.45; }
+  .fc { font-size: 0.68rem; margin-top: 0.2rem; align-self: flex-start; }
+  @media (max-width: 560px) { .fstep:not(:last-child)::after { content: "↓"; right: auto; left: 50%; top: auto; bottom: -1.3rem; } }
+</style>

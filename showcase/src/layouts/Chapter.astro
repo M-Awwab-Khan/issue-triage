@@ -1,0 +1,51 @@
+---
+import Base from "./Base.astro";
+
+interface Frontmatter {
+  title: string;
+  eyebrow?: string;
+  lede?: string;
+  description?: string;
+  status?: string;          // e.g. "Done 2026-12-19"
+  files?: string[];         // key code paths
+  tldr?: string[];          // 3–5 bullets, the 30-second version
+  wide?: boolean;
+}
+interface Props { frontmatter: Frontmatter; headings?: { depth: number; slug: string; text: string }[] }
+const { frontmatter: fm, headings = [] } = Astro.props;
+---
+<Base title={fm.title} description={fm.description ?? fm.lede} headings={headings} wide={fm.wide}>
+  <header class="chapter-head reveal">
+    {fm.eyebrow && <div class="eyebrow">{fm.eyebrow}</div>}
+    <h1>{fm.title}</h1>
+    {fm.lede && <p class="lede">{fm.lede}</p>}
+    {(fm.status || fm.files) && (
+      <div class="meta">
+        {fm.status && <span class="chip"><span class="dot" />{fm.status}</span>}
+        {fm.files?.map((f) => <span class="chip file"><code>{f}</code></span>)}
+      </div>
+    )}
+  </header>
+  {fm.tldr && (
+    <section class="tldr reveal reveal-2" aria-label="The short version">
+      <div class="tldr-k">30-second version</div>
+      <ul>{fm.tldr.map((t) => <li set:html={t} />)}</ul>
+    </section>
+  )}
+  <slot />
+</Base>
+
+<style>
+  .chapter-head { margin-bottom: 1.6rem; }
+  .meta { display: flex; flex-wrap: wrap; gap: 0.4rem; margin-top: 1rem; }
+  .chip { display: inline-flex; align-items: center; gap: 0.4rem; font-size: 0.76rem; color: var(--ink-2); background: var(--surface); border: 1px solid var(--rule); border-radius: 999px; padding: 0.15rem 0.65rem; }
+  .chip.file code { background: none; border: 0; padding: 0; font-size: 0.72rem; }
+  .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--good); }
+  .tldr { background: var(--ink); color: var(--page); border-radius: var(--radius); padding: 1rem 1.3rem 0.8rem; margin: 0 0 2rem; position: relative; }
+  .tldr-k { font-family: var(--font-mono); font-size: 0.7rem; letter-spacing: 0.12em; text-transform: uppercase; color: color-mix(in srgb, var(--page) 65%, transparent); margin-bottom: 0.4rem; }
+  .tldr ul { margin: 0; padding-left: 1.1rem; }
+  .tldr li { margin: 0.3rem 0; font-size: 0.95rem; }
+  .tldr li::marker { color: var(--accent); }
+  .tldr :global(code) { background: color-mix(in srgb, var(--page) 14%, transparent); border-color: transparent; color: var(--page); }
+  .tldr :global(strong) { color: inherit; font-weight: 650; }
+</style>

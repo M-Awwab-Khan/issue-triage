@@ -1,0 +1,90 @@
+---
+// The anatomy of one triage: a made-up issue on the left, the five outputs on the right.
+// The issue text is invented for illustration; no real issue data appears on this site.
+---
+<figure class="hero-diagram" aria-label="Illustration: one new issue goes in, five triage outputs come out">
+  <div class="issue">
+    <div class="issue-top">
+      <span class="pill open">● Open</span>
+      <span class="issue-no mono">#00000</span>
+    </div>
+    <div class="issue-title">Shadows flicker on <mark class="e e-os">Windows 11</mark> after updating to <mark class="e e-ver">4.3.stable</mark></div>
+    <div class="issue-body">
+      <p>### Tested versions<br /><mark class="e e-ver">4.3.stable</mark></p>
+      <p>### System information<br /><mark class="e e-os">Windows 11</mark> – <mark class="e e-ren">Vulkan (Forward+)</mark> – <mark class="e e-gpu">NVIDIA GeForce RTX 3060</mark></p>
+      <p>Directional shadows flicker when the <mark class="e e-comp">DirectionalLight3D</mark> moves…</p>
+      <p class="err"><mark class="e e-err">ERROR: Condition "!shadow_atlas" is true.</mark></p>
+    </div>
+    <div class="issue-foot muted">Illustrative example, not a real issue</div>
+  </div>
+
+  <svg class="wires" viewBox="0 0 80 400" preserveAspectRatio="none" aria-hidden="true">
+    {[40, 120, 200, 280, 360].map((y) => (
+      <path d={`M0,200 C40,200 40,${y} 80,${y}`} fill="none" stroke="var(--rule-strong)" stroke-width="1.5" vector-effect="non-scaling-stroke" />
+    ))}
+  </svg>
+
+  <ol class="outs">
+    <li style="--d:0">
+      <span class="out-k">1 · Classify</span>
+      <span class="out-v"><span class="tag">topic:rendering</span> <span class="tag">topic:3d</span> <span class="tag t2">type: bug</span></span>
+      <span class="out-m">ModernBERT multi-head · calibrated</span>
+    </li>
+    <li style="--d:1">
+      <span class="out-k">2 · Extract</span>
+      <span class="out-v"><span class="tag e-ver">VERSION</span> <span class="tag e-os">OS</span> <span class="tag e-ren">RENDERER</span> <span class="tag e-gpu">GPU</span> <span class="tag e-err">ERROR</span> <span class="tag e-comp">COMPONENT</span></span>
+      <span class="out-m">widened rule extractor</span>
+    </li>
+    <li style="--d:2">
+      <span class="out-k">3 · Find duplicates</span>
+      <span class="out-v">top-10 earlier issues, ranked</span>
+      <span class="out-m">fine-tuned MiniLM bi-encoder</span>
+    </li>
+    <li style="--d:3">
+      <span class="out-k">4 · Summarize thread</span>
+      <span class="out-v">problem · findings [cited] · status · next step</span>
+      <span class="out-m">Qwen4 35B-A3B, JSON schema</span>
+    </li>
+    <li style="--d:4" class="planned">
+      <span class="out-k">5 · Draft answer</span>
+      <span class="out-v">RAG over docs + past issues</span>
+      <span class="out-m">Phase 4 · planned</span>
+    </li>
+  </ol>
+</figure>
+
+<style>
+  .hero-diagram { display: grid; grid-template-columns: minmax(0, 1.05fr) 64px minmax(0, 1fr); align-items: center; margin: 2rem 0 2.4rem; max-width: 64rem; }
+  .issue { background: var(--surface); border: 1px solid var(--rule); border-radius: 12px; padding: 0.9rem 1rem; box-shadow: var(--shadow); font-size: 0.82rem; transform: rotate(-0.6deg); }
+  .issue-top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.4rem; }
+  .pill.open { font-size: 0.7rem; color: var(--good); border: 1px solid color-mix(in srgb, var(--good) 40%, transparent); border-radius: 999px; padding: 0 0.5rem; }
+  .issue-no { color: var(--muted); font-size: 0.72rem; }
+  .issue-title { font-family: var(--font-display); font-size: 1.05rem; line-height: 1.3; font-weight: 560; margin-bottom: 0.5rem; }
+  .issue-body p { margin: 0 0 0.45rem; color: var(--ink-2); line-height: 1.5; }
+  .issue-body p:first-child, .issue-body p:nth-child(2) { font-family: var(--font-mono); font-size: 0.74rem; }
+  .issue-foot { font-size: 0.68rem; font-style: italic; border-top: 1px dashed var(--rule); padding-top: 0.35rem; margin-top: 0.4rem; }
+  mark.e { background: color-mix(in srgb, var(--c) 18%, transparent); color: inherit; border-bottom: 2px solid var(--c); padding: 0 0.1em; border-radius: 2px; }
+  .e-ver { --c: var(--s1); } .e-os { --c: var(--s3); } .e-ren { --c: var(--s5); } .e-gpu { --c: var(--s4); } .e-err { --c: var(--s2); } .e-comp { --c: #6250d6; }
+  .err { font-family: var(--font-mono); font-size: 0.72rem; }
+  .wires { width: 100%; height: 360px; }
+  .outs { list-style: none; padding: 0; margin: 0; display: grid; gap: 0.55rem; }
+  .outs li { display: grid; gap: 0.1rem; background: var(--surface); border: 1px solid var(--rule); border-left: 3px solid var(--ink); border-radius: 0 10px 10px 0; padding: 0.5rem 0.75rem; margin: 0; }
+  .outs li.planned { border-left-style: dashed; border-left-color: var(--muted); opacity: 0.8; }
+  .out-k { font-family: var(--font-mono); font-size: 0.68rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--accent); }
+  .out-v { font-size: 0.86rem; display: flex; flex-wrap: wrap; gap: 0.25rem; align-items: center; }
+  .out-m { font-size: 0.72rem; color: var(--muted); }
+  .tag { font-family: var(--font-mono); font-size: 0.68rem; background: var(--surface-2); border: 1px solid var(--rule); border-radius: 4px; padding: 0 0.3rem; }
+  .tag.t2 { background: var(--accent-soft); }
+  .tag[class*="e-"] { border-color: var(--c); background: color-mix(in srgb, var(--c) 14%, transparent); }
+  @media (prefers-reduced-motion: no-preference) {
+    .outs li { animation: slidein 0.5s cubic-bezier(.2,.7,.2,1) both; animation-delay: calc(0.25s + var(--d) * 0.09s); }
+    .wires path { stroke-dasharray: 200; stroke-dashoffset: 200; animation: draw 0.9s ease forwards 0.15s; }
+    @keyframes slidein { from { opacity: 0; transform: translateX(-8px); } to { opacity: 1; transform: none; } }
+    @keyframes draw { to { stroke-dashoffset: 0; } }
+  }
+  @media (max-width: 760px) {
+    .hero-diagram { grid-template-columns: 1fr; gap: 0.8rem; }
+    .wires { display: none; }
+    .issue { transform: none; }
+  }
+</style>
