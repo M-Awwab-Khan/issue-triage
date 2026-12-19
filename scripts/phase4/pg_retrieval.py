@@ -41,11 +41,13 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--load", action="store_true")
     ap.add_argument("--split", choices=("dev", "heldout"))
-    ap.add_argument("--dense", choices=("bge-small", "bge-base"), default="bge-base")
+    ap.add_argument("--dense", choices=("bge-small", "bge-base", "azure"), default="bge-base")
+    ap.add_argument("--set", choices=("v1", "v2"), default="v1", help="question set")
     ap.add_argument("--rank", choices=("ts_rank", "ts_rank_cd"), default="ts_rank_cd")
     a = ap.parse_args()
     load_dotenv()
-    lock = RAG / "heldout_scored_pg.json"
+    tag = "_v2" if a.set == "v2" else ""
+    lock = RAG / f"heldout_scored_pg{tag}.json"
     chunks = [json.loads(x) for x in (RAG / "corpus.jsonl").read_text("utf-8").splitlines()]
     with psycopg.connect(os.environ["DATABASE_URL"]) as conn:
         if a.load:
@@ -60,10 +62,13 @@ def main() -> None:
             raise SystemExit(
                 "held-out set was already scored on Postgres; see heldout_scored_pg.json"
             )
-        qs = [json.loads(x) for x in (RAG / "questions.jsonl").read_text("utf-8").splitlines()]
+        qs = [
+            json.loads(x) for x in (RAG / f"questions{tag}.jsonl").read_text("utf-8").splitlines()
+        ]
         keep = [i for i, q in enumerate(qs) if q["split"] == a.split]
         sel = [qs[i] for i in keep]
-        qv = np.load(RAG / f"q_{a.dense}.npz")["prefixed"][keep]
+        qfile = RAG / f"q{'2' if a.set == 'v2' else ''}_{a.dense}.npz"
+        qv = np.load(qfile)["plain" if a.dense == "azure" else "prefixed"][keep]
         src = [q["chunk_id"] for q in sel]
         questions = [q["question"] for q in sel]
         print(f"{a.split}: {len(sel)} questions")
@@ -111,7 +116,9 @@ def main() -> None:
         )
         out["hnsw_vs_exact"] = {"top1_same": top1, "top20_overlap": ov20}
         print(f"\nHNSW vs exact: same top-1 {top1:.2f}, mean top-20 overlap {ov20:.2f}")
-        (RAG / f"results_pg_{a.split}.json").write_text(json.dumps(out, indent=1), encoding="utf-8")
+        (RAG / f"results_pg{tag}_{a.split}.json").write_text(
+            json.dumps(out, indent=1), encoding="utf-8"
+        )
         if a.split == "heldout":
             lock.write_text(json.dumps({"rank": a.rank}))
 
