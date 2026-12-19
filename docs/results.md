@@ -14,11 +14,11 @@ Format:
 
 ---
 
-## 2026-12-19 · Phase 4.2 · RAG question set, model-written from docs chunks (owner review pending)
+## 2026-12-19 · Phase 4.2 · RAG question set, model-written from docs chunks (owner accepted all 93)
 - What (`src/triage/rag/questions.py`, `scripts/phase4/make_questions.py`; design fixed in decisions.md before generation): 100 chunks sampled (70 manual, 30 class; one per page, seed 42), one question and reference answer per chunk by `alibaba/qwen-4-35b-a3b` (wiro.ai, `reasoning_effort=low`). Corpus md5 4914cc0b27d8ffa800485d50543a894f.
 - Defect found and handled before any retrieval was run: in the first pass 31 of 100 questions broke the prompt's own rule and referred to their source ("According to the excerpt/documentation..."). That is unnatural and leaks heading words. I added a filter (a question matching `according to|excerpt|the documentation|the docs|the page|described here/above` is rejected) and a one-line reminder to the prompt, and redid only the rejected chunks (up to 3 tries each). The other 69 questions were written without the reminder, so the set mixes two prompt versions. 7 chunks still failed after 3 tries and were dropped.
 - Result: **93 questions**: development 38 (27 manual, 11 class), held-out 55 (38 manual, 17 class); 157 model calls, about $0.021 in total. All 93 distinct. Median share of a question's content words (4+ letters) that also appear in its source chunk: 0.59, so word overlap with the source is high and lexical retrieval is likely to be flattered (the reason questions from closed issues are added in 4.4).
-- Not yet known: whether the questions are natural and answerable. The owner reviews 30 random questions (`data/interim/rag/review.html`, results to be recorded here); questions rated bad are dropped from both splits before any retrieval number is looked at.
+- Owner review: the owner looked at the questions and judged all of them good (a user could ask any of them) and asked to keep all 93. No per-item ratings (good / ambiguous / bad) were recorded, so there is NO measured share of good questions; this is one person's overall judgement, not a rated sample. It does not settle whether each question is answered by its source chunk alone, or whether other chunks answer it equally well (recall stays a lower bound). Nothing is dropped.
 - Questions file `data/interim/rag/questions.jsonl` (private, not committed) md5 fc4bcb5f37e1123b3b28cdb6b764ff07 · Commit: the commit of this PR · MLflow: none (no training).
 
 ## 2026-12-19 · Phase 4.1 · docs corpus for RAG (statistics only, no model)
