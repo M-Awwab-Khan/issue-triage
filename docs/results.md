@@ -14,6 +14,13 @@ Format:
 
 ---
 
+## 2026-12-19 · Phase 4.1 · docs corpus for RAG (statistics only, no model)
+- What (`src/triage/rag/corpus.py`, `scripts/phase4/build_corpus.py`, 4 tests): `godotengine/godot-docs` at commit a272665d44635ec24da0d73835198b3273c58053 (default branch at clone time, shallow clone, 1,637 `.rst` files, 1,605 of them yield text) split into heading sections.
+- Numbers: 13,445 chunks (manual 5,187, class reference 8,258); characters per chunk: median 1,069, 5th percentile 192, 95th 1,827, maximum 3,009 (a single long code line is never cut). Total 14.2 M characters. A first version had chunks up to 768,011 characters (class method index tables were one paragraph); tables and bare rules are now dropped and long paragraphs split at lines.
+- Corpus file `data/interim/rag/corpus.jsonl` (private, not committed) md5 4914cc0b27d8ffa800485d50543a894f. Not a DVC output yet; it is rebuilt from the pinned commit in about a minute.
+- Looked at 3 random chunks by eye: text is readable; known blemishes are a stray space where role markup was removed ("Control "), sphinx tab directives left in code samples, and approximate anchors for class-reference sections. No retrieval was run, so nothing here says the chunking is good for answering, only that it is well formed.
+- Dataset: docs commit above; issue data not used · Commit: the commit of this PR · MLflow: none (no model).
+
 ## 2026-12-19 · Phase 3 CLOSED · summary of results, "Done when" check, claims that may be made
 - Scope: a roll-up of numbers already recorded in the entries below (nothing new was measured for this entry); each line names the entry it comes from. Everything here is on godotengine/godot data, private data under `data/`, dataset hashes raw 85e5d396ae9a25fd5e6a7c057b479937 and cleaned fb077d8721b1db4a1952a95969b7414f (comment threads: 3b22dfe8a7c7e0d00c3b067cba7acb09).
 - DUPLICATE DETECTION (3.1 to 3.4; test = 700 queries from 2025 on, scored once per method; any known duplicate in the top k is a hit, only marked duplicates are known, so all recalls are lower bounds): BM25 baseline MRR 0.299 [0.269, 0.331], recall@10 0.450; zero-shot MiniLM MRR 0.416 [0.385, 0.447]; fine-tuned MiniLM (998 training pairs, 3 seeds) MRR 0.496 [0.466, 0.526] (seed 42), paired gain over zero-shot +0.080 [0.058, 0.102], recall@50 0.820; two zero-shot cross-encoder rerankers LOWERED MRR and were over the latency budget, so there is no reranker. Limits: one configuration; ANN search and CPU latency were not re-measured for the fine-tuned vectors.
