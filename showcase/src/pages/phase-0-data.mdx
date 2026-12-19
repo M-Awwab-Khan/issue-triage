@@ -1,0 +1,385 @@
+---
+layout: ../layouts/Chapter.astro
+title: "Phase 0 · Data"
+eyebrow: "Phase 0 · Dec 13"
+lede: "Before any model: choose a repository whose labels are real human judgements, pull every issue and its label history, and pin the dataset to a hash. Most of the project's later decisions trace back to facts measured here."
+status: "Done 2026-12-13"
+files: ["src/triage/ingest/", "src/triage/data/clean.py", "configs/label_mapping.yaml", "dvc.yaml", "notebooks/01_eda.ipynb"]
+tldr:
+  - "Measured <strong>who applies labels</strong> in 20+ repos. Most candidates failed: bots (pytorch, kubernetes), issue templates (rust, PowerToys) or form fields (home-assistant) produced the labels, so a model would learn a circular target."
+  - "Chose <code>godotengine/godot</code>: no bot and no template labels, with type and area labels added by maintainers a few hours after the issue is opened."
+  - "Pulled <strong>64,807 issues and 287,371 timeline events</strong> into Postgres, then a cleaned Parquet layer versioned by DVC (raw <code>85e5d396…</code>, cleaned <code>fb077d87…</code>)."
+  - "Ground truth = the human labels standing <strong>3 days after creation</strong> (about 90% of type labels arrive by then). Features use only what existed at creation."
+  - "Found and fixed my own bug: the duplicate columns were wrong (2,202 instead of 829). The fix and the lesson are recorded."
+---
+import Callout from "../components/Callout.astro";
+import Stat from "../components/Stat.astro";
+import Source from "../components/Source.astro";
+import Verdict from "../components/Verdict.astro";
+import CodeExcerpt from "../components/CodeExcerpt.astro";
+import DataPipeline from "../components/diagrams/p01-DataPipeline.astro";
+import Bars from "../components/charts/Bars.tsx";
+import Columns from "../components/charts/Columns.tsx";
+import Lines from "../components/charts/Lines.tsx";
+import eda from "../data/generated/eda.json";
+
+export const years = ["2021", "2022", "2023", "2024", "2025", "2026"];
+export const areaRows = Object.entries(eda.area_counts_recent)
+  .sort((a, b) => b[1] - a[1])
+  .map(([k, v]) => ({ label: k.replace("topic:", ""), value: v, color: v < 150 ? "s2" : "s1" }));
+export const latencyLabels = ["bug", "discussion", "documentation", "enhancement", "topic:editor", "topic:rendering", "topic:gdscript"];
+export const tmplYears = Object.keys(eda.template_code_by_year.template);
+export const releaseRows = eda.release_effect
+  .filter((r) => Number(r.published.slice(0, 4)) >= 2018)
+  .map((r) => ({ label: r.tag.replace("-stable", ""), value: r.ratio, color: r.ratio >= 1 ? "s1" : "base", note: `${r.issues_after} issues in the 7 days after, vs median ${r.baseline_week} per 7 days in the 28 before (published ${r.published})` }));
+export const dupYears = Object.keys(eda.duplicate_pairs.by_duplicate_year);
+
+## The problem: labels you can trust
+
+A classifier learns whatever produced its labels. If a bot or an issue template applied the label, the model learns to imitate that bot or template, and its accuracy measures nothing useful about triage. So the first question was not which model to use. It was **who, or what, applies the labels in each candidate repository, and when**.
+
+The plan (`docs/PLAN.md` §3) listed criteria: high volume, a stable taxonomy, **labels applied mostly by humans**, issue templates with version/OS fields (free NER labels later), explicit duplicate marking (pairs for Phase 3) and a public docs repo (the RAG corpus in Phase 4).
+
+### Check 1: bot share of label events
+
+For each candidate I pulled the GraphQL timeline of about 300 recent issues and counted who performed each `LabeledEvent`. A bot is a GraphQL actor of type `Bot`, or a login ending `[bot]`/`-bot`.
+
+<Bars client:visible
+  title="Share of label events applied by a bot account"
+  subtitle="Latest ~300 issues per repo older than 30 days (GraphQL timeline). godot from the wider survey."
+  digits={1}
+  unit="%"
+  domain={[0, 100]}
+  rows={[
+    { label: "kubernetes/kubernetes", value: 88.1, color: "s2", note: "kubernetes-prow relays human /kind commands, so intent is hidden" },
+    { label: "pytorch/pytorch", value: 85.1, color: "s2", note: "github-actions, pytorch-bot; an LLM triage agent now labels at creation" },
+    { label: "home-assistant/core", value: 54.0, color: "s2", note: "bot applies integration (area) labels from the form" },
+    { label: "microsoft/vscode", value: 45.3, color: "s2", note: "runs its own ML triage bot" },
+    { label: "facebook/react", value: 23.9, color: "s2", note: "0 new issues in 30 days (unverified)" },
+    { label: "godotengine/godot", value: 0, color: "s1", note: "wider survey: 0% bot share, 13.1 issues/day" },
+  ]}
+/>
+<Source entry="Phase 0 · bot vs human label events, candidate repos" />
+
+### Check 2: is the label just the template or the form?
+
+A label can be human-free without involving any bot at all. Two subtler leaks showed up:
+
+- **Template-applied labels.** GitHub issue templates can set `labels:` in their front matter. When the label is applied by the author within 60 s of creation, the "label" only records which template the author clicked. In rust, 72% of type labels came this way. In PowerToys it was 87%.
+- **Form-derivable labels.** home-assistant's bot reads the integration field of the issue form: **99.8%** (418/419) of its bot-applied `integration:` labels match the slug in the form's docs link. A model would learn to parse a form field, not to triage.
+
+To catch the second kind on any repo, I compared how often an area label's name appears in the issue body against a **shuffled baseline** (each issue paired with another issue's label). A large gap means the label is written into the body.
+
+<Columns client:visible
+  title="Shortlist: how much of the label is already decided at creation?"
+  subtitle="Left pair: share of label events applied by the template (type, area). Right pair: area-label token found in the body vs a shuffled baseline. %"
+  categories={["godot", "rust", "flutter", "PowerToys"]}
+  series={[
+    { name: "type: template-applied", color: "s2", values: [5, 72, 29, 87] },
+    { name: "area: template-applied", color: "s4", values: [5, 51, 22, 9] },
+    { name: "area token in body", color: "s1", values: [47, 55, 70, 84] },
+    { name: "shuffled baseline", color: "base", values: [22, 33, 37, 7] },
+  ]}
+  height={280}
+/>
+<Source entry="Phase 0 · shortlist provenance, latency and form-derivability (godot, rust, flutter, PowerToys)" />
+
+<Callout kind="why" title="Why godotengine/godot">
+It was the only candidate where type and area labels are **human-applied after creation**: 95% of type and 95% of area events come from maintainers a median of about 5 h after the author files the issue, with no bot and no template-applied labels. Its 47% vs 22% body signal is ordinary language, because its form has no area field. The taxonomy was stable over 12 quarters with no renames. Duplicates are well marked (829 closed as duplicate). The bug form has version and system-information fields that give silver NER labels later, and `godot-docs` is a public docs repo for RAG.
+</Callout>
+
+<div class="table-wrap"><table>
+<thead><tr><th>Candidate</th><th>Why it was rejected</th></tr></thead>
+<tbody>
+<tr><td>home-assistant/core</td><td>Area label bot-applied and 99.8% recoverable from the form's docs link; no type labels.</td></tr>
+<tr><td>pytorch/pytorch</td><td>Labelling moved to bots (bot share 15.5% in 2026-01, then 73.5% to 95.2% of events from Feb 2026); an LLM agent labels at creation, so labels are another model's predictions.</td></tr>
+<tr><td>rust-lang/rust</td><td>72% of type labels come from the template the author picks.</td></tr>
+<tr><td>microsoft/PowerToys</td><td>Type 87% template-applied; area token in the body 84% vs 7% baseline (form dropdown).</td></tr>
+<tr><td>flutter/flutter</td><td>The only repo above 20 issues/day (22.1), but only 16% of issues carry a type label.</td></tr>
+<tr><td>kubernetes, vscode, react</td><td>Labels relayed by Prow (5.8/day); vscode runs its own ML triage bot; react had 0 issues in 30 days (unverified).</td></tr>
+</tbody></table></div>
+<Source entry="Target repository: godotengine/godot" file="decisions" />
+
+<Callout kind="caveat">
+Two costs come with godot. **Volume** is about 12 issues a day now (about 20/day in 2024), so the plan's "20+ a day" criterion was relaxed to 10+. **Labelling is concentrated**: one maintainer account was the top labeller in 10 of 12 sampled quarters (31–79% of type/area events, 8–15 distinct labellers per quarter). The model learns these maintainers' habits, and the model card says so.
+</Callout>
+
+<Callout kind="interview" title="The one-liner">
+"Before picking a model I checked where the labels come from. Three of the first five candidates had labels produced by a bot, an issue template or a form field, so the classification target would have been circular. I added that check to the plan as a standing Phase 0 step and picked the only repo where humans label after the fact."
+</Callout>
+
+## What we built: the data pipeline
+
+<DataPipeline />
+
+<div class="grid-3">
+  <Stat label="Issues in the raw layer" value="64,807" note="2014-02-09 → 2026-12-13 · open 13,498 · closed 51,309" />
+  <Stat label="Timeline events stored" value="287,371" note="label add/remove, marked-as-duplicate, closed, reopened" />
+  <Stat label="Cleaned rows (1 bot-authored dropped)" value="64,806" note="64,750 with settled labels (≥ 3 days old)" />
+</div>
+<Source entry="Phase 0 · godot raw backfill complete (raw layer)" />
+
+**Reconciliation.** The stored counts equal GitHub's own `repository.issues.totalCount` (64,807 / 13,498 open / 51,309 closed), and the duplicate count equals the search count (829). The search API had read 64,800 a few hours earlier because its index lags, so the reconciliation uses `totalCount`.
+
+### Talking to GitHub politely
+
+The client is authenticated, read-only and backs off on rate limits. It honours `Retry-After` first, then waits until `X-RateLimit-Reset` when the quota is exhausted, and falls back to exponential backoff for secondary limits and 5xx responses. Sync is incremental: a per-repo **watermark** on `updated_at` lets an interrupted run resume. One run was interrupted by memory pressure and resumed with no data loss.
+
+<CodeExcerpt file="src/triage/ingest/github.py" symbol="_retry_delay" title="Rate-limit handling" notes={[
+  { at: "retry-after", text: "GitHub's secondary rate limit says exactly how long to wait; trust it first." },
+  { at: "x-ratelimit-remaining == 0", text: "Primary quota exhausted: sleep until the reset timestamp, plus one second." },
+  { at: "2.0**attempt", text: "No headers (or a 5xx): exponential backoff, 2, 4, 8… seconds." },
+]} />
+
+### Cleaning: labels as they stood on day 3
+
+The cleaned layer replays each issue's label events in time order and keeps the labels **standing at creation + 3 days** that a human applied. Bot-applied labels are ignored. Usernames are replaced by a **keyed HMAC pseudonym** (salt in `.env`), so the processed data has no raw logins.
+
+<CodeExcerpt file="src/triage/data/clean.py" symbol="labels_at" title="The ground-truth rule in code" notes={[
+  { at: "sorted(relevant, …)", text: "Replay add/remove events in time order. A label removed before the cutoff does not count." },
+  { at: "> cutoff: break", text: "Stop at creation + N days. Labels set later are invisible, as they would be in production." },
+  { at: "not actor_is_bot(a, …)", text: "Only labels a human applied count as ground truth." },
+]} />
+
+<CodeExcerpt file="src/triage/data/clean.py" symbol="author_hash" title="Pseudonymous authors" />
+
+A **Pandera** schema (`src/triage/data/schemas.py`) runs on every load and checks column types, allowed label values from the mapping, and uniqueness. The replay check reconstructed the current labels from the timeline for **64,776 of 64,807** issues (99.95%). The 31 differences are all labels present now that the replay missed (cause not investigated).
+
+### Versioning with DVC
+
+`dvc.yaml` has stages `export_raw` → `clean`. Their outputs' md5 hashes live in `dvc.lock`, which is committed, and the data itself never enters git. A forced `dvc repro -f export_raw` re-exported the raw layer to the **identical md5**, and a fresh clone with `dvc pull` restored files whose md5 matched `dvc.lock`. Every later result in `results.md` names these hashes: raw `85e5d396ae9a25fd5e6a7c057b479937`, cleaned `fb077d8721b1db4a1952a95969b7414f`.
+
+<Callout kind="definition" title="Why a hash, not a date">
+"The dataset from Dec 13" is not reproducible, because issues get edited, relabelled and deleted. A content hash names exactly one byte sequence. Any number that cannot be traced to a commit plus a data hash doesn't go into `results.md`.
+</Callout>
+
+## The ground-truth rule: N = 3 days
+
+Godot's maintainers label after the fact, so "the label" depends on when you look. Live evaluation in Phase 8 has to wait for it. Read too early and many issues are unlabelled. Read too late and every live metric is delayed. I measured how much of the final label coverage each window captures (issues created 2024 or later and older than 45 days, n = 17,059):
+
+<Lines client:visible
+  title="Label coverage by ground-truth window N (days after creation)"
+  subtitle="Percent of issues with exactly one type label, and with any area label, read at creation + N days. Final ('unbounded') coverage: type 76.4%, area 89.0%."
+  series={[
+    { name: "single type", color: "s1", points: [{x:0.25,y:45.4},{x:1,y:63.8},{x:2,y:69.1},{x:3,y:71.2},{x:7,y:73.3},{x:14,y:74.2},{x:30,y:75.1}] },
+    { name: "any area", color: "s2", points: [{x:0.25,y:52.9},{x:1,y:74.6},{x:2,y:80.9},{x:3,y:83.4},{x:7,y:85.8},{x:14,y:86.9},{x:30,y:87.8}] },
+  ]}
+  xTicks={[1, 3, 7, 14, 30]}
+  yDomain={[40, 95]}
+  yDigits={1}
+  xLabel="N (days)"
+/>
+<Source entry="Phase 0 · cleaned layer built (godot, mapping v1, N=3)" />
+
+At N = 3 the dataset captures 93% of the final single-type coverage (71.2% of 76.4%) and 94% of area coverage (83.4% of 89.0%). N = 7 adds only about 2 points and delays every live evaluation by 4 more days. N = 1 loses 12 points of type coverage. The full-history latency (below) confirms it: about 90% of type labels arrive within 3 days.
+
+<Callout kind="caveat">
+About 7% of issues get their type label after day 3 and are treated as unlabelled. Late-arriving classes are hit harder: enhancement (79.7% within 3 days) and documentation (82.1%) arrive later than bug (92.2%), so **bug is slightly over-represented** at the cutoff. This is stated wherever type results appear.
+</Callout>
+
+### Leakage rules
+
+<div class="grid-2">
+  <div class="card">
+    <h4>Allowed as features (exist at creation)</h4>
+    <ul class="small">
+      <li>Title and body (the body GraphQL returns is the <em>current</em> body; edits after creation are a known limit)</li>
+      <li>Author association (MEMBER, CONTRIBUTOR, NONE…)</li>
+      <li>Creation time</li>
+    </ul>
+  </div>
+  <div class="card">
+    <h4>Never features (arrive later)</h4>
+    <ul class="small">
+      <li>Comments, later labels, assignees</li>
+      <li>Close state, close reason, duplicate links</li>
+      <li>Anything a maintainer did after the issue was filed</li>
+    </ul>
+  </div>
+</div>
+
+Duplicate pairs are an **outcome** used for evaluation in Phase 3, never a feature. Pull requests are excluded by the issues connection, and bot-authored issues are dropped.
+
+## Label mapping v1
+
+`configs/label_mapping.yaml` collapses the repository's 69 labels into three targets. Changing the file bumps its `version`, which changes the dataset.
+
+<div class="table-wrap"><table>
+<thead><tr><th>Target</th><th>Definition</th><th>Notes</th></tr></thead>
+<tbody>
+<tr><td><strong>Type</strong> (single-label)</td><td>exactly one of bug, enhancement, discussion, documentation</td><td>Feature requests live in the separate godot-proposals repo, so "feature" is not a class. Issues with two type labels (conflicts, 4%) get <code>type = null</code>.</td></tr>
+<tr><td><strong>Area</strong> (multi-label)</td><td>28 live <code>topic:*</code> labels</td><td>Dropped: <code>topic:visualscript</code> (dead since Godot 3), <code>topic:codestyle</code>, <code>topic:tests</code>.</td></tr>
+<tr><td><strong>Flags</strong> (4 booleans)</td><td>regression, crash, usability, performance</td><td>They overlap with bug, so they are flags, not classes.</td></tr>
+</tbody></table></div>
+
+<Callout kind="why" title="Untyped issues are not a class">
+24.3% of issues have no type at day 3. A breakdown showed **72.2% of them never get one**. They are workflow outcomes, not forgotten labels: issues closed quickly as not planned, duplicate or archived (67.1% closed within a day). Hand-labelling them would add an annotator's judgement where the maintainers made none, and live evaluation compares against maintainers. So the type task uses issues with exactly one type, and the model may abstain.
+</Callout>
+<Source entry="Phase 0 · what are the issues with no type label? (godot, since 2021)" />
+
+## The bug I found in my own data
+
+<Callout kind="honest" title="CORRECTION: the duplicate columns were wrong">
+The first cleaned layer treated any `MarkedAsDuplicateEvent` on an issue as "this issue is a duplicate". But GitHub puts that event on the **original** issue (its `canonical` equals the issue itself in all 1,401 cases). So `outcome_closed_as_duplicate` read **2,202** instead of **829**, and `outcome_duplicate_of` held the issue's own number. The sync query had also never requested the fields with the real link (`ClosedEvent.duplicateOf`, `MarkedAsDuplicateEvent.duplicate`).
+
+**Fix:** request both fields, re-fetch the 2,202 affected issues, re-export, rebuild. The closed-as-duplicate count now equals GitHub's own search count (829). New DVC hashes were recorded. No model had been trained on the wrong columns.
+
+**Lesson:** the replay test only compared labels with themselves. Nothing compared the duplicate fields with an outside source. Checking against GitHub's own count is what would have caught it.
+</Callout>
+<Source entry="Phase 0 · CORRECTION: duplicate outcome columns were wrong; data re-exported" />
+
+Duplicate pairs are recorded from both sides (the duplicate's close event, and the original's marked-as-duplicate event). Their union is **1,635** pairs, of which 1,608 have both issues in the dataset. In 843 of those the named "original" is actually **newer**, so the direction comes from creation time (later issue = query), not from the label.
+
+## EDA: the facts that shaped later phases
+
+All figures are aggregates from `notebooks/01_eda.ipynb` over issues created 2021 or later unless stated (n = 39,066 with settled labels).
+
+### Class balance
+
+<Columns client:visible
+  title="Type at the 3-day cutoff (issues since 2021)"
+  subtitle="Bug dominates; enhancement and documentation are tiny. Accuracy would reward always answering bug."
+  categories={["bug", "none", "discussion", "conflict", "enhancement", "documentation"]}
+  series={[{ name: "issues", color: "s1", values: [eda.type_counts_recent.bug, eda.type_counts_recent.none, eda.type_counts_recent.discussion, eda.type_counts_recent.conflict, eda.type_counts_recent.enhancement, eda.type_counts_recent.documentation] }]}
+/>
+
+<Lines client:visible
+  title="Type share by creation year"
+  subtitle="Percent of issues. Label usage drifts: bug dips in 2023–2024 (a labelling backlog), enhancement and documentation shrink. Another reason for time-based splits."
+  series={[
+    { name: "bug", color: "s1", points: years.map((y) => ({ x: Number(y), y: eda.type_share_by_year.bug[y] * 100 })) },
+    { name: "discussion", color: "s2", points: years.map((y) => ({ x: Number(y), y: eda.type_share_by_year.discussion[y] * 100 })) },
+    { name: "enhancement", color: "s3", points: years.map((y) => ({ x: Number(y), y: eda.type_share_by_year.enhancement[y] * 100 })) },
+    { name: "documentation", color: "s4", points: years.map((y) => ({ x: Number(y), y: eda.type_share_by_year.documentation[y] * 100 })) },
+  ]}
+  yDigits={1}
+  xTicks={[2021, 2022, 2023, 2024, 2025, 2026]}
+/>
+<Source entry="Phase 0 · EDA (godot, issues created 2021 or later unless stated)" />
+
+<Bars client:visible
+  title="Issues per area label (since 2021)"
+  subtitle="Multi-label: 51.2% of issues have one area, 30.0% two, 15.4% none. Orange = under 150 issues, too small to learn well."
+  digits={0}
+  rows={areaRows}
+  labelWidth={110}
+/>
+
+The four smallest areas (vfx 6, i18n 35, assetlib 69, multiplayer 134) stay in the dataset, but they are expected to score near zero. Phase 1 confirms it: `i18n` does not occur at all before 2025, so it appears only in the test period (concept drift in its purest form).
+
+### Label latency
+
+<Bars client:visible
+  title="Median hours from creation to the first human label"
+  subtitle="Labels ever applied, issues since 2021. Tooltip shows p90 and the share within 3 days."
+  digits={1}
+  unit=" h"
+  rows={latencyLabels.map((l) => ({ label: l, value: eda.latency_by_label_recent[l].median_h, color: ["discussion", "documentation", "enhancement"].includes(l) ? "s2" : "s1", note: `p90 ${eda.latency_by_label_recent[l].p90_h.toFixed(1)} h · ${(eda.latency_by_label_recent[l].within_3d * 100).toFixed(1)}% within 3 days` }))}
+/>
+
+By kind: type median 2.1 h / p90 66.5 h (90.3% within 3 days); area 1.9 h / 52.5 h (91.5%); flags 1.3 h / 43.8 h (92.5%). The minority types are slower **and** have long tails (enhancement p90 885 h), which is the source of the bug over-representation noted above.
+
+**Label stability.** Of issues with a type at day 3, 11.0% have a different type set at the end, but 7.75 points of that are issues with no type at the cutoff that gained one later. So only about 3.2% changed an existing type. Areas changed for 9.85%.
+
+### Text, templates and language
+
+<Columns client:visible
+  title="Issue-form template and code blocks by creation year"
+  subtitle="Percent of issues. The form (all three form headings present) arrived in 2021 and reached 99% by 2023. Code blocks roughly doubled."
+  categories={tmplYears}
+  series={[
+    { name: "uses the issue form", color: "s1", values: tmplYears.map((y) => eda.template_code_by_year.template[y] * 100) },
+    { name: "has a code block", color: "s2", values: tmplYears.map((y) => eda.template_code_by_year.code_block[y] * 100) },
+  ]}
+  digits={1}
+/>
+
+- Body length (characters) p5 / median / p95 / p99 = 468 / 1,134 / 4,224 / 10,246. Title median 65 characters, empty bodies 0.05%. In Phase 2 this decides truncation: at 512 tokens about one issue in five is cut.
+- **Non-English:** 0.03% (2 of 5,976 sampled issues with enough prose), so multilingual models are unnecessary. This is a floor, because short or code-only issues were skipped.
+
+### Volume, seasonality and releases
+
+18.7 issues/day in 2024, 16.6 in 2025, 12.3 over the last 90 days (busiest day 58). The weekday pattern is weak (13.7%–15.0% per day). 14 spike weeks pass a robust z ≥ 3.5, and only 2 of them fall within two weeks of a stable release.
+
+<Bars client:visible
+  title="Release effect: issues in the 7 days after a minor stable release vs the usual week"
+  subtitle="Ratio > 1 means more issues than the median 7-day count in the 28 days before. Median 1.28; 4.x releases median 1.45."
+  digits={2}
+  ref1={{ value: 1, label: "no change" }}
+  rows={releaseRows}
+/>
+<Source entry="Phase 0 · EDA (godot, issues created 2021 or later unless stated)" />
+
+<Callout kind="takeaway">
+Releases lift volume by tens of percent but rarely trip a strict spike detector. Phase 8's anomaly detector should therefore treat release dates as a **known regressor**, not as anomalies. That note went into decisions.md now, months before it's needed.
+</Callout>
+
+### Duplicates
+
+<Columns client:visible
+  title="Duplicate pairs by the duplicate's creation year"
+  subtitle="Union of both sides. The 2025 jump is GitHub's 'close as duplicate' feature arriving, not more duplicates being filed."
+  categories={dupYears}
+  series={[{ name: "pairs", color: "s1", values: dupYears.map((y) => eda.duplicate_pairs.by_duplicate_year[y]) }]}
+/>
+
+When the original is older, the gap is a median of 140 days (p90 1,032 days). So a duplicate search must cover **the whole history**, not a recent window. This is the main constraint on Phase 3's retrieval design.
+
+## Limits carried forward
+
+- `body` is the **current** body, not the original. Post-creation edits are possible and not measured.
+- Comments were not stored in Phase 0 (fetched later for summarization, Phase 3.9), so "Duplicate of #N" text pairs are not included.
+- Labelling is concentrated in a few maintainers, and the model learns their habits.
+- Late-labelled minority classes appear as untyped at day 3.
+- Provenance checks used samples of about 250 recent issues per repo.
+
+## Interview questions for this phase
+
+<details>
+<summary>How did you choose the dataset, and what would have gone wrong with the obvious choices?</summary>
+
+I measured who applies labels, from GraphQL timelines. pytorch and kubernetes labels were 85–88% bot events, home-assistant's area label was 99.8% recoverable from a form field, and rust/PowerToys type labels mostly came from the issue template (72%, 87%). Training on those would teach a model to imitate a bot or parse a form, so the score would mean nothing. Godot had 0% bot events and 5% template-applied labels, and maintainers label a few hours after creation.
+
+</details>
+
+<details>
+<summary>What exactly is your ground-truth label?</summary>
+
+The set of human-applied labels standing 3 days after the issue was created, reconstructed by replaying label add/remove events. N = 3 captures 93% of final type coverage and 94% of area coverage, and about 90% of type labels arrive within 3 days. N = 7 would add about 2 points and delay live evaluation by 4 more days.
+
+</details>
+
+<details>
+<summary>How do you prevent leakage?</summary>
+
+Features use only what existed at creation: title, body and author association. Comments, later labels, assignees, close state and duplicate links are outcomes. The split code also applies a purge gap, so a training issue whose label arrives after validation begins is dropped (see Phase 1). One known limit: GitHub returns the current body, which may have been edited.
+
+</details>
+
+<details>
+<summary>How is the dataset reproducible?</summary>
+
+Raw JSON goes into Postgres, a DVC stage exports Parquet, and a clean stage builds the processed layer. The md5 of each output is in the committed `dvc.lock`. A forced re-export reproduced the identical md5, and a fresh clone plus `dvc pull` restored matching hashes. Every result cites raw `85e5d396…` and cleaned `fb077d87…`.
+
+</details>
+
+<details>
+<summary>Tell me about a mistake you made.</summary>
+
+The duplicate column counted 2,202 issues instead of 829, because GitHub puts the "marked as duplicate" event on the original, not the duplicate. My tests compared labels with themselves and nothing compared with an outside source. I fixed the query, re-fetched the affected issues and re-versioned the data. Now every count is reconciled against GitHub's own totals (829 matches the search count exactly).
+
+</details>
+
+<details>
+<summary>Why does class imbalance matter here?</summary>
+
+Bug is 64.2% of issues since 2021 (among typed issues it is far higher: always-bug scores 0.854 accuracy on the validation folds and 0.914 on the test period), and enhancement and documentation are 2.7% and 1.6%. A model that always says bug gets high accuracy with zero skill. That is why macro-F1, which weights every class equally, is the headline metric from Phase 1 on.
+
+</details>
+
+<details>
+<summary>What does the EDA tell you about drift?</summary>
+
+Label usage moves by year (bug share 54.7% in 2023 against 71.8% in 2021 and 2026, enhancement shrinking), the issue form arrived in 2021, and a new area (i18n) appears only from 2025. A random split would hide all of this. Time-based splits show it, and Phase 8 has to monitor for it.
+
+</details>

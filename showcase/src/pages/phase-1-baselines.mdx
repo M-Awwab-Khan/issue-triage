@@ -1,0 +1,390 @@
+---
+layout: ../layouts/Chapter.astro
+title: "Phase 1 · Baselines"
+eyebrow: "Phase 1 · Dec 13–14"
+lede: "Honest baselines that every later model has to beat: a time-based split that can't leak the future, trivial and keyword baselines, TF-IDF with logistic regression, and an evaluation design built around paired bootstrap intervals."
+status: "Done 2026-12-14"
+files: ["src/triage/train/splits.py", "src/triage/eval/metrics.py", "src/triage/eval/multilabel.py", "src/triage/models/", "configs/baseline.yaml", "configs/area.yaml"]
+tldr:
+  - "<strong>Time-based split</strong>: four 6-month rolling-origin validation folds (2023–2024) for choices, and a test period from 2025-01-01 scored <em>once</em>. A purge gap drops training issues whose label arrived after validation began."
+  - "Balanced TF-IDF logistic regression is the bar. <strong>Area</strong> (28 labels, multi-label): test macro-F1 <strong>0.635</strong> [0.621, 0.646] vs keywords 0.378. <strong>Type</strong> (4 classes): 0.360 [0.335, 0.384] vs keywords 0.286."
+  - "Claims need a <strong>paired bootstrap interval above 0</strong>, resampling whole ISO weeks. A better point estimate alone isn't enough."
+  - "Hand-reading 100 errors found about <strong>half of type errors are label noise</strong>, so area became the primary target."
+  - "Tuning was gated by a rule fixed in advance: type C = 1 adopted (+0.017 [+0.005, +0.029]); area kept its default."
+---
+import Callout from "../components/Callout.astro";
+import Stat from "../components/Stat.astro";
+import Source from "../components/Source.astro";
+import RuleCard from "../components/RuleCard.astro";
+import Verdict from "../components/Verdict.astro";
+import CodeExcerpt from "../components/CodeExcerpt.astro";
+import TimeSplit from "../components/diagrams/p01-TimeSplit.astro";
+import Bars from "../components/charts/Bars.tsx";
+import Forest from "../components/charts/Forest.tsx";
+import Lines from "../components/charts/Lines.tsx";
+import Columns from "../components/charts/Columns.tsx";
+import Heatmap from "../components/charts/Heatmap.tsx";
+import testArea from "../data/generated/final_test_area.json";
+import testType from "../data/generated/final_test_type.json";
+import tuneType from "../data/generated/tuning_type.json";
+
+export const areaF1 = Object.keys(testArea.lr_balanced)
+  .filter((k) => k.startsWith("test_f1_topic:"))
+  .map((k) => {
+    const a = k.replace("test_f1_", "");
+    const sup = testArea.lr_balanced[`test_support_${a}`];
+    const f = testArea.lr_balanced[k];
+    return { label: a.replace("topic:", ""), value: f, color: f < 0.5 ? "s2" : "s1", note: `test support ${sup}; keywords F1 ${testArea.keywords[k].toFixed(3)}` };
+  })
+  .sort((a, b) => b.value - a.value);
+
+## The problem: a bar worth beating
+
+A fine-tuned transformer that scores 0.67 means nothing on its own. 0.67 compared with what, on which data, and how sure are we? Phase 1 answers the boring questions first: how to split the data so the score isn't inflated, what a model with zero skill scores, and what a cheap, strong classical model scores. Every later phase is measured against these numbers on **the same issues**.
+
+## Splitting by time, never at random
+
+<Callout kind="definition" title="Why random splits lie for issue data">
+With a random split, the training set contains issues from *after* many test issues: next month's error messages, the new feature everyone reports, the version number of the latest release. The model scores well by recognising the future, which it can never do in production. Issues also come in **bursts** (a release brings many near-identical reports), so random splits put near-duplicates on both sides. A time split trains on the past and tests on the future, which is the only situation the deployed model ever faces.
+</Callout>
+
+<TimeSplit />
+
+The split (`make_time_split`) enforces a written contract, checked by 12 contract tests plus 3 more:
+
+1. **Time order**: train < validation < test by creation time.
+2. **Half-open periods**: an issue created exactly on a boundary belongs to the later period.
+3. **Purge gap**: a label is read 3 days after creation (`cutoff_at`). A training issue is kept only if its label existed by the time validation starts, and the same rule applies between validation and test. Features are fine either way, because they exist at creation. It's the **label** that arrives late.
+4. **Disjoint, deterministic, order-independent**.
+5. **Bad configuration fails loudly** (`ValueError`), never a silently empty split.
+
+<CodeExcerpt file="src/triage/train/splits.py" symbol="make_time_split" title="The split, as written" notes={[
+  { at: "cutoff <= to_utc(val_start)", text: "The purge gap. Without it, a training issue opened on 30 Dec whose label arrives on 2 Jan would teach the model with information from the validation period." },
+  { at: "in_val &= cutoff <= to_utc(test_start)", text: "The same purge between validation and test. Adding it cost the last fold 31 issues (2,321 → 2,290)." },
+  { at: "_ordered(...)", text: "Canonical order, so shuffling the input gives byte-identical output." },
+]} />
+
+A mutation check broke the implementation six ways (no train purge, exclusive validation boundary, no validation-to-test purge, inclusive test end, no ordering, strict purge), and the tests caught every one.
+
+**Windows.** One 6-month validation window holds only about 50 documentation issues, too few to choose between models. So selection pools **four expanding-window folds** (2023-01 to 2025-01, 6 months each): **10,357** type issues (bug 8,850 / discussion 828 / documentation 284 / enhancement 395). The test period runs from 2025-01-01 to the latest settled issue: **7,945** type issues (bug 7,262 / discussion 403 / enhancement 181 / documentation 99).
+
+<Callout kind="why" title="Rolling origin vs a single validation window">
+Each fold trains on everything before it, as a deployed model retrained every six months would. Pooling four folds gives enough minority-class examples to choose a model. Per-fold scores are logged too, so drift across folds stays visible. The test period is reserved for one final scoring, after every setting is fixed.
+</Callout>
+
+## How results are judged
+
+### Metrics
+
+Bug is about 85% of typed issues in validation, so **accuracy** rewards always answering bug (0.854 with zero skill). The headline is **macro-F1**: compute F1 per class, then take the plain average, so a class with 99 examples counts as much as one with 7,262.
+
+$$
+P_c=\frac{TP_c}{TP_c+FP_c},\quad R_c=\frac{TP_c}{TP_c+FN_c},\quad F1_c=\frac{2P_cR_c}{P_c+R_c},\qquad \text{macro-F1}=\frac{1}{K}\sum_{c=1}^{K}F1_c
+$$
+
+**Micro-F1** pools all TP/FP/FN counts before computing F1, so large classes dominate it. For the multi-label **area** task, macro-F1 averages over the 28 areas, and **precision@1** asks whether the single top-scored area is one of the issue's true areas. That's the question a maintainer cares about when routing an issue. Undefined ratios (a class never predicted) count as **0**, never as a perfect score.
+
+### Uncertainty: the week bootstrap
+
+To get a 95% interval, resample the evaluation set with replacement 1,000 times, recompute the metric each time, and take the 2.5th and 97.5th percentiles. Issues within a week are **not independent**, because a release brings bursts of similar reports. Resampling single issues would give intervals that are too narrow, so the unit of resampling is the **whole ISO week**.
+
+### "A beats B" means a paired interval above 0
+
+<Callout kind="definition" title="Paired bootstrap, intuitively">
+Two models score 0.364 and 0.280. Is the gap real? Score both models on the **same** resampled weeks, take the difference each time, and look at the interval of the differences. Week-to-week noise (an easy week, a hard week) affects both models alike and cancels out, so the paired interval is much tighter than comparing two separate intervals. The rule throughout the project: **a claim needs the whole paired interval above 0**. Example: keywords minus majority on macro-F1 = +0.049 [+0.038, +0.061]. The interval excludes 0, so the rules are better.
+</Callout>
+
+<CodeExcerpt file="src/triage/eval/metrics.py" symbol="_resample" title="Pairing comes from drawing the same groups" notes={[
+  { at: "idx = rng.integers(0, n_groups, …)", text: "Draw week indices with replacement once per bootstrap replicate." },
+  { at: "for o, counts in zip(out, per_group…)", text: "Apply the same drawn weeks to every model's confusion counts. This is what makes the comparison paired." },
+]} />
+
+<CodeExcerpt file="src/triage/eval/metrics.py" symbol="paired_difference" title="Difference of macro-F1 under the same resamples" />
+
+The metrics module was written at Awwab's request and checked against scikit-learn on random data. A mutation check introduced 8 deliberate breaks, and all were caught after adding a test for the interval level, which the first round missed.
+
+## The baselines (type task, pooled validation)
+
+| Model | What it is |
+|---|---|
+| **Majority** | Always "bug". The zero-skill floor. |
+| **Keyword rules** | 6 hand-written first-match rules (default bug). Cue words picked from the first fold's training data and frozen before any validation result was seen. |
+| **TF-IDF + logistic regression** | Word 1–2-grams (100k features) + character 3–5-grams (150k), multinomial LR, with and without class weights; vocabulary fitted on each split's training rows only. |
+| **LightGBM** | 150 trees on word TF-IDF (20k) + 16 creation-time features (lengths, code blocks, URLs, form flag, author association). Time-boxed, untuned. |
+
+### TF-IDF and logistic regression, from first principles
+
+TF-IDF turns text into a sparse vector: a term counts more if it is frequent in this issue and rare across issues (scikit-learn's smoothed form):
+
+$$
+\text{tfidf}(t,d)=\text{tf}(t,d)\cdot\Bigl(\ln\frac{1+n}{1+\text{df}(t)}+1\Bigr),\qquad \text{then each row is scaled to unit length.}
+$$
+
+Multinomial logistic regression puts a linear score per class through a softmax and minimises weighted cross-entropy plus an L2 penalty, with strength set by $C$ (smaller $C$ = stronger regularisation):
+
+$$
+p(y=c\mid x)=\frac{e^{w_c^\top x+b_c}}{\sum_{k}e^{w_k^\top x+b_k}},\qquad
+\min_{W}\; -\sum_{i}\omega_{y_i}\log p(y_i\mid x_i)\;+\;\frac{1}{2C}\lVert W\rVert^2
+$$
+
+**Class weights.** With `class_weight="balanced"`, each class gets $\omega_c=\dfrac{n}{K\cdot n_c}$: a class that is ten times rarer gets ten times the weight. Each class then contributes equally to the loss in total, and missing a documentation issue costs as much in aggregate as missing bugs. The price is precision on bug, and therefore accuracy.
+
+<CodeExcerpt file="src/triage/models/fitted.py" symbol="TfidfLogReg.fit" title="The baseline fit, pinned to one BLAS thread" notes={[
+  { at: "threadpool_limits(limits=1)", text: "Multi-threaded BLAS sums floating-point numbers in a different order on each run, so the optimiser stops at slightly different points. 8 of 2,920 predictions (0.3%) flipped between otherwise identical runs. With one thread, fits are bit-identical, at about 15% more fit time." },
+]} />
+
+### Results on the pooled validation folds
+
+<Bars client:visible
+  title="Type task: pooled validation macro-F1 (n = 10,357)"
+  subtitle="95% week-bootstrap intervals. Test period not used. 'bal.' = class_weight balanced."
+  digits={3}
+  domain={[0, 0.42]}
+  rows={[
+    { label: "Majority (always bug)", value: 0.230, lo: 0.229, hi: 0.232, color: "base" },
+    { label: "Keyword rules", value: 0.280, lo: 0.268, hi: 0.292, color: "base" },
+    { label: "LightGBM (2019)", value: 0.274, lo: 0.259, hi: 0.288, color: "s4" },
+    { label: "LightGBM bal. (2019)", value: 0.330, lo: 0.315, hi: 0.348, color: "s4" },
+    { label: "LR unweighted (2016)", value: 0.312, lo: 0.297, hi: 0.329, color: "s3" },
+    { label: "LR bal. (2022 start)", value: 0.314, lo: 0.299, hi: 0.329, color: "s1" },
+    { label: "LR bal. (2019 start)", value: 0.360, lo: 0.345, hi: 0.377, color: "s1" },
+    { label: "LR bal. (2016 start)", value: 0.361, lo: 0.345, hi: 0.376, color: "s1", note: "the model to beat (MLflow 5b354e60…)" },
+  ]}
+/>
+<Source entry="Phase 1 · TF-IDF + logistic regression, type task (validation folds only)" />
+
+<Forest client:visible
+  title="Paired comparisons on the same validation weeks (macro-F1)"
+  subtitle="Each row is A minus B. Green = A better (interval above 0)."
+  rows={[
+    { label: "Balanced LR (2016) − keywords", diff: 0.084, lo: 0.066, hi: 0.102 },
+    { label: "Balanced − unweighted LR (2016)", diff: 0.052, lo: 0.036, hi: 0.067, note: "class weights help; accuracy −0.027" },
+    { label: "Keywords − majority", diff: 0.049, lo: 0.038, hi: 0.061, note: "accuracy −0.009" },
+    { label: "Balanced LR: 2016 − 2022 start", diff: 0.054, lo: 0.037, hi: 0.069, note: "older data helps" },
+    { label: "Balanced LR: 2016 − 2019 start", diff: 0.008, lo: -0.006, hi: 0.022, note: "tied" },
+    { label: "LightGBM (unweighted) − keywords", diff: -0.006, lo: -0.024, hi: 0.010 },
+    { label: "Balanced LightGBM − balanced LR", diff: -0.027, lo: -0.044, hi: -0.008, note: "LR better" },
+  ]}
+/>
+<Source entry="Phase 1 · paired comparisons between the baselines (pooled validation, test unused)" />
+
+**What we learned:**
+
+- **Class weights add about +0.05 macro-F1** for every training start, at about 2–3 accuracy points.
+- **More history helps.** Restricting training to the form era (2022+) costs about 0.05, even though that data looks more like today's issues. 2016 and 2019 are tied.
+- **LightGBM loses to logistic regression** on sparse text (untuned, so a weak verdict on boosted trees in general).
+- The model **doesn't degrade across folds** (per fold 0.355, 0.338, 0.352, 0.386), unlike the keyword rules, whose cue words drift.
+
+<Callout kind="honest" title="A reproducibility wrinkle, found and fixed">
+A rerun of the class-weighted fits differed slightly from the logged MLflow runs (balanced 2016: 0.361 logged vs 0.364 rerun). The cause was multi-threaded BLAS. The fix: pin the fit to one thread. The difference (about 0.003–0.004 macro-F1) is well inside the ±0.016 interval, so the logged numbers were kept, with the caveat stated.
+</Callout>
+<Source entry="Phase 1 · reproducibility of the logistic regression fits" />
+
+## Error analysis: the label-noise ceiling
+
+<Heatmap client:visible
+  title="Balanced LR confusion matrix, pooled validation (n = 10,357)"
+  subtitle="Rows = true label, columns = predicted. Colour = share of the row (recall view)."
+  rows={["bug", "discussion", "documentation", "enhancement"]}
+  cols={["bug", "discussion", "documentation", "enhancement"]}
+  values={[[8302, 384, 67, 97], [634, 145, 15, 34], [218, 38, 23, 5], [258, 57, 10, 70]]}
+/>
+
+Four confusions make up 1,494 of the 1,820 errors (82%). I hand-read 100 of them (25 per pair; one reader, the assistant, from the title and the first ~330 characters):
+
+<Columns client:visible
+  title="Hand-tagged causes in the four biggest confusion pairs (25 errors each)"
+  categories={["discussion→bug", "documentation→bug", "enhancement→bug", "bug→discussion"]}
+  series={[
+    { name: "label noise", color: "s2", values: [20, 19, 8, 0] },
+    { name: "ambiguous", color: "s4", values: [5, 2, 17, 7] },
+    { name: "model miss", color: "s1", values: [0, 0, 0, 18] },
+    { name: "other", color: "base", values: [0, 4, 0, 0] },
+  ]}
+/>
+<Source entry="Phase 1 · error analysis of the balanced logistic regression (validation folds only, test unused)" />
+
+Weighted to the 1,494 errors, about **51% are label noise**: the text is an ordinary bug report, but the label records a later triage or process decision. About 29% are honestly ambiguous and about 18% are genuine model misses. A large part of the weakness on discussion, documentation and enhancement is **not recoverable from the text at creation time**, so a better text model has less headroom than macro-F1 0.36 suggests.
+
+<Callout kind="why" title="Don't merge classes to make the headline prettier">
+Collapsing to three classes or to bug vs non-bug raises macro-F1 mechanically (0.364 → 0.460 → 0.617), but the gap over always-bug barely moves (+0.134, +0.153, +0.156). A different scheme would make the model *look* better without making it better. So the four-class metric stays primary, and binary bug vs non-bug is reported next to its own baselines (majority 0.461, keywords 0.506 on validation).
+</Callout>
+<Source entry="Phase 1 · type task under alternative label schemes (post-hoc collapse, validation folds only)" />
+
+## Area becomes the primary target
+
+The same recipe on the 28 `topic:*` area labels (multi-label: one balanced logistic regression per area; an area is predicted at probability ≥ 0.5, and the top-scored area is always kept):
+
+<Bars client:visible
+  title="Area task: pooled validation (n = 12,530)"
+  subtitle="Macro-F1 with 95% intervals. Majority = always 'editor'."
+  digits={3}
+  domain={[0, 0.8]}
+  rows={[
+    { label: "Majority", value: 0.018, lo: 0.018, hi: 0.018, color: "base", group: "macro-F1" },
+    { label: "Keywords (area name in text)", value: 0.408, lo: 0.398, hi: 0.418, color: "base", group: "macro-F1" },
+    { label: "Balanced LR", value: 0.655, lo: 0.643, hi: 0.665, color: "s1", group: "macro-F1" },
+    { label: "Majority", value: 0.320, lo: 0.310, hi: 0.329, color: "base", group: "precision@1" },
+    { label: "Keywords", value: 0.381, lo: 0.368, hi: 0.393, color: "base", group: "precision@1" },
+    { label: "Balanced LR", value: 0.753, lo: 0.745, hi: 0.761, color: "s1", group: "precision@1" },
+  ]}
+/>
+<Source entry="Phase 1 · area task baselines, logged (validation folds only, 2016 start)" />
+
+A hand read of 59 area errors found them **mostly defensible**: of 30 random top-1 misses, 18 were ambiguous (another area is also right) and 10 were real misses. The weak areas each have a story. `core` behaves like a catch-all beside another area. `platforms` misses are fixable, because the text names Android or macOS. `thirdparty` is mostly a label set after diagnosis (a driver or browser found to be the cause), so it isn't recoverable from the report.
+
+<Callout kind="takeaway" title="Decision (2026-12-14): area is primary">
+Area errors are mostly defensible or fixable, while about half of type errors are label noise. Area also has a large, tight gap over its baselines and is the more useful action (who should look at this?). So area is the primary Phase 2 target, scored by macro-F1 with precision@1 and micro-F1 beside it. Type stays as a second task with its own bar.
+</Callout>
+<Source entry="Area becomes the primary target; type stays as a second task" file="decisions" />
+
+## Tuning, gated by a rule
+
+<RuleCard
+  id="1.T"
+  title="Adopt a tuned setting only if it beats the default"
+  verdict="adopted"
+  date="2026-12-14"
+  rule="Take the trial with the highest pooled macro-F1; adopt it only if its paired macro-F1 interval against the current default is entirely above 0. Otherwise keep the default."
+  outcome="Type: C = 1 scores 0.379 [0.365, 0.394], +0.017 [+0.005, +0.029] over C = 10, so it was adopted. Area: 25 trials form a flat plateau (0.63–0.66); the best (C = 10, threshold 0.4) is +0.003 [−0.002, +0.008], so the default was kept."
+/>
+
+<Lines client:visible
+  title="Type: macro-F1 vs regularisation strength C (pooled validation)"
+  subtitle="Smaller C = stronger regularisation = better minority-class F1 but lower accuracy (0.784 at C = 1 vs about 0.825 at C = 10)."
+  series={[{ name: "macro-F1", color: "s1", points: tuneType.map((t, i) => ({ x: i, y: t.macro_f1 })) }]}
+  xLabels={Object.fromEntries(tuneType.map((t, i) => [i, "C = " + t.C]))}
+  yDomain={[0.34, 0.39]}
+  yDigits={3}
+/>
+<Source entry="Phase 1 · tuning of the logistic regressions (validation folds only)" />
+
+<Callout kind="caveat">
+C = 1 is the lowest value tried and the trend is steady, so the optimum may be lower. The grid was not extended, because a second round on the same folds would add optimism. Picking the best of several trials on the same folds is mildly optimistic anyway, which is why the test set is the clean check.
+</Callout>
+
+## The test period, scored once
+
+Models were retrained on all labelled history before 2025-01-01 (`make_final_split`) with the settings already fixed, then scored a single time on 2025-01-01 onward.
+
+<div class="grid-3">
+  <Stat label="Area macro-F1, balanced LR (test, n = 9,034)" value="0.635" note="[0.621, 0.646] · micro-F1 0.698 · precision@1 0.760" tone="good" />
+  <Stat label="Type macro-F1, balanced LR, C = 1 (test, n = 7,945)" value="0.360" note="[0.335, 0.384] · accuracy 0.828 (always-bug 0.914)" tone="good" />
+  <Stat label="Bug vs non-bug macro-F1 (test)" value="0.621" note="[0.605, 0.636] · majority 0.478 · keywords 0.518" />
+</div>
+
+<Bars client:visible
+  title="Test period: macro-F1 of each baseline"
+  subtitle="Scored once. 95% week-bootstrap intervals."
+  digits={3}
+  domain={[0, 0.7]}
+  rows={[
+    { label: "Majority", value: testArea.majority.test_macro_f1, color: "base", group: "Area (28 labels)" },
+    { label: "Keywords", value: testArea.keywords.test_macro_f1, lo: testArea.keywords.test_macro_f1_ci_low, hi: testArea.keywords.test_macro_f1_ci_high, color: "base", group: "Area (28 labels)" },
+    { label: "Balanced LR", value: testArea.lr_balanced.test_macro_f1, lo: testArea.lr_balanced.test_macro_f1_ci_low, hi: testArea.lr_balanced.test_macro_f1_ci_high, color: "s1", group: "Area (28 labels)" },
+    { label: "Majority", value: testType.majority.test_macro_f1, color: "base", group: "Type (4 classes)" },
+    { label: "Keywords", value: testType.keywords.test_macro_f1, lo: testType.keywords.test_macro_f1_ci_low, hi: testType.keywords.test_macro_f1_ci_high, color: "base", group: "Type (4 classes)" },
+    { label: "Balanced LR (C = 1)", value: testType.tfidf_lr_balanced.test_macro_f1, lo: testType.tfidf_lr_balanced.test_macro_f1_ci_low, hi: testType.tfidf_lr_balanced.test_macro_f1_ci_high, color: "s1", group: "Type (4 classes)" },
+  ]}
+/>
+
+<Forest client:visible
+  title="Test period: paired differences, balanced LR minus baselines (macro-F1)"
+  rows={[
+    { label: "Area: LR − keywords", diff: 0.257, lo: 0.241, hi: 0.273 },
+    { label: "Area: LR − majority", diff: 0.615, lo: 0.601, hi: 0.626 },
+    { label: "Type: LR − keywords", diff: 0.075, lo: 0.045, hi: 0.104 },
+    { label: "Type: LR − majority", diff: 0.121, lo: 0.096, hi: 0.146 },
+  ]}
+/>
+<Source entry="Phase 1 · TEST SET, area task (scored once)" />
+<Source entry="Phase 1 · TEST SET, type task (scored once)" />
+
+<Bars client:visible
+  title="Area: per-label test F1 of the balanced LR"
+  subtitle="Orange = F1 below 0.5. Tooltip shows test support and the keyword baseline."
+  digits={2}
+  domain={[0, 1]}
+  rows={areaF1}
+  labelWidth={110}
+/>
+
+<Callout kind="caveat" title="Why test is a little below validation">
+Area: 0.635 on test vs 0.655 on validation. **i18n** (35 test issues) never occurs in training, and **vfx** (5) has under 5 training examples. The model never predicts such areas, and these two zeros alone lower macro-F1 by about 0.045. Type: 0.360 vs 0.379. Part of that is the mild optimism of choosing C on validation, and part is a change in class mix (bug is 91.4% of test issues vs about 85% in validation).
+</Callout>
+
+### The bars for Phase 2
+
+<div class="table-wrap"><table>
+<thead><tr><th>Task</th><th>Bar (test period, balanced LR)</th><th>To claim a win</th></tr></thead>
+<tbody>
+<tr><td>Area (primary)</td><td class="num">macro-F1 0.635 [0.621, 0.646] · micro 0.698 · P@1 0.760</td><td>paired macro-F1 interval above 0, same test issues</td></tr>
+<tr><td>Type (second task)</td><td class="num">macro-F1 0.360 [0.335, 0.384] · bug vs non-bug 0.621</td><td>same rule; report the label-noise ceiling</td></tr>
+<tr><td>Validation (for choosing)</td><td class="num">area 0.655 · type 0.379</td><td>the test period is never used for selection</td></tr>
+</tbody></table></div>
+<Source entry="Phase 1 complete: tuned type setting adopted, bars for Phase 2" file="decisions" />
+
+## Limits
+
+- C is tuned on a small grid and the text is truncated (5,000 body characters for word n-grams).
+- Error tags come from one reader (the assistant), not verified by a maintainer.
+- LightGBM is time-boxed and untuned, and its thread-count determinism was not checked.
+- The test period is **spent** for these configurations: nothing may be tuned on it again.
+
+## Interview questions for this phase
+
+<details>
+<summary>Why a time-based split, and what's a purge gap?</summary>
+
+Because a deployed model only ever predicts the future. Random splits leak future vocabulary and put burst near-duplicates on both sides. The purge gap handles the 3-day label delay: a training issue is kept only if its label existed when validation began, otherwise I'd be training on information from the validation period. Adding the validation-to-test purge removed 31 issues from the last fold.
+
+</details>
+
+<details>
+<summary>Why macro-F1 and not accuracy?</summary>
+
+Always answering bug scores 0.854 accuracy on validation and 0.914 on test, with zero skill. Macro-F1 averages per-class F1 equally, so the small classes count. Our LR has *lower* accuracy than always-bug (0.828 vs 0.914) because it gives up accuracy to find minority classes, and I report both.
+
+</details>
+
+<details>
+<summary>How do you know one model is better than another?</summary>
+
+Paired bootstrap: resample whole ISO weeks 1,000 times, score both models on the same resamples, and take the 95% interval of the difference. A claim needs the whole interval above 0. Weeks are the unit because issues within a week are correlated (release bursts). Example: on test, area LR minus keywords is +0.257 [+0.241, +0.273].
+
+</details>
+
+<details>
+<summary>What do class weights do mathematically, and what did they buy?</summary>
+
+Each class's loss terms are multiplied by $n/(K\,n_c)$, so the total loss weight is equal across classes. On pooled validation they added +0.052 [+0.036, +0.067] macro-F1 (2016 start) at about −0.027 accuracy.
+
+</details>
+
+<details>
+<summary>Why did you switch the primary target from type to area?</summary>
+
+Reading 100 type errors showed about half were label noise, ordinary bug reports labelled discussion, documentation or enhancement by a later decision, so no text model can fix them. Area errors were mostly defensible alternates or fixable misses, the area gap over baselines is large (0.655 vs 0.408 on validation), and routing to an area is the more useful action.
+
+</details>
+
+<details>
+<summary>Your test score is below validation. Is that a problem?</summary>
+
+It's expected and explainable. Area 0.635 vs 0.655: a new label (i18n) appears only in the test period and vfx is too rare, costing about 0.045 together. Type 0.360 vs 0.379: mild selection optimism plus a shift in class mix. Intervals nearly touch. Reporting it instead of re-tuning on test is the point.
+
+</details>
+
+<details>
+<summary>Why not just tune harder?</summary>
+
+The tuning rule was fixed first: adopt only if the paired interval beats the default. Area's 25 trials sat on a flat plateau and none beat the default. Every extra round on the same folds adds optimism. The test set is scored once, so that's where the clean answer comes from.
+
+</details>
+
+<details>
+<summary>What made your results reproducible?</summary>
+
+Every run is logged in MLflow with the git commit, dirty flag and DVC hashes. Logistic regression fits are pinned to one BLAS thread after I found multi-threaded fits flipped 0.3% of predictions. Bootstrap seeds are fixed (42), and the split is deterministic and order-independent by test.
+
+</details>
