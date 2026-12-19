@@ -65,8 +65,8 @@ def main() -> None:
         )
     m = x[x.kind == "model"]
     print(
-        "model summaries only (n=%d), faithfulness owner/judge means: %.2f / %.2f"
-        % (len(m), m.h_faithfulness.mean(), m.j_faithfulness.mean())
+        f"model summaries only (n={len(m)}), faithfulness owner/judge means: "
+        f"{m.h_faithfulness.mean():.2f} / {m.j_faithfulness.mean():.2f}"
     )
 
 
