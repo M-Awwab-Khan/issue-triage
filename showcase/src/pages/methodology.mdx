@@ -1,0 +1,190 @@
+---
+layout: ../layouts/Chapter.astro
+title: Methodology & rigor
+eyebrow: Cross-cutting · how every number was earned
+lede: The practices that apply to every phase. They're why the numbers on this site can be defended in an interview, including the ones that came out badly.
+tldr:
+  - "<strong>Time-based splits</strong>, never random: train on the past, validate on the next six months, test on 2025 onward, and score the test period <strong>once</strong>."
+  - "<strong>Pre-registration</strong>: the pass rule goes into <code>decisions.md</code> before the run. 11 rules so far: 5 passed, 6 did not."
+  - "<strong>Paired bootstrap intervals</strong> over whole ISO weeks (or issues/queries): \"A beats B\" only if the whole 95% interval of the difference is above 0."
+  - "<strong>Reproducibility chain</strong>: every result names a git commit, the DVC md5 of the data, and an MLflow run. GPU runs come back as run records and are replayed locally."
+  - "<strong>Privacy and safety</strong>: raw data never leaves the laptop, usernames are hashed or pseudonymised, secrets live only in env vars, issue text is treated as untrusted input."
+---
+import Callout from "../components/Callout.astro";
+import RuleCard from "../components/RuleCard.astro";
+import Source from "../components/Source.astro";
+import CodeExcerpt from "../components/CodeExcerpt.astro";
+import Stat from "../components/Stat.astro";
+import Verdict from "../components/Verdict.astro";
+import SplitTimeline from "../components/diagrams/m-SplitTimeline.astro";
+import ReplayFlow from "../components/diagrams/m-ReplayFlow.astro";
+import { RULES } from "../data/rules";
+
+## Time-based splits, not random
+
+Issues arrive over time, and the deployed system will only ever predict on issues **newer** than everything it was trained on. A random split breaks that. It mixes 2026 issues into training, so the model sees future vocabulary, such as new engine versions, new class names and new bug clusters after a release, and then gets tested on their neighbours. The score comes out higher than it would in production.
+
+So every split here is by `created_at`:
+
+<SplitTimeline />
+
+- **Rolling-origin validation.** Four 6-month expanding-window folds (validation starting 2023-01, 2023-07, 2024-01, 2024-07), training from 2016. Model selection pools all four, because one fold has only about 50 documentation issues. The pooled set is 10,357 issues for the type task.
+- **Purge gap.** A label counts if a human applied it within N = 3 days of creation. An issue created in the last 3 days before a boundary would get its label *after* the boundary, so it is dropped. `make_time_split` enforces this; 12 contract tests plus 3 more check it, and a mutation check broke the implementation six ways and the tests caught all six.
+- **Test period: 2025-01-01 onward**, scored once per configuration, with settings fixed beforehand. Phase 2's final models trained on everything before 2025 (`make_final_split`) with a fixed epoch count. No validation fold was left to pick an epoch on, and the test period must never be used for that.
+- **Phase 3 uses the same idea.** Duplicate queries are split by creation date (train before 2024, validation 2024, test from 2025), and each query is searched only against issues created **strictly before it** (the "as-of corpus").
+
+<CodeExcerpt file="src/triage/train/splits.py" symbol="make_time_split" title="the split everything else depends on" maxLines={40} />
+
+<Callout kind="caveat" title="Not measured yet">
+PLAN.md asks to "measure once how much a random split overstates accuracy". That experiment has <strong>not been run</strong>, so this site makes no claim about the size of the gap. The argument above is the reasoning, not a measurement.
+</Callout>
+
+<Callout kind="note" title="What leaks in, besides time">
+Features may only use what existed when the issue was created: title, the <em>original</em> body and author association. Never later comments, labels, assignees, close state or edited bodies. Phase 0 also rejected three candidate repos because their labels could be read straight off the issue form or template, so a classifier would only be parsing the form (home-assistant: 99.8% of bot area labels match the form's docs link). See <a href="/phase-0-data/">Phase 0</a>.
+</Callout>
+
+## The test set is touched once
+
+There are two pools of data. **Validation** is where choices get made, and its numbers are optimistic because the best option was picked on them. **Test** is a held-out period scored after every setting is frozen. Some consequences:
+
+- The Phase 1 type model was tuned to C = 1 on validation (pooled 0.379) and scored **0.360** on test. The gap is the optimism of choosing, plus a change in class mix (bug is 91.4% of test issues against about 85% in validation).
+- After Phase 2 scored the test period, the decision log says it is **"spent"** for those configurations. The Phase 2 error analysis on that period is labelled diagnostic, and any fix it suggests "must be judged on data this analysis has not seen".
+- In Phase 3 the NER gold set became the *development* set once its errors had been seen. Round 2 then labelled a **fresh** 150-issue test set and froze the widened rules at a git tag (`ner-rules-wide-frozen`) before reading any of it.
+
+<Callout kind="interview" title="How to say it">
+"Every time I looked at a set and changed something, that set stopped being a test set. When that happened I said so, called those numbers development numbers, and got fresh data for the claim. NER round 2 is the clearest case: 150 new issues, with the rules frozen at a commit beforehand."
+</Callout>
+
+## Pre-registration: the rule before the result
+
+Before a run that decides something, its pass rule is written into `decisions.md` and committed. Then the result is reported against that rule, whatever it is. This blocks the two usual ways evaluations go wrong: reporting the lucky seed, and moving the bar once you've seen the number.
+
+<div class="grid-3">
+  <Stat label="Pre-registered rules (Phases 1–3)" value={String(RULES.length)} />
+  <Stat label="Passed or adopted" value={String(RULES.filter((r) => r.verdict === "met" || r.verdict === "adopted").length)} tone="good" />
+  <Stat label="Failed, missed or dropped" value={String(RULES.filter((r) => r.verdict !== "met" && r.verdict !== "adopted").length)} tone="bad" />
+</div>
+
+### Phase 1
+
+{RULES.filter((r) => r.phase === "Phase 1").map((r) => <RuleCard id={r.id} title={r.title} verdict={r.verdict} rule={r.rule} outcome={r.outcome} date={r.date} />)}
+
+### Phase 2
+
+{RULES.filter((r) => r.phase === "Phase 2").map((r) => <RuleCard id={r.id} title={r.title} verdict={r.verdict} rule={r.rule} outcome={r.outcome} date={r.date} />)}
+
+### Phase 3
+
+{RULES.filter((r) => r.phase === "Phase 3").map((r) => <RuleCard id={r.id} title={r.title} verdict={r.verdict} rule={r.rule} outcome={r.outcome} date={r.date} />)}
+
+<Callout kind="honest" title="The rule that was changed after the measurement">
+The CPU latency budget is the one case where the bar moved. The Phase 2 target was a p95 under 100 ms. The measured int8 model came in at 868 ms (4 threads), so the budget was relaxed to 1,000 ms for <em>asynchronous</em> triage (about 15 issues a day, queued). The decision log says it plainly: <em>"the new number was chosen after the measurement … so 'meets the budget' is by construction."</em> It shows the model is cheap enough for this volume. It is not evidence of interactive speed.
+</Callout>
+
+## Bootstrap intervals and paired differences
+
+A point estimate like "macro-F1 0.670" says nothing about how much it would move on a different sample of issues. The project attaches a **95% percentile bootstrap interval** to every headline number:
+
+1. Split the test items into groups (see below).
+2. Draw as many groups as there are, **with replacement**, and recompute the metric. Repeat $B = 1{,}000$ times (seed 42).
+3. The interval is the 2.5th to 97.5th percentile of the $B$ values.
+
+$$
+\hat\theta^{*(b)} = \theta\bigl(\text{groups } g_1^{(b)},\dots,g_G^{(b)}\bigr),\qquad
+\mathrm{CI}_{95\%} = \bigl[\,q_{0.025}(\hat\theta^{*}),\; q_{0.975}(\hat\theta^{*})\,\bigr]
+$$
+
+### Paired: the same resample for both systems
+
+To compare model A with baseline B, **both are scored on the same resampled groups** in each draw, and the interval is computed on the *difference*:
+
+$$
+\Delta^{*(b)} = \theta_A\bigl(\text{draw } b\bigr) - \theta_B\bigl(\text{draw } b\bigr),\qquad
+\text{"A beats B"} \iff q_{0.025}(\Delta^{*}) > 0
+$$
+
+Pairing cancels out what both systems share, such as the hard weeks, the easy weeks and the class mix. The interval of the difference ends up much tighter than either model's own interval. In Phase 2, ModernBERT is 0.670 [0.657, 0.680] and the logistic regression is 0.635 [0.621, 0.646]. The two single-model intervals nearly touch, but the paired difference is +0.035 [+0.025, +0.045], clearly above 0.
+
+<CodeExcerpt file="src/triage/eval/metrics.py" symbol="_resample" title="the same drawn groups for every model = paired" notes={[
+  { at: "idx = rng.integers(0, n_groups, size=(m, n_groups))", text: "one draw of group indices, with replacement, shared by every array in <code>per_group</code>." },
+  { at: "counts[idx].sum(axis=1)", text: "sum per-group confusion matrices instead of re-scoring rows, which is fast. Macro-F1 is then computed from the summed matrix." },
+]} />
+
+<CodeExcerpt file="src/triage/eval/metrics.py" symbol="paired_difference" maxLines={50} />
+
+### Why resample weeks, not rows
+
+Issues in one week are not independent. A release brings a burst of similar reports, and one bug gets filed several times. Resampling single issues treats them as independent and gives **intervals that are too narrow**. So classification and duplicate intervals resample whole **ISO weeks**. NER intervals resample **issues** (the unit annotated), and the summary-judge intervals resample **items/threads**.
+
+<Callout kind="caveat">
+Intervals measure sampling noise over test items, not seed noise. Seed noise was measured where it mattered: three ModernBERT seeds (sd 0.005 area macro-F1) and three MiniLM fine-tune seeds (MRR 0.496 / 0.488 / 0.490). The threshold study's bootstrap also didn't re-tune thresholds inside each resample, so those intervals are "a little too narrow" (its own words).
+</Callout>
+
+<Source entry="Evaluation design for the type task (Phase 1)" file="decisions" />
+
+## The reproducibility chain
+
+The project rule: **a result that can't be reproduced from a commit plus a data hash doesn't go into `results.md`.** Every MLflow run is tagged with:
+
+| Tag | What it pins |
+|---|---|
+| `git_commit`, `git_dirty` | the exact code (and whether the tree had uncommitted changes) |
+| `dvc_raw_md5`, `dvc_processed_md5` | the exact dataset, read from `dvc.lock` (raw `85e5d396…`, cleaned `fb077d87…`) |
+| `label_mapping_version` | which raw labels were collapsed into which targets |
+| `record_sha256` (GPU runs) | the run record that produced it |
+
+Data is versioned with **DVC** as pipeline stages in `dvc.yaml` and `dvc.lock`. The private raw layer lives on a local remote. Only the cleaned layer goes to a private Cloudflare R2 bucket, so Kaggle can pull it.
+
+### GPU runs: the run-record replay
+
+The MLflow server runs on the laptop at 127.0.0.1, and Kaggle can't reach it. So a notebook never talks to MLflow. It writes a **run record** (params, per-epoch history, commit, DVC md5, seed, GPU) plus its predictions. A local `triage replay` then refuses the record if anything doesn't check out, **recomputes every metric from the predictions**, and only then logs the run.
+
+<ReplayFlow />
+
+<CodeExcerpt file="src/triage/train/replay.py" symbol="replay" maxLines={58} notes={[
+  { at: "if dirty and accept_dirty is None", text: "a dirty-tree record is refused unless a reason is given. The reason becomes a <code>dirty_override</code> tag; <code>git_dirty = true</code> is never edited away." },
+  { at: "record[key] != local[key]", text: "the notebook must have used exactly the data this checkout's <code>dvc.lock</code> names." },
+  { at: "abs(best[name] - local_value) > TOLERANCE", text: "the notebook's printed metric must match the locally recomputed one. A notebook can't be trusted by its own printout." },
+  { at: "_already_replayed", text: "the same record can't be logged twice." },
+]} />
+
+<Callout kind="honest" title="Two runs that carry a weaker claim">
+DistilBERT E1 and E1b came back with <code>git_dirty = true</code> (leftover untracked files in the Kaggle clone). Re-running E1 would have cost 47 minutes of GPU, and editing the flag would have falsified the record. So they were replayed with <code>--accept-dirty "reason"</code>, and results.md says so. The decision log adds: "use a clean run for any number that goes into the README, a CV or the final claim."
+</Callout>
+
+### Determinism down to BLAS threads
+
+Phase 1 found that class-weighted logistic regressions differed by about 0.003 macro-F1 between otherwise identical runs. The cause was multi-threaded BLAS adding floating-point sums in a different order (8 of 2,920 predictions differed). The fix pins the fit to one thread (`threadpool_limits(1)`, about 15% slower), so a fixed thread count gives identical results. Deep-learning runs fix seeds (42, 43, 44), and claims about a final model use three seeds.
+
+## Honest-reporting rules
+
+- **Baselines stay in every table.** Majority and keyword rules in Phase 1, the logistic regression in Phase 2, BM25 and zero-shot in Phase 3, narrow rules for NER, the lead summary for summarization.
+- **Dev vs test numbers are labelled.** The prompt-injection rate after hardening (5 of 20) was measured on the same 20 cases that motivated the fix, so it's a <Verdict v="dev" size="sm" /> number, not a fresh test.
+- **Post-hoc analyses are labelled as such.** For example, "Analysis added AFTER R2 was evaluated" (the NER overlap check) and the J1 post-hoc split. Nothing was tuned after them.
+- **Nothing is rounded up.** The Phase 3 allowed claims spell out what may not be said (judge faithfulness scores as a quality number, NER numbers without "model-labelled gold", duplicate recall as product accuracy).
+- **Who did what is stated.** The gold NER labels were made by a model and *read through* by the owner without edits, so they're described as "model-labelled gold", never "human-annotated". Hand-read error tags were done by the assistant and say so.
+- **Ensembles aren't passed off as the deployed model.** The three-seed average (0.684) triples serving cost. The claim for one deployed model is the single-seed range.
+
+## Privacy and security
+
+| Risk | What the project does |
+|---|---|
+| Raw issues hold usernames, e-mails and logs | `data/` is gitignored and never published. Only the cleaned layer goes to the private R2 bucket. Usernames are **hashed** in processed data (`HASH_SALT`). This site ships only aggregate numbers, and a test refuses any exported file with text-like keys, e-mails or @mentions |
+| Thread text sent to an LLM API | A scrubber replaces every participant's login with a per-thread pseudonym (`Reporter`, `User1` …), masks e-mails, IPs, tokens and home-directory names. Measured on all 6,794 threads: 0 known logins and 0 e-mails left. It **can't** catch names written in prose |
+| Secrets | Only in env vars or `.env` (gitignored), with `.env.example` listing names only. Notebook keys come from the platform's secret store, and a run record never contains one |
+| Writing to someone else's repo | **Shadow mode**: the target repo is read-only. Write tools will exist only for an owned test repo |
+| Issue text is untrusted input | Delimited, with a system instruction saying it's data. Delimiter tags inside the text are neutralised. Injection cases are part of the evaluation (10 of 20 obeyed, then 5 of 20 after hardening), and summaries are advisory, never the input to an action |
+| Third-party model terms | wiro.ai terms reviewed by the owner before any real text was sent. The d1 model's licence (LFM Open License v1.0) is recorded as not cleared by legal/compliance |
+
+## Compute budget
+
+Training ran on **free Kaggle T4 GPUs** (about 30 h a week). Serving and evaluation run on a **laptop CPU** (AMD, 12 logical cores, no GPU). That shaped many decisions:
+
+- Phase 2 searched on **one** validation fold (the last), because scoring every candidate on four folds would have taken about four times the GPU hours. The winner was not re-checked on an earlier fold, and that caveat is stated.
+- LoRA ranks 8 and 32, DeBERTa-v3-small, frozen embeddings and the 1,024-token run were **dropped for time**. They are listed as not run, not as failures.
+- A ModernBERT final run takes about 12,252–12,924 s on a T4. The d1 LoRA arm took 6,497 s for one pass over 16,000 issues.
+- CPU latency was measured on the target CPU, and that's what produced the 868 ms p95 result.
+
+<Callout kind="takeaway">
+Each practice on this page answers a question an interviewer could ask: "How do you know it isn't leakage?" (time splits, as-of corpus), "How do you know it isn't noise?" (paired week bootstrap, seeds), "Did you pick the threshold after seeing the score?" (pre-registration), and "Can you reproduce it?" (commit + DVC md5 + MLflow run).
+</Callout>

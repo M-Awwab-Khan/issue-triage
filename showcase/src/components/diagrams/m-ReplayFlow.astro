@@ -1,0 +1,37 @@
+---
+// How a GPU run on Kaggle becomes a number in results.md without Kaggle ever talking to MLflow.
+const steps = [
+  { x: 10, title: "Kaggle / Colab", lines: ["train at a pinned commit", "no network to the laptop"] },
+  { x: 200, title: "Run record", lines: ["JSON: params, history,", "commit, DVC md5, seed, GPU", "+ predictions.parquet"] },
+  { x: 390, title: "triage replay", lines: ["refuse dirty tree*", "check DVC md5 = dvc.lock", "recompute metrics locally"] },
+  { x: 580, title: "Local MLflow", lines: ["run with tags:", "git_commit · dvc md5", "record_sha256"] },
+];
+---
+<figure class="m-flow">
+  <svg viewBox="0 0 780 190" role="img" aria-label="Run record replay flow from Kaggle to local MLflow to results.md">
+    <defs>
+      <marker id="m-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="var(--ink-2)" /></marker>
+    </defs>
+    {steps.map((s, i) => (
+      <g>
+        <rect x={s.x} y="20" width="170" height="104" rx="9" fill="var(--surface-2)" stroke="var(--rule-strong)" />
+        <text x={s.x + 12} y="44" class="h">{s.title}</text>
+        {s.lines.map((l, j) => <text x={s.x + 12} y={66 + j * 17} class="l">{l}</text>)}
+        {i < steps.length - 1 && <line x1={s.x + 172} y1="72" x2={s.x + 188} y2="72" stroke="var(--ink-2)" stroke-width="1.5" marker-end="url(#m-arr)" />}
+      </g>
+    ))}
+    <path d="M665,126 V152 H420" fill="none" stroke="var(--accent)" stroke-width="1.5" marker-end="url(#m-arr)" />
+    <rect x="250" y="140" width="170" height="30" rx="6" fill="var(--accent-soft)" stroke="var(--accent)" />
+    <text x="262" y="160" class="h2">docs/results.md entry</text>
+    <text x="10" y="184" class="foot">* a dirty-tree record is accepted only with --accept-dirty "reason"; the run keeps git_dirty = true plus a dirty_override tag</text>
+  </svg>
+</figure>
+
+<style>
+  .m-flow { margin: 0 0 1.4rem; background: var(--surface); border: 1px solid var(--rule); border-radius: var(--radius); padding: 0.8rem; overflow-x: auto; }
+  svg { width: 100%; min-width: 600px; height: auto; display: block; font-family: var(--font-body); }
+  .h { font-size: 13.5px; font-weight: 600; fill: var(--ink); font-family: var(--font-display); }
+  .h2 { font-size: 12.5px; font-weight: 500; fill: var(--ink); font-family: var(--font-mono); }
+  .l { font-size: 11.5px; fill: var(--ink-2); font-family: var(--font-mono); }
+  .foot { font-size: 10.5px; fill: var(--muted); }
+</style>
