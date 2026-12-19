@@ -1,0 +1,318 @@
+---
+layout: ../layouts/Chapter.astro
+title: "Phase 3 · Duplicate detection"
+eyebrow: "Phase 3a · retrieval, reranking, contrastive fine-tuning"
+lede: "Given a new issue, rank every earlier issue so that a known duplicate shows up near the top. BM25 → zero-shot embeddings → a contrastive fine-tune, with a reranker tried and rejected along the way."
+status: "Done 2026-12-18 · PRs 3.1 to 3.4"
+files: ["src/triage/dedup/", "scripts/phase3/dedup_*.py", "notebooks/15_dedup_finetune_kaggle.ipynb"]
+tldr:
+  - "<strong>Task framed as retrieval</strong>: for each later issue of a known duplicate pair, search all <em>strictly earlier</em> issues; score recall@k and MRR on 700 test queries from 2025 on."
+  - "<strong>BM25 MRR 0.299 → zero-shot MiniLM 0.416 → fine-tuned MiniLM 0.496</strong> [0.466, 0.526]; paired gain over zero-shot +0.080 [0.058, 0.102], pre-registered rule met, all 3 seeds agree."
+  - "<strong>Two zero-shot cross-encoder rerankers made ranking worse</strong> (top-50 MRR −0.080 and −0.165) and cost 1,291 ms p50 for just 10 pairs on CPU, so there is no reranker."
+  - "Every recall is a <strong>lower bound</strong>: only duplicates a maintainer marked are known, so a real but unmarked duplicate in the top 10 counts as a miss."
+---
+import Callout from "../components/Callout.astro";
+import RuleCard from "../components/RuleCard.astro";
+import Stat from "../components/Stat.astro";
+import Source from "../components/Source.astro";
+import CodeExcerpt from "../components/CodeExcerpt.astro";
+import Encoders from "../components/diagrams/p3-encoders.astro";
+import Bars from "../components/charts/Bars.tsx";
+import Forest from "../components/charts/Forest.tsx";
+import Lines from "../components/charts/Lines.tsx";
+import base from "../data/generated/dedup_baselines.json";
+import dense from "../data/generated/dedup_dense.json";
+import bgeb from "../data/generated/dedup_dense_bge_base.json";
+import ft from "../data/generated/dedup_finetuned.json";
+import { RULES } from "../data/rules";
+
+export const rule = (id) => RULES.find((r) => r.id === id);
+export const T = {
+  "Recency (newest first)": base.test.recency,
+  "TF-IDF (clean)": base.test.tfidf,
+  "BM25 (clean)": base.test.bm25,
+  "MiniLM zero-shot": dense.minilm.test,
+  "bge-small zero-shot": dense["bge-small"].test,
+  "bge-base zero-shot": bgeb["bge-base"].test,
+  "MiniLM fine-tuned (s42)": ft["minilm-ft-s42"].test,
+};
+export const COLORS = { "Recency (newest first)": "base", "TF-IDF (clean)": "base", "BM25 (clean)": "base", "MiniLM zero-shot": "s1", "bge-small zero-shot": "s1", "bge-base zero-shot": "s1", "MiniLM fine-tuned (s42)": "s3" };
+
+## The problem
+
+A large repository gets the same bug reported again and again. Godot has **1,575 known duplicate pairs** in the dataset, and **200 originals have more than one duplicate** (up to 13). The median gap between a duplicate and its original is **138 days**, and the 90th percentile is about **1,000 days**. A duplicate finder therefore cannot just look at last week's issues. It has to search the whole history.
+
+The product question is: *when a new issue arrives, can we show a short list of earlier issues that likely contains its duplicate?* That is a **ranking** problem, not a yes/no classifier. So it is evaluated the way search engines are, with recall@k and MRR.
+
+<div class="grid-3">
+  <Stat label="Duplicate pairs (union of two GitHub signals)" value="1,575" note="806 marked only · 751 both sides · 18 closed only" />
+  <Stat label="Queries (later issue of a pair)" value="1,562" note="train 765 · validation 97 · test 700" />
+  <Stat label="Relevant issues per query" value="1.48" note="mean; max 13 · 374 queries have more than one" />
+</div>
+<Source entry="Phase 3.1 · duplicate detection: pairs, split and sparse baselines (TF-IDF, BM25)" />
+
+## How the evaluation is built (3.1)
+
+### Pairs, groups and "any duplicate counts"
+GitHub records duplicates in two places: the duplicate's `ClosedEvent.duplicateOf` and the original's `MarkedAsDuplicateEvent`. The union gives the pairs. Each pair is ordered by creation time, and **the later issue is the query**.
+
+Duplicates are **transitive**. If B duplicates A and C duplicates B, then C's relevant set is A and B. The code builds connected components with union-find (`components` in `pairs.py`): **1,196 groups**, the largest with 14 issues. A query counts as a hit if **any** earlier member of its group appears in the top k. That matches the product: one correct link is enough for a maintainer.
+
+### The as-of corpus: no peeking at the future
+Each query is searched against **every issue created strictly before it**, never itself and never a later issue. Rows are sorted by creation time, so the candidates of the query at row *p* are rows 0 … *p*−1. This is the retrieval version of the project's no-leakage rule: when an issue is opened, later issues do not exist yet.
+
+<CodeExcerpt file="src/triage/dedup/retrieval.py" symbol="rank_of_best_relevant" title="rank of the best relevant issue, earlier issues only" notes={[
+  { at: "s = block[j, :p]", text: "Only rows before the query are candidates. This one slice <em>is</em> the as-of rule." },
+  { at: "rel.max() >= p", text: "Fails loudly if a 'relevant' issue is not earlier than its query, which would mean a bad pair." },
+  { at: "(s >= best).sum()", text: "Ties are counted <strong>against</strong> the method, so a scorer that gives everything the same score gets the worst rank, not a lucky one." },
+]} />
+
+### The time split
+Queries are split by their creation date, the same way the classifiers were split:
+
+<div class="table-wrap"><table>
+<thead><tr><th>Split</th><th>Query created</th><th class="num">Queries</th><th>Used for</th></tr></thead>
+<tbody>
+<tr><td>Train</td><td>before 2024-01-01</td><td class="num">765</td><td>fitting vocabulary / IDF, fine-tuning pairs (3.4)</td></tr>
+<tr><td>Validation</td><td>2024</td><td class="num">97</td><td>choosing text mode; too small for fine choices</td></tr>
+<tr class="hl"><td>Test</td><td>from 2025-01-01</td><td class="num">700</td><td>scored once per method</td></tr>
+</tbody></table></div>
+
+### Metrics
+
+For each query, take **r**, the rank of its *best-ranked* relevant issue (1 = first place).
+
+$$
+\text{recall@}k = \frac{1}{|Q|}\sum_{q \in Q} \mathbb{1}[\,r_q \le k\,]
+\qquad
+\text{MRR} = \frac{1}{|Q|}\sum_{q \in Q} \frac{1}{r_q}
+$$
+
+Recall@10 answers "is a duplicate in the list a maintainer would scan?". MRR rewards putting it *first*: rank 1 scores 1, rank 2 scores 0.5, rank 10 scores 0.1. The project uses MRR as the headline metric for pass rules.
+
+<CodeExcerpt file="src/triage/dedup/evaluate.py" symbol="per_query_values" title="recall@k and MRR from ranks" />
+
+<Callout kind="definition" title="Week bootstrap">
+Intervals resample <strong>whole ISO weeks</strong> of queries (1,000 resamples, seed 42), not single queries. Duplicates come in bursts: a broken release produces several reports of the same bug in the same week. Those queries are not independent, so resampling them one by one would make the intervals too narrow. A <strong>paired</strong> difference resamples the same weeks for both systems and asks "is A better than B on the same queries?". That is the main evidence used on this page.
+</Callout>
+
+<Callout kind="caveat" title="Every recall here is a lower bound">
+Only duplicates a maintainer <em>marked</em> are known. If the system finds a real duplicate that nobody marked, it is scored as a miss. So the absolute numbers are <strong>not product accuracy</strong>. Comparisons between methods on the same queries are still fair, because every method faces the same missing labels. For the same reason, a "hard negative" from the same area may really be an unmarked duplicate.
+</Callout>
+
+## Sparse baselines: TF-IDF and BM25 (3.1)
+
+Before any neural model, two classic lexical scorers set the floor.
+
+**TF-IDF cosine.** Each issue becomes a vector of term weights: term frequency times inverse document frequency. The score is the cosine of the angle between two vectors:
+
+$$
+w_{t,d} = \mathrm{tf}(t,d)\cdot \log\frac{N}{\mathrm{df}(t)} ,\qquad
+\cos(q,d) = \frac{\mathbf{w}_q\cdot \mathbf{w}_d}{\lVert \mathbf{w}_q\rVert\,\lVert \mathbf{w}_d\rVert}
+$$
+
+**BM25** (Okapi, with Lucene's IDF) fixes two weaknesses of raw TF-IDF. Term frequency **saturates**, controlled by $k_1$, so repeating a word 50 times doesn't count 50 times. Long documents are **length-normalised**, controlled by $b$:
+
+$$
+\text{BM25}(q,d) = \sum_{t \in q} \underbrace{\ln\!\Bigl(1+\frac{N-\mathrm{df}(t)+0.5}{\mathrm{df}(t)+0.5}\Bigr)}_{\mathrm{idf}(t)}\cdot
+\frac{\mathrm{tf}(t,d)\,(k_1+1)}{\mathrm{tf}(t,d)+k_1\bigl(1-b+b\,\frac{|d|}{\mathrm{avgdl}}\bigr)}
+\qquad k_1 = 1.2,\; b = 0.75
+$$
+
+Vocabulary, IDF and average length are fitted on issues before 2024-01-01 only. Three text modes were compared **on validation**: title only, title + raw body, and title + body with the template headers and system-information section removed ("clean"). Clean won for both methods (BM25 validation MRR 0.271 vs 0.180 full vs 0.116 title). Template boilerplate ("### Steps to reproduce", the system info) is the same in every issue, so it makes unrelated issues look alike.
+
+<CodeExcerpt file="src/triage/dedup/retrieval.py" symbol="bm25" title="BM25 as a sparse matrix product" />
+
+On test, BM25 beats TF-IDF: paired MRR **−0.056 [−0.081, −0.031]** for TF-IDF minus BM25. BM25 finds a known duplicate in its top 10 for **45%** of queries and in its top 50 for **60%**. That means 40% of known duplicates are not even in BM25's top 50.
+
+## Zero-shot dense retrieval (3.2)
+
+<Encoders />
+
+A **bi-encoder** turns each issue into one vector, once. Searching is then a dot product against precomputed vectors (exact search over 64,806 vectors is fast). The models were used **as published, with nothing trained**: `all-MiniLM-L6-v2` (mean pooling) and `bge-small-en-v1.5` (CLS pooling). Input is the clean text cut to 256 tokens, with no instruction prefix, and vectors are scaled to length 1 so the dot product equals cosine similarity.
+
+<CodeExcerpt file="src/triage/dedup/candidates.py" symbol="exact_top" title="exact top-k among earlier issues" notes={[
+  { at: "s = vec[:p] @ vec[p]", text: "Cosine similarity of the query (row p) with every earlier issue. This is exact search, not approximate." },
+  { at: "np.argpartition", text: "Gets the top k in O(n) without sorting all p scores, then sorts only those k." },
+]} />
+
+Both dense models beat BM25 on every metric with intervals above 0 (MiniLM MRR **+0.117 [0.084, 0.149]**, bge-small **+0.121 [0.088, 0.152]**). They tie with each other. The rule written before the run sent the best *validation* MRR to the next step, which picked MiniLM (0.364 vs 0.362, effectively a tie). MiniLM is also twice as fast to embed (75 ms vs 149 ms p50 per issue). A larger model, bge-base, was run later on Kaggle as a ceiling and gave the same MRR (0.419). **Model size is not what limits the first stage.**
+
+<Bars client:visible title="Test MRR by method (700 queries, 95% week-bootstrap intervals)" subtitle="Gray = lexical baselines, blue = zero-shot embeddings, green = fine-tuned" domain={[0, 0.6]} rows={Object.entries(T).map(([k, v]) => ({ label: k, value: v.mrr[0], lo: v.mrr[1], hi: v.mrr[2], color: COLORS[k] }))} legend={[{label:"lexical baseline", color:"base"},{label:"zero-shot dense", color:"s1"},{label:"fine-tuned dense", color:"s3"}]} />
+
+<Lines client:visible title="Recall@k on the test queries" subtitle="Share of queries with a known duplicate in the top k. Lower bounds (unmarked duplicates count as misses)." yDomain={[0, 1]} xLabels={{0: "k=1", 1: "k=5", 2: "k=10", 3: "k=50"}} xLabel="list length k" series={[
+  { name: "BM25", color: "base", points: ["recall@1","recall@5","recall@10","recall@50"].map((m, i) => ({ x: i, y: base.test.bm25[m][0] })) },
+  { name: "TF-IDF", color: "base", dashed: true, points: ["recall@1","recall@5","recall@10","recall@50"].map((m, i) => ({ x: i, y: base.test.tfidf[m][0] })) },
+  { name: "MiniLM zero-shot", color: "s1", points: ["recall@1","recall@5","recall@10","recall@50"].map((m, i) => ({ x: i, y: dense.minilm.test[m][0] })) },
+  { name: "MiniLM fine-tuned", color: "s3", points: ["recall@1","recall@5","recall@10","recall@50"].map((m, i) => ({ x: i, y: ft["minilm-ft-s42"].test[m][0] })) },
+]} />
+<Source entry="Phase 3.2 · duplicate detection: zero-shot bi-encoders (MiniLM, bge-small), exact search, and pgvector HNSW vs exact" />
+
+### Does approximate search (pgvector HNSW) change anything?
+In production the vectors would live in Postgres with **pgvector** and an **HNSW** index (approximate nearest neighbours). This was checked offline with MiniLM vectors (HNSW m=16, ef_construction=64, cosine, 700 test queries). The as-of rule was applied in SQL as `row_id < query row`:
+
+<div class="table-wrap"><table>
+<thead><tr><th>Search</th><th class="num">rows returned (of 50)</th><th class="num">top-10 overlap with exact</th><th class="num">recall@10</th><th class="num">p50 / p95 ms</th></tr></thead>
+<tbody>
+<tr class="base"><td>Exact (numpy)</td><td class="num">50</td><td class="num">1</td><td class="num">0.589</td><td class="num">–</td></tr>
+<tr><td>HNSW, default ef_search=40</td><td class="num">33.6</td><td class="num">0.993</td><td class="num">0.586</td><td class="num">3.7 / 4.7</td></tr>
+<tr class="hl"><td>HNSW, ef_search=200</td><td class="num">50.0</td><td class="num">0.999</td><td class="num">0.589</td><td class="num">6.9 / 8.2</td></tr>
+<tr><td>HNSW iterative scan, ef_search=100</td><td class="num">50.0</td><td class="num">0.997</td><td class="num">0.587</td><td class="num">5.1 / 6.4</td></tr>
+</tbody></table></div>
+
+<Callout kind="why" title="The filtered-query trap">
+HNSW finds the nearest neighbours <em>first</em> and applies the <code>WHERE row_id &lt; query</code> filter <em>afterwards</em>. With the default ef_search=40, later issues get filtered out of the candidate pool and only 33.6 of 50 rows come back. Raising ef_search to 200, or using pgvector's iterative scan, returns a full list. Approximate search costs at most 0.003 recall@10. Latency includes the round trip to a local container on a laptop, so it is not a production figure.
+</Callout>
+
+## Reranking with a cross-encoder (3.3): a negative result
+
+The textbook pipeline is to **retrieve with a bi-encoder, then rerank the top 50 with a cross-encoder**. The cross-encoder reads the query and one candidate together, so it can compare them word by word. Two published zero-shot rerankers were tried: `ms-marco-MiniLM-L-6-v2` and `bge-reranker-base`. Variants reordered the top 10, 20 or 50, or fused the two orderings with reciprocal rank fusion (RRF, $\text{score}=\sum 1/(60+\text{rank})$, nothing to tune).
+
+<RuleCard id="3.3" title={rule("3.3").title} verdict="not-met" rule={rule("3.3").rule} outcome={rule("3.3").outcome} date="2026-12-18" />
+
+<Forest client:visible title="Reranking vs the MiniLM first stage: paired MRR difference (700 test queries)" subtitle="Every variant except small-model fusion is significantly WORSE than not reranking" rows={[
+  { label: "ms-marco · rerank top 10", diff: -0.038, lo: -0.061, hi: -0.014 },
+  { label: "ms-marco · rerank top 20", diff: -0.051, lo: -0.076, hi: -0.025 },
+  { label: "ms-marco · rerank top 50", diff: -0.080, lo: -0.107, hi: -0.053 },
+  { label: "ms-marco · RRF fusion top 50", diff: -0.004, lo: -0.021, hi: 0.013 },
+  { label: "bge-reranker · rerank top 10", diff: -0.082, lo: -0.106, hi: -0.058 },
+  { label: "bge-reranker · rerank top 20", diff: -0.121, lo: -0.151, hi: -0.093 },
+  { label: "bge-reranker · rerank top 50", diff: -0.165, lo: -0.198, hi: -0.134 },
+  { label: "bge-reranker · RRF fusion top 50", diff: -0.052, lo: -0.073, hi: -0.031 },
+]} />
+
+<Bars client:visible title="CPU cost per new issue (p95 ms, 4 threads, fp32)" subtitle="Embedding one issue vs cross-encoding its candidate pairs; the dashed line is the 1,000 ms budget" digits={0} unit=" ms" ref1={{ value: 1000, label: "1,000 ms budget" }} rows={[
+  { label: "MiniLM embed", value: 89, color: "s1", note: "p50 75 ms" },
+  { label: "bge-small embed", value: 178, color: "s1", note: "p50 149 ms" },
+  { label: "bge-base embed", value: 528, color: "s1", note: "p50 474 ms" },
+  { label: "cross-encoder, 10 pairs", value: 1353, color: "s2", note: "p50 1,291 ms (ms-marco-MiniLM)" },
+  { label: "cross-encoder, 20 pairs", value: 2692, color: "s2", note: "p50 2,585 ms" },
+  { label: "cross-encoder, 50 pairs", value: 5919, color: "s2", note: "p50 5,684 ms" },
+]} />
+<Source entry="Phase 3.3 · duplicate detection: cross-encoder reranking of the MiniLM top 50 (negative result) and the bge-base ceiling" />
+
+<Callout kind="honest" title="Why didn't the reranker help?">
+Untested hypotheses, stated as hypotheses: (1) both rerankers were trained on MS MARCO-style <em>short web queries against passages</em>, while here a whole issue is compared with a whole issue; (2) the pair is cut to 384 tokens in total (about 190 per side), while the first stage sees 256 per issue. Note also: the larger reranker was <em>worse</em>, and small-model fusion looked slightly ahead on the 97 validation queries (0.382 vs 0.364) but not on test. 97 queries are too few to make choices on. The conclusion is limited to these two zero-shot models on this data. It is not a statement about rerankers in general.
+</Callout>
+
+## Contrastive fine-tuning of the bi-encoder (3.4)
+
+With the zero-shot options exhausted (three dense models at about 0.42, rerankers hurting), the remaining lever was to **teach the bi-encoder what "duplicate" means in Godot's issue tracker**, using the 998 known (query, positive) pairs from before 2024.
+
+### The loss: InfoNCE with in-batch and hard negatives
+
+A batch has *B* queries $q_i$, each with its positive $d_i$ (an earlier member of its duplicate group) and one **hard negative**. Every other document in the batch serves as a negative for query *i* ("in-batch negatives"), so a batch of 32 gives each query about 63 negatives at no extra cost. With unit vectors and scale $s = 20$ (temperature 0.05):
+
+$$
+\mathcal{L} = -\frac{1}{B}\sum_{i=1}^{B} \log
+\frac{\exp\bigl(s\, q_i^{\top} d_i\bigr)}{\sum_{j \,\notin\, G(i)\setminus\{i\}} \exp\bigl(s\, q_i^{\top} d_j\bigr)}
+$$
+
+This is cross-entropy where the "correct class" for query *i* is document *i*. $G(i)$ is the query's own duplicate group. **Every other member of the group is masked out of the denominator**: if two queries from the same group share a batch, the model must not be penalised for scoring the other one high.
+
+<CodeExcerpt file="src/triage/dedup/finetune.py" symbol="contrastive_loss" title="InfoNCE with duplicate-group masking" notes={[
+  { at: "sims = scale * (q @ d.T)", text: "B × D similarity matrix; with unit vectors each entry is a cosine in [−1, 1], scaled by 20." },
+  { at: "in_group = ...", text: "True where document j is in query i's duplicate group (group ids from the TRAINING pairs only)." },
+  { at: "masked_fill(in_group & ~own, -inf)", text: "Group-mates other than the designated positive get −∞, so exp(−∞) = 0 drops them from the softmax." },
+  { at: "F.cross_entropy(sims, torch.arange(b))", text: "Row i's target is column i, its own positive." },
+]} />
+
+**Hard negatives** come from the zero-shot MiniLM top 50 for each query. Excluded from them are the query's group and **the 3 best-ranked other issues**, which are the most likely to be unmarked duplicates. Same-area candidates are preferred: only 46% of queries have 5 or more same-area candidates, and the rest are filled from the other top-50 issues. Settings were fixed before the run: 3 epochs, lr 2e-5, batch 32, 256 tokens, AdamW with 10% warm-up, seeds 42/43/44, Kaggle T4. **Nothing was selected on validation or test.**
+
+<RuleCard id="3.4" title={rule("3.4").title} verdict="met" rule={rule("3.4").rule} outcome={rule("3.4").outcome} date="2026-12-18" />
+
+<Forest client:visible title="Fine-tuned minus zero-shot MiniLM, paired, test queries" subtitle="All intervals above 0, for every metric and every seed" rows={[
+  { label: "seed 42 · MRR", diff: 0.080, lo: 0.058, hi: 0.102 },
+  { label: "seed 42 · recall@1", diff: 0.063, lo: 0.035, hi: 0.091 },
+  { label: "seed 42 · recall@5", diff: 0.121, lo: 0.092, hi: 0.150 },
+  { label: "seed 42 · recall@10", diff: 0.106, lo: 0.079, hi: 0.135 },
+  { label: "seed 42 · recall@50", diff: 0.096, lo: 0.071, hi: 0.121 },
+  { label: "seed 43 · MRR", diff: 0.071, lo: 0.048, hi: 0.093 },
+  { label: "seed 44 · MRR", diff: 0.074, lo: 0.052, hi: 0.095 },
+  { label: "s42 · MRR, 653 unexposed queries", diff: 0.079, lo: 0.055, hi: 0.102, note: "queries whose duplicate group never appeared in training" },
+  { label: "s42 · MRR, 47 exposed queries", diff: 0.093, lo: 0.030, hi: 0.172, note: "small group, wide interval" },
+]} />
+
+<div class="grid-3">
+  <Stat label="Test MRR, fine-tuned MiniLM (seed 42)" from="0.416" value="0.496" note="[0.466, 0.526] · seeds 43, 44: 0.488, 0.490" tone="good" />
+  <Stat label="Known duplicate in the top 50" from="72%" value="82%" note="recall@50 0.724 → 0.820 (the ceiling for any reranker)" tone="good" />
+  <Stat label="Against BM25 (seed 42)" value="+0.197" note="MRR [0.165, 0.229] · recall@10 +0.244" tone="good" />
+</div>
+<Source entry="Phase 3.4 · duplicate detection: contrastive fine-tune of MiniLM (pass rule met)" />
+
+<Callout kind="why" title="The memorisation check">
+A sceptic asks: "Did it just memorise issues it saw in training?" A test query is <em>exposed</em> if any of its relevant issues appeared in training as a query, positive or hard negative. 47 of 700 are exposed. On the <strong>653 unexposed</strong> queries the gain is the same (+0.079 [0.055, 0.102]; recall@50 0.724 → 0.825). So the model learned something that carries over to duplicate groups it never saw. (This analysis was added after the pass rule was met, and it is labelled that way.)
+</Callout>
+
+Two more checks: the seed-42 weights loaded on the laptop CPU reproduce Kaggle's vectors with cosine 1.00000 on 48 issues, and the fine-tuned vectors are **not collapsed** (mean cosine to the zero-shot vectors 0.885).
+
+## What ships, and the limits
+
+**Carried forward:** the fine-tuned MiniLM (seed 42) is the duplicate first stage. There is **no reranker.** A deployed model would be retrained with the same recipe on all pairs up to the deployment date. The 2025-onward evaluation is evidence for the *recipe*, not for that later model.
+
+<Callout kind="caveat" title="Limits">
+<ul>
+<li>Only marked duplicates are known, so all recalls are lower bounds and not product accuracy.</li>
+<li>One configuration was tried, with no hyperparameter search, so there is no claim that it is the best possible.</li>
+<li>ANN behaviour and CPU latency were <strong>not re-measured for the fine-tuned vectors</strong> (same architecture and dimension as zero-shot MiniLM: about 75 ms p50 to embed, 4–7 ms to search). That is deferred to Phase 4/6.</li>
+<li>About a fifth of known duplicates (recall@50 0.820) are still outside the top 50 whatever is done after it.</li>
+</ul>
+</Callout>
+
+## Interview questions
+
+<details>
+<summary>Why recall@k and MRR instead of accuracy or F1?</summary>
+
+The output is a ranked list a maintainer scans, not a label. Recall@10 asks whether a duplicate is in the list at all. MRR asks how high: it is the mean of 1/rank of the best relevant issue, so first place scores 1 and tenth scores 0.1. A classifier metric would need a threshold, and the number of candidates (every earlier issue) changes with time.
+
+</details>
+
+<details>
+<summary>Why search only strictly earlier issues?</summary>
+
+That is the situation at prediction time: when issue #N is opened, later issues don't exist. Searching the whole corpus would let a query "find" a duplicate that was filed after it, which is leakage. In the code it is one slice, `s = block[j, :p]`, and a check that fails if a relevant issue is not earlier than its query.
+
+</details>
+
+<details>
+<summary>Explain BM25's k1 and b.</summary>
+
+k1 (1.2) controls term-frequency saturation: the contribution of a term grows with its count but levels off, so repetition stops paying. b (0.75) controls length normalisation: a match in a long document counts less than the same match in a short one. IDF (Lucene's form, ln(1 + (N − df + 0.5)/(df + 0.5))) down-weights common words.
+
+</details>
+
+<details>
+<summary>Bi-encoder vs cross-encoder: why retrieve then rerank, and why didn't it work here?</summary>
+
+A bi-encoder embeds each issue once, so search is a dot product over precomputed vectors and scales to 65k issues. A cross-encoder reads the pair jointly, which is more precise but needs one forward pass per pair, so it only reorders a short list. Here, two zero-shot rerankers trained on web search lowered MRR (top 50: −0.080 and −0.165) and cost 1,291 ms p50 for only 10 pairs on CPU, over the 1,000 ms budget. They were dropped. My hypothesis is domain mismatch (short queries vs passages) plus the 384-token pair limit, but I did not test it.
+
+</details>
+
+<details>
+<summary>Walk through the contrastive loss. Why mask the duplicate group?</summary>
+
+It's InfoNCE: for each query, a softmax over its similarity to every document in the batch (its positive, the other queries' positives, and hard negatives), with cross-entropy against the positive, scale 20 = temperature 0.05. If two queries from the same duplicate group are in the batch, the other one would be treated as a negative, punishing the model for being right. So group-mates are set to −∞ before the softmax. Unmarked duplicates can't be masked, so they remain as label noise.
+
+</details>
+
+<details>
+<summary>How do you know the fine-tune isn't luck or memorisation?</summary>
+
+(1) The rule was fixed before the run: seed 42's paired MRR interval must be above 0. It came out at +0.080 [0.058, 0.102]. (2) Seeds 43 and 44 agree (+0.071, +0.074). (3) On the 653 test queries whose groups never appeared in training, the gain is unchanged (+0.079). (4) No setting was chosen on validation or test.
+
+</details>
+
+<details>
+<summary>Why is a 97-query validation set a problem?</summary>
+
+Intervals are very wide (MiniLM validation MRR 0.364 [0.290, 0.435]). Small-model RRF fusion looked better on validation (0.382 vs 0.364) and was not better on test. So validation was used only for coarse choices (text mode) and for the rule written in advance. Everything else was fixed beforehand.
+
+</details>
+
+<details>
+<summary>What would you do at 100× the volume?</summary>
+
+Move from exact numpy search to pgvector HNSW. It was already checked: at most 0.003 recall@10 lost, but a filtered "earlier issues only" query needs ef_search 200 or iterative scan to return 50 rows. Re-measure latency for the fine-tuned vectors, retrain on all pairs periodically, and treat maintainer feedback on suggested links as new positives and negatives.
+
+</details>

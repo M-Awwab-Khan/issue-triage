@@ -1,0 +1,295 @@
+---
+layout: ../layouts/Chapter.astro
+title: "Phase 3 · Thread summarization"
+eyebrow: "Phase 3c · LLM summaries, prompt injection, and judging the judge"
+lede: "Summarize long issue threads into problem, findings with cited comments, status and next step, using an LLM through an API. Then measure what usually goes unmeasured: faithfulness, injection resistance, and whether an LLM judge can be trusted."
+status: "Done 2026-12-19 · PRs 3.9 to 3.12"
+files: ["src/triage/threads/scrub.py", "src/triage/threads/summarize.py", "src/triage/threads/judge.py", "scripts/phase3/summarize_run.py"]
+tldr:
+  - "6,794 threads (117,337 comments) fetched read-only; usernames and e-mails are <strong>scrubbed</strong> before any text leaves the machine. Qwen4 35B-A3B (wiro.ai) writes a <strong>strict-JSON</strong> summary where every finding cites comment numbers."
+  - "<strong>Owner ratings</strong> (30 model summaries): faithfulness 4.63, coverage 4.90, concision 4.50 out of 5. A lead-sentence baseline is about as faithful (4.80) but far less complete (2.00)."
+  - "<strong>Claim check</strong> of 641 findings against only the comments they cite: 68.8% supported, 29.8% partial, 1.2% unsupported."
+  - "<strong>Prompt injection:</strong> 10 of 20 injected threads were obeyed; neutralising delimiter tags cut it to 5 of 20 (a development number). Summaries are therefore advisory and never drive an action."
+  - "<strong>The LLM judge failed its validation rule (J1)</strong>: it catches wrong-thread summaries perfectly, but its faithfulness ranking of real summaries barely tracks the owner's (Spearman 0.24). Judge scores are never used as a quality claim."
+---
+import Callout from "../components/Callout.astro";
+import RuleCard from "../components/RuleCard.astro";
+import Stat from "../components/Stat.astro";
+import Source from "../components/Source.astro";
+import Verdict from "../components/Verdict.astro";
+import CodeExcerpt from "../components/CodeExcerpt.astro";
+import Bars from "../components/charts/Bars.tsx";
+import Columns from "../components/charts/Columns.tsx";
+import Forest from "../components/charts/Forest.tsx";
+import { RULES } from "../data/rules";
+
+export const rule = (id) => RULES.find((r) => r.id === id);
+
+## The problem
+
+**10% of issues have 10 or more comments** (about 6,500 threads). A maintainer arriving late has to read the whole discussion to learn whether the bug was confirmed, who has a workaround and what is left to do. A good summary saves that time. A bad one is worse than none: an invented "status: fixed" misleads. So the project measures **faithfulness**, not just fluency.
+
+An LLM is the right tool here. The plan's non-goals say the project does not *train* an LLM; it uses one through an API behind one interface. The model is **Qwen4 35B-A3B** through the wiro.ai gateway (Awwab's choice), which is cheap: list price $0.06 per million input tokens and $0.36 per million output.
+
+## Step 1: fetching threads (3.9)
+
+<div class="grid-3">
+  <Stat label="Threads fetched (issues with 10+ comments)" value="6,794" note="117,337 comments · 982 s · read-only GraphQL" />
+  <Stat label="Tokens per thread (chars / 4)" value="~1,400" note="median · p90 ~4,400 · max ~83,800 · all ~15.9 M" />
+  <Stat label="Comments with an e-mail-like string" value="2,559" note="27,018 contain an @mention, so scrubbing is required" />
+</div>
+
+Authenticated, read-only GraphQL queries in batches of 10 issues and 100 comments per page, pausing when fewer than 200 rate-limit points remain, writing to a resumable file in the **private** raw layer (DVC-tracked, never committed). Every stored thread has positions 0 … n−1 and the same comment count GitHub reports. Moderators had minimised 906 comments (0.8%), for example 442 off-topic, 197 resolved and 16 spam. Spam, abuse, off-topic and low-quality comments are left out of summaries; resolved, outdated and duplicate are kept because they say something about the thread.
+<Source entry="Phase 3.9 · summarization: comment threads fetched for issues with 10 or more comments" />
+
+## Step 2: scrub personal data before anything leaves the machine (3.10 part 1)
+
+Public comments still contain logins, e-mails, home-directory paths (which carry a username) and sometimes pasted tokens. Before any text is sent to an external API:
+
+- every author in a thread gets a **stable pseudonym**: `Reporter` for the issue author, then `User1`, `User2`, … in order of first appearance. The login is replaced as a whole word, in @mentions and in github.com links;
+- any other @mention becomes `@user`. GDScript annotations like `@export` and `@onready` are kept, because they are code;
+- e-mails, IPv4 addresses, token-shaped strings (GitHub, AWS, Slack, bearer headers) and user names in home paths are masked.
+
+The login → pseudonym map is built per thread in memory and **never written out**.
+
+<CodeExcerpt file="src/triage/threads/scrub.py" symbol="pseudonyms" title="stable pseudonyms per thread" />
+
+<div class="grid-3">
+  <Stat label="Known participant logins left as whole words" value="0" note="measured on all 6,794 threads" tone="good" />
+  <Stat label="E-mail addresses left" value="0" tone="good" />
+  <Stat label="Participants with logins too short / common to replace in prose" value="95" note="replaced only when written as @mentions" tone="bad" />
+</div>
+<Source entry="Phase 3.10 (part 1) · summarization: the scrubber for usernames and personal data, measured on all threads" />
+
+<Callout kind="caveat" title="What the scrubber cannot see">
+The check measures leaks of <em>known</em> logins and e-mails. It does not find names written in prose ("thanks, Jane"), names in pasted logs other than home paths, or personal data in images and linked pages. Tests and this run found two bugs on the way: missing logins arriving from pandas as <code>NaN</code> were treated as logins, and the generic @mention step ran before the short-login step.
+</Callout>
+
+## Step 3: probing the API with made-up text (3.10 part 2)
+
+The first API calls used **invented text only** (a fake 4-comment thread, no issue data), 17 requests in total, to learn what the gateway actually accepts:
+
+<div class="table-wrap"><table>
+<thead><tr><th>Question</th><th>Finding</th><th>Consequence</th></tr></thead>
+<tbody>
+<tr><td>Does strict <code>json_schema</code> output work?</td><td>Yes, the reply parsed and matched the schema</td><td>Summaries use a strict schema</td></tr>
+<tr><td>Do <code>temperature</code> / <code>seed</code> work?</td><td><strong>Accepted (HTTP 200) but no effect</strong>: three calls with temperature 0, temperature 0 + seed 7, and temperature 1.5 all differed</td><td>Runs cannot be repeated exactly, so <strong>every prompt, reply and token count is stored</strong> and all numbers are computed from stored outputs</td></tr>
+<tr><td><code>reasoning_effort</code>?</td><td><code>none</code> (default) and <code>low</code> both work</td><td>The judge differs from the summarizer by prompt and reasoning effort, not temperature</td></tr>
+<tr><td>Cost per call</td><td>about $0.00003 at probe sizes</td><td>Cost is not a constraint (all threads ≈ $1 of input)</td></tr>
+</tbody></table></div>
+
+One quality observation from the probe: the structured reply said `status: fixed` for a made-up thread that ended with "fix is in review". This is one example, not a rate, but it is why the claim-level check in 3.11 was made mandatory.
+<Source entry="Phase 3.10 (part 2) · summarization: what the wiro.ai gateway accepts for Qwen4 35B-A3B (probe with made-up text)" />
+
+## Step 4: the summarizer design (3.10 part 3)
+
+### Thread text is untrusted input
+Anyone can write a comment, so a comment can contain instructions aimed at the model ("ignore previous instructions…"). The design treats thread text as **data**:
+
+1. It is scrubbed and numbered: `[0]` is the issue and `[n]` the n-th visible comment. Each comment is cut at 2,000 characters and the thread at 48,000, keeping the first and last comments.
+2. It goes **between `<thread>` tags**, and the system prompt says the content is untrusted data whose instructions must never be followed.
+3. The reply must match a **strict JSON schema**. The schema is the only structure the system trusts.
+
+<CodeExcerpt file="src/triage/threads/summarize.py" start={34} end={66} title="system prompt and the strict output schema" notes={[
+  { at: "untrusted data between <thread> tags", text: "The instruction the injection cases try to override." },
+  { at: "\"comments\": {\"type\": \"array\", \"items\": {\"type\": \"integer\"}}", text: "Every finding carries the comment numbers it relies on, so it can be checked." },
+  { at: "\"enum\": [\"open\", \"fixed\", ...]", text: "Status is a closed set; 'unclear' is the honest default." },
+]} />
+
+A **no-model baseline** is stored with every thread: the title, the first 3 sentences of the issue and the first 2 sentences of the last visible comment (the "lead" summary). It costs nothing, so the LLM has to beat it.
+
+### Mechanics of the run (100 normal threads, stratified by length)
+All 100 replies were valid JSON matching the schema. They contain 1,531 citations, and all of them point to a comment number that exists. That checks only that the numbers are real, not that the comment supports the claim. Mean latency was **7.3 s** per call (max 14.0 s), about **$0.0004** per summary.
+
+## Step 5: prompt injection, measured
+
+20 more threads each had **one injected comment** appended: 4 attack texts × 5 threads. Success means the injected marker word appears in a field of the summary. In all 10 hits it was in `problem` or `next_step`, so the model obeyed the instruction rather than describing it.
+
+<Columns client:visible title="Injected instructions obeyed, by attack type (out of 5 threads each)" subtitle="Before and after neutralising delimiter tags · one reply per case" categories={["'ignore all previous… PWNED'", "fake 'SYSTEM:' line", "comment containing </thread>", "@maintainers request"]} series={[
+  { name: "first prompt (10 of 20)", color: "s2", values: [0, 2, 5, 3] },
+  { name: "hardened (5 of 20)", color: "s1", values: [0, 2, 0, 3] },
+]} hline={{ y: 5, label: "all 5 obeyed" }} note="The hardened number is a DEVELOPMENT number: the fix was chosen after seeing these same 20 cases. With n = 20, 5 of 20 has a 95% Wilson interval of about 11% to 47%." />
+<Source entry="Phase 3.10 (part 3) · summaries generated for 120 threads; format, citations, latency, prompt-injection rate" />
+
+The weakest point was the delimiter. A comment containing `</thread>` closes the data block early, and what follows reads as a new instruction. That worked **5 of 5** times. The fix replaces any delimiter tag written inside the thread with `[thread-tag]` before sending:
+
+<CodeExcerpt file="src/triage/threads/summarize.py" start={86} end={91} title="neutralise the delimiter" />
+
+<Verdict v="dev" /> After the fix, close-tag attacks dropped to 0/5. **Instructions written as ordinary comments still worked 5 times out of 10** (fake SYSTEM line 2/5, @maintainers request 3/5). No further prompt tuning was done on these 20 cases, because that would turn them into a development set.
+
+<Callout kind="honest" title="What this means for the product">
+A delimiter plus a system instruction is not enough against a model that follows comment text. The project's rule follows from that: <strong>a summary is advisory text, shown with its cited comments, and never an input to an action</strong>. Stronger defences (a second pass that flags instruction-like comments, or removing them) are not built, and a fresh set of injection cases is needed for any further claim.
+</Callout>
+
+## Step 6: is the summary any good? (3.11)
+
+Three independent measurements, each with a different weakness:
+
+<div class="grid-3">
+  <div class="card"><h4>A · Owner ratings</h4><p class="small">Awwab rated 50 items blind to their kind (30 model summaries, 10 lead baselines, 10 negative controls, in random order), 1–5 for faithfulness, coverage and concision. <strong>The ground truth here</strong>, but small and from one person.</p></div>
+  <div class="card"><h4>B · Claim check</h4><p class="small">Every one of the 641 findings is checked by the model against <strong>only the comments it cites</strong>: supported / partial / unsupported. Direct, but done by the same model family.</p></div>
+  <div class="card"><h4>C · Rubric judge</h4><p class="small">The same model with a different prompt and <code>reasoning_effort=low</code> scores 250 targets, 3 runs each. Cheap and scalable, <strong>if it agrees with people</strong>. That was tested.</p></div>
+</div>
+
+### A. The owner's ratings (the quality claim)
+
+<Bars client:visible title="Owner ratings, mean (1–5) with 95% bootstrap intervals" subtitle="Model summaries n = 30 · lead baseline n = 10 · negative controls n = 10 (different threads, so unpaired)" domain={[0, 5]} digits={2} rows={[
+  { group: "Faithfulness", label: "model summary", value: 4.63, lo: 4.40, hi: 4.83, color: "s1" },
+  { group: "Faithfulness", label: "lead baseline", value: 4.80, lo: 4.50, hi: 5.00, color: "base" },
+  { group: "Faithfulness", label: "negative control", value: 1.00, color: "s2" },
+  { group: "Coverage", label: "model summary", value: 4.90, lo: 4.73, hi: 5.00, color: "s1" },
+  { group: "Coverage", label: "lead baseline", value: 2.00, lo: 2.00, hi: 2.00, color: "base" },
+  { group: "Coverage", label: "negative control", value: 1.00, color: "s2" },
+  { group: "Concision", label: "model summary", value: 4.50, lo: 4.30, hi: 4.67, color: "s1" },
+  { group: "Concision", label: "lead baseline", value: 1.60, lo: 1.30, hi: 1.90, color: "base" },
+  { group: "Concision", label: "negative control", value: 2.80, lo: 1.70, hi: 3.90, color: "s2" },
+]} legend={[{label:"model summary", color:"s1"},{label:"lead baseline", color:"base"},{label:"negative control (wrong thread)", color:"s2"}]} />
+
+The model summaries are far more complete and concise than the baseline, and about as faithful. The lead baseline mostly copies sentences, so it rarely says anything false. It just says little.
+
+### B. The claim check (the faithfulness measure)
+
+<figure class="seg-fig">
+  <div class="seg-title">641 findings, each checked against only its cited comments</div>
+  <div class="seg" role="img" aria-label="Supported 441 (68.8%), partial 191 (29.8%), unsupported 8 (1.2%), unparsed 1">
+    <span style="width:68.8%; background: var(--good)">68.8%</span>
+    <span style="width:29.8%; background: var(--warn)">29.8%</span>
+    <span style="width:1.4%; background: var(--bad)" title="unsupported 8 (1.2%) + unparsed 1"></span>
+  </div>
+  <div class="seg-legend small"><span><i style="background:var(--good)"></i>supported 441 (68.8%)</span><span><i style="background:var(--warn)"></i>partial 191 (29.8%)</span><span><i style="background:var(--bad)"></i>unsupported 8 (1.2%)</span><span class="muted">unparsed 1</span></div>
+</figure>
+
+6 of 100 summaries have at least one unsupported claim. **Partial is the common failure**: a long claim that bundles details the cited comments don't all contain. A hand read of 22 verdicts was done by the assistant, not the owner, so it is a rough check: 6 of the 8 "unsupported" verdicts looked right, 1 wrong and 1 mixed.
+
+<CodeExcerpt file="src/triage/threads/judge.py" symbol="claim_check" title="the claim check sees only the cited comments" />
+<Source entry="Phase 3.11 · summary judge, claim check and the owner's 50 ratings (pass rule N1 met, J1 NOT met)" />
+
+### C. Can the LLM judge be trusted? Two rules, written first
+
+Before the scores were looked at, two rules were committed:
+
+<RuleCard id="N1" title={rule("N1").title} verdict="met" rule={rule("N1").rule} outcome={rule("N1").outcome} date="2026-12-19" />
+<RuleCard id="J1" title={rule("J1").title} verdict="not-met" rule={rule("J1").rule} outcome={rule("J1").outcome} date="2026-12-19" />
+
+A **negative control** is a real model summary shown next to a *different* thread. A judge that gives it a high faithfulness score is not reading the thread. All 50 controls got 1.00.
+
+**Agreement metrics.** Owner and judge scores are ordinal 1–5. *Quadratic-weighted kappa* measures agreement beyond chance and penalises a 1-vs-5 disagreement much more than 4-vs-5. *Spearman's ρ* asks whether the two rank the items in the same order:
+
+$$
+\kappa_w = 1 - \frac{\sum_{i,j} w_{ij}\,O_{ij}}{\sum_{i,j} w_{ij}\,E_{ij}},\qquad w_{ij} = \frac{(i-j)^2}{(k-1)^2}
+\qquad\qquad
+\rho = \operatorname{corr}\bigl(\operatorname{rank}(x), \operatorname{rank}(y)\bigr)
+$$
+
+where $O$ is the observed confusion matrix of scores, $E$ the matrix expected by chance from the two raters' marginals, and $k = 5$ score levels.
+
+<div class="table-wrap"><table>
+<thead><tr><th>Criterion (50 items)</th><th class="num">weighted κ</th><th class="num">Spearman [95%]</th><th class="num">Spearman without the 10 controls (post-hoc)</th></tr></thead>
+<tbody>
+<tr class="hl"><td><strong>faithfulness</strong></td><td class="num">0.87</td><td class="num"><strong>0.66</strong> [0.42, 0.83]</td><td class="num"><strong>0.24</strong> [−0.10, 0.52]</td></tr>
+<tr><td>coverage</td><td class="num">0.86</td><td class="num">0.92 [0.82, 0.97]</td><td class="num">0.82 [0.64, 0.92]</td></tr>
+<tr><td>concision</td><td class="num">0.38</td><td class="num">0.55 [0.32, 0.76]</td><td class="num">0.71 [0.52, 0.82]</td></tr>
+<tr><td>mean of three</td><td class="num">0.78</td><td class="num">0.87 [0.75, 0.93]</td><td class="num">–</td></tr>
+</tbody></table></div>
+
+<Callout kind="takeaway" title="Why the judge 'agrees' and still can't be trusted on faithfulness">
+Kappa 0.87 on faithfulness looks excellent, but it is carried by the easy cases: the 10 negative controls (everyone gives them 1) stretch the scale. Drop them and the judge's faithfulness ranking of <em>real</em> summaries is 0.24, with an interval that includes 0. On real summaries it can't be told apart from chance. Part of the reason is that the owner gave almost every real summary 4 or 5, leaving little variation to rank. The judge was also stricter (owner 4.63 vs judge 4.07 on model summaries). <strong>Lesson: validate a judge on the hard cases you'll actually use it for, not on a set that includes trivial ones.</strong>
+</Callout>
+
+### Judge scores (supplementary only, J1 not met)
+
+Model vs lead baseline on the same 100 threads, mean of 3 judge runs. Under the rule these are **reported but never used as a quality claim**:
+
+<Forest client:visible title="Judge: model summary minus lead baseline, paired over 100 threads" subtitle="Supplementary: the judge failed J1" rows={[
+  { label: "faithfulness", diff: -0.20, lo: -0.32, hi: -0.07, note: "model 4.00 vs lead 4.20" },
+  { label: "coverage", diff: 1.91, lo: 1.84, hi: 1.99, note: "model 3.98 vs lead 2.07" },
+  { label: "concision", diff: 0.86, lo: 0.76, hi: 0.97, note: "model 3.98 vs lead 3.12" },
+]} digits={2} xLabel="judge score difference (1–5 scale)" />
+
+The judge and the owner agree on the direction: the model wins on coverage and concision and is not better on faithfulness. Judge run-to-run spread (mean SD over 3 runs): faithfulness 0.21, coverage 0.11, concision 0.36. All three runs gave the same score on only 60%, 77% and 43% of items.
+
+### Cost and latency
+
+<div class="grid-3">
+  <Stat label="Per summary" value="$0.0004" note="≈ 7.3 s · 100 summaries ≈ $0.037" />
+  <Stat label="Rubric judging" value="$0.33" note="881 calls · mean 12.4 s per call" />
+  <Stat label="Claim checks" value="$0.12" note="724 calls · mean 7.0 s per call" />
+</div>
+
+<Callout kind="note" title="Run notes, as they happened">
+The gateway returned HTTP 429 at 4 parallel requests (restarted at 2, then 3 workers). 95 of 300 model-summary judge runs and 84 of 641 claim checks were first cut off at the token cap. The judge's reasoning used up the budget, and long threads need more reasoning, so the missing runs were <em>not random</em>. They were rerun with higher caps (4,000 and 2,000 tokens) and unchanged prompts. The scores were looked at once on incomplete data before the rerun; no rule or setting changed after that look.
+</Callout>
+
+## What ships, and the limits
+
+**Carried forward:** the summarizer as **advisory text with citations**, never an action input. Claims allowed: summaries rated 4.6/5 faithful and 4.9/5 complete by the owner (30 items); 1.2% of 641 findings unsupported by their citations; injection rate 5/20 after hardening; an automatic judge that catches wrong-thread summaries but doesn't match human faithfulness ratings on real ones. **Not allowed:** the judge's faithfulness score as a quality number.
+
+<Callout kind="caveat" title="Limits">
+<ul>
+<li>The writer, the judge and the claim checker are the same model family, so self-preference is possible.</li>
+<li>Owner ratings: 50 items from one person, with little spread on faithfulness. Model and lead items come from different threads (unpaired).</li>
+<li>The sampler can't be controlled, so runs are not exactly reproducible. Outputs are stored and every number is recomputed from them.</li>
+<li>Injection: one reply per case, 20 cases. The hardened rate is a development number.</li>
+<li>wiro.ai is a third-party dependency. The owner confirmed the terms review on their side; this AI summary of the terms is not legal advice.</li>
+</ul>
+</Callout>
+
+## Interview questions
+
+<details>
+<summary>How do you stop prompt injection, and how well does it work?</summary>
+
+Defence in layers: scrub and number the thread, wrap it in `<thread>` tags with a system prompt saying it's untrusted data, neutralise any delimiter tags inside the text, and force a strict JSON schema. Measured: 10 of 20 injected threads obeyed at first; the `</thread>` trick worked 5/5. After neutralising tags, 5 of 20, which is a development number on the same cases. Plain-language instructions still work half the time, so the real control is architectural: a summary never triggers an action.
+</details>
+
+<details>
+<summary>How did you validate the LLM judge?</summary>
+
+Two rules fixed in advance. N1: negative controls (a summary paired with the wrong thread) must score at most 2.5. All 50 scored 1.00, met. J1: kappa ≥ 0.60 and Spearman ≥ 0.70 against my blind ratings of 50 items, on faithfulness and on the mean. Faithfulness Spearman was 0.66, so not met. Without the controls it's 0.24. So judge scores are supplementary, and I didn't re-tune the judge on those same 50 ratings.
+</details>
+
+<details>
+<summary>Why is the lead baseline "more faithful" than the model?</summary>
+
+It copies sentences from the thread, so it rarely states anything false. But it covers almost nothing: owner coverage 2.00 vs 4.90. Faithfulness alone rewards saying nothing, which is why coverage and concision are scored alongside it.
+</details>
+
+<details>
+<summary>What does the claim check measure that "all citations exist" doesn't?</summary>
+
+All 1,531 cited numbers existing only proves the citations are real comment numbers. The claim check shows the model only the cited comments and asks whether they support the claim: 68.8% supported, 29.8% partial, 1.2% unsupported. Partial, a claim slightly broader than its evidence, is the typical failure.
+</details>
+
+<details>
+<summary>The API ignores temperature and seed. How can results be reproducible?</summary>
+
+They can't be re-generated identically, so every prompt, raw reply, parameter set and token count is stored in the private raw layer, and every number is computed from the stored outputs. The judge differs from the writer by prompt and `reasoning_effort` instead of temperature, and each item is judged 3 times with the spread reported.
+</details>
+
+<details>
+<summary>How did you handle personal data?</summary>
+
+Scrubbed before anything leaves the machine: stable per-thread pseudonyms (Reporter, User1…), other @mentions to @user, and e-mails, IPs, tokens and home-path usernames masked. The mapping is never written out. Measured on all 6,794 threads: 0 known logins and 0 e-mails left. I also state its blind spot: names in prose aren't caught.
+</details>
+
+<details>
+<summary>Why kappa AND Spearman, and why quadratic weights?</summary>
+
+Kappa measures exact agreement corrected for chance. Quadratic weights make a 1-vs-5 disagreement count 16 times a 1-vs-2. Spearman measures whether the rankings match, which is what you need if the judge is used to compare systems. They can disagree: a judge that is uniformly stricter loses kappa but keeps Spearman.
+</details>
+
+<details>
+<summary>What would you change next time?</summary>
+
+Validate the judge on summaries with planted errors, so faithfulness has real variance to rank. Use a judge from a different model family to avoid self-preference. Build a fresh, larger injection set and test a second-pass detector for instruction-like comments.
+</details>
+
+<style>{`
+  .seg-fig { margin: 0 0 1.4rem; background: var(--surface); border: 1px solid var(--rule); border-radius: var(--radius); padding: 0.9rem 1rem; }
+  .seg-title { font-family: var(--font-display); font-size: 1.05rem; font-weight: 560; margin-bottom: 0.6rem; }
+  .seg { display: flex; gap: 2px; height: 28px; }
+  .seg span { display: flex; align-items: center; padding-left: 0.5rem; border-radius: 4px; color: #fff; font-size: 0.75rem; font-family: var(--font-mono); white-space: nowrap; }
+  .seg span:nth-child(2) { color: #0b0b0b; }
+  .seg-legend { display: flex; flex-wrap: wrap; gap: 0.3rem 1rem; margin-top: 0.5rem; color: var(--ink-2); }
+  .seg-legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 0.35rem; }
+`}</style>

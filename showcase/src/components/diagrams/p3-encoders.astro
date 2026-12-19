@@ -1,0 +1,52 @@
+---
+// Bi-encoder (embed each issue once, compare vectors) vs cross-encoder (read the pair together).
+---
+<figure class="enc" aria-label="Diagram comparing a bi-encoder and a cross-encoder">
+  <svg viewBox="0 0 720 300" role="img">
+    <title>Bi-encoder versus cross-encoder</title>
+    <!-- bi-encoder -->
+    <text x="170" y="22" text-anchor="middle" class="h">Bi-encoder (first stage)</text>
+    <rect x="30" y="40" width="110" height="34" rx="6" class="box" /><text x="85" y="62" text-anchor="middle" class="t">new issue</text>
+    <rect x="200" y="40" width="110" height="34" rx="6" class="box" /><text x="255" y="62" text-anchor="middle" class="t">earlier issue</text>
+    <path d="M85 74 V100 M255 74 V100" class="ar" />
+    <rect x="30" y="100" width="110" height="40" rx="6" class="enc1" /><text x="85" y="125" text-anchor="middle" class="t">encoder</text>
+    <rect x="200" y="100" width="110" height="40" rx="6" class="enc1" /><text x="255" y="125" text-anchor="middle" class="t">same encoder</text>
+    <path d="M85 140 V166 M255 140 V166" class="ar" />
+    <rect x="45" y="166" width="80" height="22" rx="4" class="vec" /><text x="85" y="181" text-anchor="middle" class="m">u ∈ ℝ³⁸⁴</text>
+    <rect x="215" y="166" width="80" height="22" rx="4" class="vec" /><text x="255" y="181" text-anchor="middle" class="m">v ∈ ℝ³⁸⁴</text>
+    <path d="M85 188 L160 222 M255 188 L180 222" class="ar" />
+    <circle cx="170" cy="234" r="16" class="op" /><text x="170" y="239" text-anchor="middle" class="m">u·v</text>
+    <text x="170" y="272" text-anchor="middle" class="s">corpus vectors precomputed once;</text>
+    <text x="170" y="287" text-anchor="middle" class="s">a query = 1 encode + a dot product per issue</text>
+
+    <line x1="360" y1="30" x2="360" y2="290" class="div" />
+
+    <!-- cross-encoder -->
+    <text x="545" y="22" text-anchor="middle" class="h">Cross-encoder (reranker)</text>
+    <rect x="420" y="40" width="250" height="34" rx="6" class="box" /><text x="545" y="62" text-anchor="middle" class="t">[CLS] new issue [SEP] candidate</text>
+    <path d="M545 74 V100" class="ar" />
+    <rect x="460" y="100" width="170" height="40" rx="6" class="enc2" /><text x="545" y="125" text-anchor="middle" class="t">encoder (joint attention)</text>
+    <path d="M545 140 V166" class="ar" />
+    <rect x="505" y="166" width="80" height="22" rx="4" class="vec" /><text x="545" y="181" text-anchor="middle" class="m">score</text>
+    <text x="545" y="230" text-anchor="middle" class="s">every token of one issue can attend</text>
+    <text x="545" y="245" text-anchor="middle" class="s">to every token of the other: more precise,</text>
+    <text x="545" y="260" text-anchor="middle" class="s">but one full forward pass PER PAIR,</text>
+    <text x="545" y="275" text-anchor="middle" class="s">so it can only rerank a short list (top 50)</text>
+  </svg>
+</figure>
+
+<style>
+  .enc { margin: 0 0 1.5rem; background: var(--surface); border: 1px solid var(--rule); border-radius: var(--radius); padding: 0.8rem; }
+  svg { width: 100%; height: auto; display: block; font-family: var(--font-body); }
+  .h { font-family: var(--font-display); font-size: 15px; fill: var(--ink); font-weight: 600; }
+  .t { font-size: 12px; fill: var(--ink); }
+  .m { font-size: 11px; fill: var(--ink); font-family: var(--font-mono); }
+  .s { font-size: 11px; fill: var(--ink-2); }
+  .box { fill: var(--surface-2); stroke: var(--rule-strong); }
+  .enc1 { fill: color-mix(in srgb, var(--s1) 18%, var(--surface)); stroke: var(--s1); }
+  .enc2 { fill: color-mix(in srgb, var(--s2) 18%, var(--surface)); stroke: var(--s2); }
+  .vec { fill: var(--surface); stroke: var(--ink-2); stroke-dasharray: 3 2; }
+  .op { fill: var(--surface); stroke: var(--ink); }
+  .ar { stroke: var(--ink-2); stroke-width: 1.4; fill: none; }
+  .div { stroke: var(--rule); stroke-dasharray: 4 4; }
+</style>

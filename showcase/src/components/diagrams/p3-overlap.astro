@@ -1,0 +1,45 @@
+---
+// Round-2 test set: how the widened rules' and the tagger's predicted spans overlap, and how many are gold.
+// Numbers from results.md, "NER round 2, model" (analysis added after R2 was evaluated).
+---
+<figure class="ov" aria-label="Overlap of rule and model predictions on the 150-issue test set">
+  <svg viewBox="0 0 640 290" role="img">
+    <title>Rules-only 52 spans (30 gold), both 641 (526 gold), model-only 85 (7 gold); 85 gold spans found by neither</title>
+    <circle cx="250" cy="140" r="115" class="cr" />
+    <circle cx="390" cy="140" r="115" class="cm" />
+    <text x="175" y="30" text-anchor="middle" class="h">widened rules</text>
+    <text x="465" y="30" text-anchor="middle" class="h">tagger (round 2)</text>
+
+    <text x="180" y="132" text-anchor="middle" class="big">52</text>
+    <text x="180" y="152" text-anchor="middle" class="s">rules only</text>
+    <text x="180" y="170" text-anchor="middle" class="g">30 gold</text>
+
+    <text x="320" y="132" text-anchor="middle" class="big">641</text>
+    <text x="320" y="152" text-anchor="middle" class="s">both agree</text>
+    <text x="320" y="170" text-anchor="middle" class="g">526 gold</text>
+
+    <text x="460" y="132" text-anchor="middle" class="big">85</text>
+    <text x="460" y="152" text-anchor="middle" class="s">model only</text>
+    <text x="460" y="170" text-anchor="middle" class="g bad">7 gold (8%)</text>
+
+    <rect x="530" y="222" width="100" height="56" rx="8" class="miss" />
+    <text x="580" y="246" text-anchor="middle" class="big2">85</text>
+    <text x="580" y="266" text-anchor="middle" class="s">gold, missed by both</text>
+  </svg>
+  <figcaption>Exact span-and-label matches on the 150 fresh test issues (648 gold spans). Combining the two would add 7 true positives and about 78 false positives.</figcaption>
+</figure>
+
+<style>
+  .ov { margin: 0 0 1.5rem; background: var(--surface); border: 1px solid var(--rule); border-radius: var(--radius); padding: 0.8rem; }
+  svg { width: 100%; height: auto; display: block; font-family: var(--font-body); }
+  .cr { fill: color-mix(in srgb, var(--s1) 16%, transparent); stroke: var(--s1); stroke-width: 2; }
+  .cm { fill: color-mix(in srgb, var(--s2) 16%, transparent); stroke: var(--s2); stroke-width: 2; }
+  .h { font-family: var(--font-display); font-size: 15px; font-weight: 600; fill: var(--ink); }
+  .big { font-family: var(--font-display); font-size: 26px; font-weight: 600; fill: var(--ink); }
+  .big2 { font-family: var(--font-display); font-size: 20px; font-weight: 600; fill: var(--ink); }
+  .s { font-size: 11.5px; fill: var(--ink-2); }
+  .g { font-size: 12px; font-family: var(--font-mono); fill: var(--good); }
+  .g.bad { fill: var(--bad); }
+  .miss { fill: var(--surface-2); stroke: var(--rule-strong); stroke-dasharray: 4 3; }
+  figcaption { font-size: 0.78rem; color: var(--muted); margin-top: 0.4rem; }
+</style>
