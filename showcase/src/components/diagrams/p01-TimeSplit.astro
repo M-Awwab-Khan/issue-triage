@@ -1,0 +1,61 @@
+---
+// Rolling-origin (expanding-window) validation folds plus a test period touched once.
+// Dates from docs/decisions.md (2026-12-13, Phase 1 setup) and results.md (window planning).
+const x0 = 2016, x1 = 2027;
+const W = 760, left = 120, right = 16, rowH = 34, top = 30;
+const X = (y: number) => left + ((y - x0) / (x1 - x0)) * (W - left - right);
+const folds = [
+  { label: "Fold 1", val: [2023.0, 2023.5] },
+  { label: "Fold 2", val: [2023.5, 2024.0] },
+  { label: "Fold 3", val: [2024.0, 2024.5] },
+  { label: "Fold 4", val: [2024.5, 2025.0] },
+];
+const testY = top + folds.length * rowH + 14;
+const H = testY + rowH + 40;
+const years = [2016, 2018, 2020, 2022, 2023, 2024, 2025, 2026, 2027];
+---
+<figure class="ts">
+  <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label="Time-based split: four expanding training windows each followed by a six-month validation fold, then a test period from 2025-01-01 scored once">
+    {years.map((y) => (
+      <g>
+        <line x1={X(y)} x2={X(y)} y1={top - 8} y2={H - 30} stroke="var(--grid)" />
+        <text x={X(y)} y={H - 14} text-anchor="middle" class="ax">{y}</text>
+      </g>
+    ))}
+    {folds.map((f, i) => {
+      const y = top + i * rowH;
+      return (
+        <g>
+          <text x={left - 10} y={y + 15} text-anchor="end" class="lab">{f.label}</text>
+          <rect x={X(2016)} y={y + 4} width={X(f.val[0]) - X(2016) - 4} height={16} rx="3" fill="var(--s1)" opacity="0.85" />
+          <rect x={X(f.val[0]) - 4} y={y + 4} width={4} height={16} fill="var(--accent)" opacity="0.9" />
+          <rect x={X(f.val[0])} y={y + 4} width={X(f.val[1]) - X(f.val[0])} height={16} rx="3" fill="var(--s2)" />
+        </g>
+      );
+    })}
+    <text x={left - 10} y={testY + 15} text-anchor="end" class="lab">Final</text>
+    <rect x={X(2016)} y={testY + 4} width={X(2025) - X(2016) - 4} height={16} rx="3" fill="var(--s1)" opacity="0.85" />
+    <rect x={X(2025)} y={testY + 4} width={X(2026.97) - X(2025)} height={16} rx="3" fill="var(--s3)" />
+    <text x={X(2025.98)} y={testY + 15} text-anchor="middle" class="inbar">test · scored once</text>
+    <line x1={X(2025)} x2={X(2025)} y1={top - 12} y2={H - 30} stroke="var(--ink)" stroke-dasharray="4 3" />
+    <text x={X(2025) + 4} y={top - 14} class="lab small">2025-01-01</text>
+  </svg>
+  <ul class="ts-legend">
+    <li><span style="background:var(--s1)"></span>train (from 2016, expanding)</li>
+    <li><span style="background:var(--accent)"></span>purge gap: drop training issues whose label (read 3 days after creation) arrives after validation starts</li>
+    <li><span style="background:var(--s2)"></span>validation fold (6 months; choices are made here)</li>
+    <li><span style="background:var(--s3)"></span>test period (touched once, after every setting is fixed)</li>
+  </ul>
+</figure>
+
+<style>
+  .ts { margin: 0 0 1.6rem; background: var(--surface); border: 1px solid var(--rule); border-radius: var(--radius); padding: 0.9rem 1rem; box-shadow: var(--shadow); }
+  svg { width: 100%; height: auto; display: block; }
+  .ax { font-size: 11px; fill: var(--muted); font-family: var(--font-body); }
+  .lab { font-size: 12.5px; fill: var(--ink-2); font-family: var(--font-body); }
+  .lab.small { font-size: 11px; fill: var(--ink); font-family: var(--font-mono); }
+  .inbar { font-size: 11px; fill: #0b0b0b; font-family: var(--font-mono); }
+  .ts-legend { list-style: none; padding: 0; margin: 0.6rem 0 0; display: grid; gap: 0.25rem; font-size: 0.8rem; color: var(--ink-2); }
+  .ts-legend li { display: flex; gap: 0.5rem; align-items: baseline; margin: 0; }
+  .ts-legend span { width: 12px; height: 12px; border-radius: 3px; flex-shrink: 0; transform: translateY(2px); }
+</style>

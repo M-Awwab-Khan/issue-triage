@@ -1,0 +1,37 @@
+---
+// Phase 0 data pipeline, left to right. Stages and file names from dvc.yaml and src/triage/.
+const steps = [
+  { k: "GitHub", t: "GraphQL issues + timeline", d: "authenticated, read-only; backoff on 403/429; incremental by updated_at", code: "ingest/github.py · sync.py" },
+  { k: "Postgres 17", t: "raw layer (JSONB)", d: "one row per issue + a per-repo sync watermark; 64,807 issues, 287,371 timeline events", code: "ingest/schema.sql" },
+  { k: "export_raw", t: "data/raw/issues.parquet", d: "DVC stage; same md5 on a forced re-export", code: "ingest/export_raw.py" },
+  { k: "clean", t: "data/processed/issues.parquet", d: "label replay at +3 days, bot filter, hashed authors, label mapping v1, Pandera schema", code: "data/clean.py · schemas.py" },
+  { k: "DVC", t: "dvc.lock hashes", d: "raw 85e5d396…, cleaned fb077d87…; every result cites them", code: "dvc.yaml" },
+];
+---
+<figure class="pipe" aria-label="Data pipeline from GitHub to a versioned dataset">
+  <ol>
+    {steps.map((s, i) => (
+      <li>
+        <span class="k mono">{String(i + 1).padStart(2, "0")} · {s.k}</span>
+        <span class="t">{s.t}</span>
+        <span class="d">{s.d}</span>
+        <code class="c">{s.code}</code>
+      </li>
+    ))}
+  </ol>
+</figure>
+
+<style>
+  .pipe { margin: 0 0 1.6rem; }
+  ol { list-style: none; padding: 0; margin: 0; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 0.6rem; counter-reset: s; }
+  li { position: relative; background: var(--surface); border: 1px solid var(--rule); border-top: 3px solid var(--s1); border-radius: 0 0 var(--radius) var(--radius); padding: 0.6rem 0.7rem; margin: 0; display: flex; flex-direction: column; gap: 0.25rem; box-shadow: var(--shadow); }
+  li:not(:last-child)::after { content: "→"; position: absolute; right: -0.62rem; top: 40%; color: var(--muted); font-size: 0.9rem; z-index: 1; }
+  .k { font-size: 0.66rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--accent); }
+  .t { font-family: var(--font-display); font-size: 0.95rem; font-weight: 560; line-height: 1.25; overflow-wrap: anywhere; }
+  .d { font-size: 0.76rem; color: var(--ink-2); line-height: 1.4; }
+  .c { font-size: 0.66rem; color: var(--muted); background: none !important; border: 0 !important; padding: 0 !important; margin-top: auto; overflow-wrap: anywhere; }
+  @media (max-width: 900px) {
+    ol { grid-template-columns: 1fr; }
+    li:not(:last-child)::after { content: "↓"; right: auto; left: 50%; top: auto; bottom: -0.95rem; }
+  }
+</style>
