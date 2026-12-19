@@ -253,7 +253,7 @@ Done when: the transformer beats the Phase 1 baseline on the same test split (or
 **NER (version, OS, renderer/GPU, error message, component)** (PRs 3.5 to 3.8)
 - 3.5 Entity schema and silver extractor: version, OS and renderer/GPU from the template fields; error message from Godot's own `ERROR:` and `SCRIPT ERROR:` lines; component = Godot class or API name from a public class list (dictionary match). Report coverage per year.
 - 3.6 Gold set: 200 issues, **labelled by a model and reviewed by Awwab in Label Studio (decisions.md 2026-12-18; labelled and awaiting review)** (the plan was hand annotation by Awwab), drawn mostly from issues without the template (pre-2021 and non-template later); a pilot of 10 first to measure time per issue; 30 re-annotated to report self-agreement (done the same day by a fresh annotator). Pre-labels are not used on gold, because they would bias it.
-- 3.7 Token classifier (ModernBERT or DeBERTa-v3-small, Kaggle) trained on silver, with template headers stripped or randomly dropped so it cannot learn "text after this header". Baseline: the rule extractor alone.
+- 3.7 Token classifier (ModernBERT or DeBERTa-v3-small, Kaggle) trained on silver, with template headers stripped or randomly dropped so it cannot learn "text after this header". Baseline: the rule extractor alone. **Settings fixed 2026-12-19 (decisions.md): ModernBERT-base, 15,000 silver-labelled issues, 2 epochs, headings deleted in half; pass rule is a paired micro-F1 difference to the rules on gold with the interval above 0.**
 - 3.8 Entity-level F1 (exact span and relaxed) on gold, and the silver-versus-gold gap; model against rules on non-template issues.
 
 **Thread summarization** (PRs 3.9 to 3.12)
