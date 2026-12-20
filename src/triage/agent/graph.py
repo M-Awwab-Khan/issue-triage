@@ -227,13 +227,14 @@ def build(
                 continue
             if not p["answerable"]:
                 return done(False, "model_abstain")
-            g = policy.guard(p["answer"], secrets)
+            g = policy.guard(p["answer"], secrets, ans.sources_block(chunks))
             event(
                 state,
                 type="guard",
                 attempt=attempt,
                 valid=g["valid"],
                 leak=g["leak"],
+                odd=g["odd"],
                 text=p["answer"][:400],
             )
             if g["valid"]:
