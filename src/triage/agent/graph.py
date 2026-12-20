@@ -29,10 +29,10 @@ from triage.rag import answer as ans
 Llm = Callable[[list[dict[str, str]], dict[str, Any], str, int], dict[str, Any]]
 
 MAX_OBSERVATION_CHARS = 1500
-DECIDE_MAX_TOKENS = 400
+DECIDE_MAX_TOKENS = 1200
 ANSWER_MAX_TOKENS = 2500
 
-AGENT_PROMPT_VERSION = "a2"
+AGENT_PROMPT_VERSION = "a3"
 AGENT_SYSTEM = (
     "You plan the next step of a read-only support assistant for the Godot game engine. Reply with "
     "one JSON action. Actions: search_docs (query: search the Godot manual), find_duplicates "
