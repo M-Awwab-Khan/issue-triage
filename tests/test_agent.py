@@ -179,5 +179,5 @@ def test_best_retrieval_is_kept_across_searches() -> None:
     llm = Script([act("search_docs"), act("search_docs"), act("answer"), good_answer()])
     out = g.run(make(llm, tools={"search_docs": search}), "q")
     assert out["score"] == 0.9
-    sources = [m["content"] for n, m in llm.calls if n == "answer"][0][1]["content"]
+    sources = [m for n, m in llm.calls if n == "answer"][0][1]["content"]
     assert "first" in sources
