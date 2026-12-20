@@ -190,6 +190,10 @@ def chat(
         dt = time.time() - t0
         if r.status_code == 200:
             d = r.json()
+            if not d.get("choices"):  # a 200 without an answer (seen under throttling): retry
+                last = "no choices in a 200 reply"
+                time.sleep(5 * (attempt + 1))
+                continue
             ch = d["choices"][0]
             return {
                 "content": ch["message"].get("content"),
