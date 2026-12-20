@@ -140,6 +140,7 @@ def chunk_file(root: Path, file: Path) -> list[Chunk]:
     sections = split_sections(file.read_text(encoding="utf-8"))
     page = BASE_URL + rel.removesuffix(".rst") + ".html"
     chunks: list[Chunk] = []
+    seen: dict[str, int] = {}
     carry = ""  # a short section waiting to be merged into the next one
     for headings, body in sections:
         text = clean(body)
@@ -155,6 +156,9 @@ def chunk_file(root: Path, file: Path) -> list[Chunk]:
         anchor = f"#{slug(headings[-1])}" if len(headings) > 1 else ""
         for k, piece in enumerate(pack(text)):
             cid = f"{rel}::{slug(title) or 'top'}::{k}"
+            seen[cid] = seen.get(cid, 0) + 1
+            if seen[cid] > 1:  # the same heading twice on one page: keep ids unique for citations
+                cid = f"{cid}~{seen[cid]}"
             body_text = f"{title}\n\n{piece}" if title else piece
             chunks.append(Chunk(cid, rel, kind, headings, page + anchor, body_text))
     if carry and chunks:  # trailing short section: attach to the last chunk of the page

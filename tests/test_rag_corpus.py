@@ -68,3 +68,13 @@ def test_pack_splits_on_paragraphs() -> None:
     assert len(pieces) > 1
     assert all(len(p) <= 1000 for p in pieces)
     assert "\n\n".join(pieces) == text
+
+
+def test_repeated_heading_gets_unique_chunk_ids(tmp_path: Path) -> None:
+    body = "A sentence that is long enough to make a section of its own in this test page. " * 3
+    rst = f"Title\n=====\n\nStep\n----\n\n{body}\n\nStep\n----\n\n{body}\n"
+    f = tmp_path / "tutorials" / "y.rst"
+    f.parent.mkdir()
+    f.write_text(rst, encoding="utf-8")
+    ids = [ch.chunk_id for ch in c.chunk_file(tmp_path, f)]
+    assert len(ids) == len(set(ids)) and len(ids) >= 2
