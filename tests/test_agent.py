@@ -166,3 +166,18 @@ def test_tool_exception_is_contained() -> None:
 def test_unknown_mode_is_an_error() -> None:
     with pytest.raises(ValueError):
         g.run(make(Script([])), "q", mode="write")
+
+
+def test_best_retrieval_is_kept_across_searches() -> None:
+    scores = iter([0.9, 0.5])
+    first = {**CHUNK, "text": "first"}
+
+    def search(args: dict[str, Any]) -> g.ToolResult:
+        s = next(scores)
+        return g.ToolResult("hit", chunks=[first if s > 0.8 else CHUNK] * 5, score=s)
+
+    llm = Script([act("search_docs"), act("search_docs"), act("answer"), good_answer()])
+    out = g.run(make(llm, tools={"search_docs": search}), "q")
+    assert out["score"] == 0.9
+    sources = [m["content"] for n, m in llm.calls if n == "answer"][0][1]["content"]
+    assert "first" in sources
