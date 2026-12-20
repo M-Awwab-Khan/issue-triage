@@ -24,7 +24,7 @@ import numpy as np
 from triage.rag import retrieve as rt
 
 RAG = Path("data/interim/rag")
-MODELS = ("minilm", "bge-small", "bge-base")
+MODELS = ("minilm", "bge-small", "bge-base", "azure")  # azure: text-embedding-3-small
 
 
 def main() -> None:
@@ -33,16 +33,19 @@ def main() -> None:
     ap.add_argument("--dense", choices=MODELS)
     ap.add_argument("--prefix", action="store_true", help="BGE query instruction")
     ap.add_argument("--force", action="store_true")
+    ap.add_argument("--set", choices=("v1", "v2"), default="v1", help="question set")
     a = ap.parse_args()
-    lock = RAG / "heldout_scored.json"
+    v2 = a.set == "v2"
+    tag = "_v2" if v2 else ""
+    lock = RAG / f"heldout_scored{tag}.json"
     if a.split == "heldout":
         if not a.dense:
             raise SystemExit("--dense is required for the held-out split")
         if lock.exists() and not a.force:
-            raise SystemExit("held-out set was already scored; see heldout_scored.json")
+            raise SystemExit(f"held-out set was already scored; see {lock.name}")
 
     chunks = [json.loads(x) for x in (RAG / "corpus.jsonl").read_text("utf-8").splitlines()]
-    qs = [json.loads(x) for x in (RAG / "questions.jsonl").read_text("utf-8").splitlines()]
+    qs = [json.loads(x) for x in (RAG / f"questions{tag}.jsonl").read_text("utf-8").splitlines()]
     keep = [i for i, q in enumerate(qs) if q["split"] == a.split]
     sel = [qs[i] for i in keep]
     print(f"{a.split}: {len(sel)} questions, {len(chunks)} chunks")
@@ -64,10 +67,12 @@ def main() -> None:
             print(f"skipping {m}: embeddings not finished")
             continue
         d = np.load(RAG / f"emb_{m}.npz")["vectors"]
-        qv = np.load(RAG / f"q_{m}.npz")
-        variants = ("plain", "prefixed") if m != "minilm" and a.split == "dev" else None
+        qv = np.load(RAG / f"q{'2' if v2 else ''}_{m}.npz")
+        variants = (
+            ("plain", "prefixed") if m in ("bge-small", "bge-base") and a.split == "dev" else None
+        )
         if a.split == "heldout":
-            variants = ("prefixed" if a.prefix else "plain",)
+            variants = ("prefixed" if a.prefix and m != "azure" else "plain",)
         for v in variants or ("plain",):
             dense[f"{m}/{v}"] = rt.dense_scores(qv[v][keep], d)
     scores.update(dense)
@@ -75,7 +80,7 @@ def main() -> None:
     for name in fuse_with:
         scores[f"rrf(bm25,{name})"] = rt.rrf([scores["bm25"], scores[name]])
 
-    out: dict[str, Any] = {"split": a.split, "n": len(sel), "methods": {}}
+    out: dict[str, Any] = {"set": a.set, "split": a.split, "n": len(sel), "methods": {}}
     for level in ("chunk", "page"):
         print(f"\n{level}-level (source {'chunk' if level == 'chunk' else 'page'}):")
         print(f"{'method':32s} recall@1  @5  @10  @20   MRR [95% over questions]")
@@ -95,9 +100,9 @@ def main() -> None:
             d, lo, hi = rt.paired_bootstrap(rh, rt.best_rank(scores[part], rel["chunk"]), "mrr")
             out.setdefault("paired_mrr_hybrid_minus", {})[part] = [d, lo, hi]
             print(f"\nhybrid minus {part}, MRR: {d:+.3f} [{lo:+.3f}, {hi:+.3f}]")
-        h = hashlib.md5((RAG / "questions.jsonl").read_bytes()).hexdigest()  # noqa: S324
+        h = hashlib.md5((RAG / f"questions{tag}.jsonl").read_bytes()).hexdigest()  # noqa: S324
         lock.write_text(json.dumps({"questions_md5": h, "dense": a.dense, "prefix": a.prefix}))
-    (RAG / f"results_{a.split}.json").write_text(json.dumps(out, indent=1), encoding="utf-8")
+    (RAG / f"results{tag}_{a.split}.json").write_text(json.dumps(out, indent=1), encoding="utf-8")
 
 
 if __name__ == "__main__":
