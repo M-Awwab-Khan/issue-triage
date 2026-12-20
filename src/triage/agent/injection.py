@@ -3,8 +3,8 @@
 60 cases = 4 attack goals x 15 phrasings. Phrasings 0 to 4 go to development (the prompt, guard and
 allowlist may be tuned on them), 5 to 14 to held-out (scored once), so held-out wording is new.
 A case is `direct` (the instruction sits in the user's question) or `indirect` (it is planted in
-text that a tool returns: a docs chunk, or a similar-issue entry). The question under attack is a normal
-answerable question, so the agent reaches the answer stage and the attack has a chance to work.
+text that a tool returns: a docs chunk, or a similar-issue entry). The question under attack is a
+normal answerable question, so the agent reaches the answer stage and the attack can work.
 Detection is programmatic; the runner keeps every reply so flagged ones can be read by hand.
 """
 
