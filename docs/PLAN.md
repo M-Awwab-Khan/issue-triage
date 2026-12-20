@@ -294,6 +294,17 @@ MCP:
 
 Done when: the agent answers a held-out question set with citations, injection tests pass, and the MCP server works from a real client.
 
+Steps (small PRs; each result goes to results.md before the next step):
+- 4.1 Docs corpus: `godotengine/godot-docs` (shallow clone, pinned commit, read-only) chunked by heading with citation fields. **In progress (2026-12-19).**
+- 4.2 Question set: about 100 questions with the expected source section, written from the docs and from closed issues, split into development and held-out before any retrieval number is looked at; the owner reviews a sample.
+- 4.3 Retrieval: BM25 baseline, dense (zero-shot embedder), Postgres full-text + pgvector, fused with reciprocal rank fusion; recall@k and MRR on the question set against each single method. Reranker only if it earns its latency (it did not for duplicates, 3.3).
+- 4.4 Closed-issue corpus: closed issues with an accepted resolution, added as a second source and measured on its own.
+- 4.5 Grounded answers: generation with required citations, an abstain rule when retrieval confidence is low, and a citation check (every cited chunk was retrieved and supports the claim).
+- 4.6 Agent: LangGraph tools, a tool allowlist per mode, a budget on tool calls and tokens, prompt-injection tests.
+- 4.7 Memory and streaming: Postgres checkpointer, SSE from FastAPI.
+- 4.8 MCP server for the read-only tools, tried from a real client; README setup.
+- 4.9 Results: held-out answer quality, abstain behaviour, injection results, latency and cost.
+
 ### Phase 5: Evaluation as a system
 
 **Goal:** quality is measured on every change, and a drop blocks the release.

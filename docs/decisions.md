@@ -11,6 +11,13 @@ Format:
 - Consequences:
 ```
 
+## 2026-12-19 · Phase 4 starts: RAG corpus is the public Godot docs, chunked by heading
+- Decision: (1) The first RAG source is `godotengine/godot-docs` (a separate public docs repo), shallow-cloned read-only at a pinned commit into `data/external/` (gitignored). (2) Chunks are heading sections of about 1,800 characters at most, split at paragraph (then line) breaks, each with file, heading path and a docs.godotengine.org URL. (3) The class reference (`classes/`, generated from engine source) is included as its own `kind`; its method and property index tables are dropped because the description sections carry the content. (4) Phase 4 is split into steps 4.1 to 4.9 in PLAN.md; retrieval is evaluated before any generation.
+- Why: PLAN.md names a docs repo as the corpus. Reading a public repo is allowed (AGENTS.md hard rule is about writing). The docs are not issue text, so they carry no personal data. Section chunks give a natural citation unit.
+- License: the manual is CC BY 3.0 (attribution to "Juan Linietsky, Ariel Manzur and the Godot community"); `classes/` is MIT. Answers that quote the docs must keep the source URL, and any public README must carry the attribution. The raw files are not redistributed from this repo.
+- Alternatives not taken: crawling the rendered site (HTML scraping is ruled out by AGENTS.md); fixed-size token windows (cut across headings, weaker citations); leaving out the class reference (many support questions are about a class or method).
+- Known limit: anchors are derived from heading text, so for the class reference they point to the right page and approximately the right section.
+
 ## 2026-12-19 · A static showcase site in `showcase/` explains Phases 0–3
 - Decision: add an Astro + MDX static site under `showcase/` that walks through the architecture, each phase, the methods (with formulas and code excerpts), the pre-registered rules and their outcomes, the decision log and the results ledger, plus interview preparation. It is for Awwab's own understanding and for presenting the project. It is not part of the triage system and adds no result.
 - Data rules: numbers are copied from results.md and decisions.md and checked by `scripts/showcase/check_numbers.py`; charts read aggregate reports exported from `data/interim/` by `scripts/showcase/export_aggregates.py`, which refuses personal-data keys, e-mails, @mentions and free text (`tests/test_showcase_data.py`); no raw issue text, titles or usernames; code excerpts are read from `src/` at build time.
