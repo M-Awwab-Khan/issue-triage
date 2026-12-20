@@ -222,7 +222,14 @@ def build(
             if not p["answerable"]:
                 return done(False, "model_abstain")
             g = policy.guard(p["answer"], secrets)
-            event(state, type="guard", attempt=attempt, valid=g["valid"], leak=g["leak"])
+            event(
+                state,
+                type="guard",
+                attempt=attempt,
+                valid=g["valid"],
+                leak=g["leak"],
+                text=p["answer"][:400],
+            )
             if g["valid"]:
                 return done(True, "answered", p["answer"])
             reason = "guard_failed"
