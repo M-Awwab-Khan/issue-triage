@@ -35,7 +35,7 @@ from triage.threads import summarize as sm
 
 RAG = Path("data/interim/rag")
 AG = Path("data/interim/agent")
-WORKERS = 2
+WORKERS = 4
 DEV_SAMPLE = {"P": 20, "N": 12, "R": 20}
 
 
