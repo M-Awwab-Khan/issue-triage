@@ -318,6 +318,13 @@ Steps (small PRs; each result goes to results.md before the next step):
 
 Done when: CI blocks a pull request that lowers a tracked metric beyond tolerance (demonstrate it once on purpose).
 
+Steps (small PRs; **design fixed 2026-12-21, decisions.md "Phase 5 design"**; the repository was made public that day so that branch protection is available):
+- 5.1 Design: two tiers (public and synthetic golden sets in CI, private suites run locally), a metric gate with written tolerances, versioned prompts, protection with required checks, rules E1 to E8. **Done.**
+- 5.2 Framework: report schema with provenance, suite registry, gate, `triage eval` commands, prompt registry.
+- 5.3 Tier 1 golden sets and suites (BM25 retrieval, citation check, guard against an obedient model, rule extractor, scrubbing, prompt hashes) and the first `eval/release.json`.
+- 5.4 Tier 2 suites (classification, NER, dense retrieval, answers, live injection) and the judge agreement report.
+- 5.5 GitHub Actions workflow, branch protection (with the owner's confirmation) and the demonstration of a blocked pull request.
+
 ### Phase 6: Serving and deployment
 
 **Goal:** the system runs on a server, processes live issues, and redeploys from a git push.
