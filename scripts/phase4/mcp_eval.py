@@ -141,6 +141,11 @@ async def stdio_run() -> dict[str, Any]:
         areas = area_names(df)
         _, test = final_frames(df, cfg)
         pool = test[test["areas"].map(lambda a: a is not None and len(a) > 0)]
+        over = (pool["title"].fillna("").str.len() > guards.MAX_TITLE) | (
+            pool["body"].fillna("").str.len() > guards.MAX_BODY
+        )
+        out["t2_pool"] = {"issues": len(pool), "over_input_limits_refused_by_tool": int(over.sum())}
+        pool = pool[~over]
         sample = pool.sample(n=100, random_state=SEED).reset_index(drop=True)
         from transformers import AutoTokenizer
 
@@ -167,6 +172,10 @@ async def stdio_run() -> dict[str, Any]:
                 first_label_call = dt
             else:
                 lab_lat.append(dt)
+            if r.is_error:
+                mism.append(int(i))
+                hits.append(0.0)
+                continue
             p = r.structured_content["prediction"]
             same = (
                 p["areas"][0]["label"] == areas[int(top[0])]
