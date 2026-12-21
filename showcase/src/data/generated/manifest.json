@@ -69,6 +69,58 @@
   "dedup_encode_latency": {
    "source": "data/interim/dedup/encode_latency.json",
    "sha256": "5a67f5451b7652b4a43582ec2573f028609139eb30dbeb31c69b512871910583"
+  },
+  "rag_retrieval_v1": {
+   "source": "data/interim/rag/results_heldout.json",
+   "sha256": "6ccb83757edcf1f2a03e12c104a86a46b6827239978166e8d5ac24a8cbbbbc51"
+  },
+  "rag_retrieval_v2": {
+   "source": "data/interim/rag/results_v2_heldout.json",
+   "sha256": "0f820af12e747458b528bafd155f83d66521af287fec4b4d00d9f1271d3c0d6f"
+  },
+  "rag_retrieval_pg": {
+   "source": "data/interim/rag/results_pg_heldout.json",
+   "sha256": "f85bb8b67a5f4d12d080504d269142ed960ad4938a0b20884c800d8e6ae79a79"
+  },
+  "rag_retrieval_pg_v2": {
+   "source": "data/interim/rag/results_pg_v2_heldout.json",
+   "sha256": "710ca0e0cd27f7aa4e1fe196eb1577d7ea27429e25d1e255ad0b2fc8af5cd2e9"
+  },
+  "rag_retrieval_issues": {
+   "source": "data/interim/rag/results_issues_heldout.json",
+   "sha256": "12b32f904411ac2f1a264b8719ccf8cdb83c0e13607a2bc3db7ab7ee398fccd1"
+  },
+  "rag_issue_source": {
+   "source": "data/interim/rag/results_issue_source_heldout.json",
+   "sha256": "35a877b64df9cdf9b0a456d5f1a0ba1d5016ecdc725307b48c9056ef2fd393b7"
+  },
+  "rag_answers": {
+   "source": "data/interim/rag/results_answers_heldout.json",
+   "sha256": "f52b5f7ee1423b37afed6bdb28922f251666f779d4903c4d7ab28fdf0ddacfaa"
+  },
+  "agent_heldout": {
+   "source": "data/interim/agent/results_agent_heldout.json",
+   "sha256": "2962021af397fc74996be6e2176dc277fdbbd9d31b8f68d4de572472994f5b9e"
+  },
+  "serve_followup": {
+   "source": "data/interim/serve/results_m2_heldout.json",
+   "sha256": "36f1081c0023cb827d984d1c943daa6d4acd2df2825e0083b08007938b500e46"
+  },
+  "serve_memory_injection": {
+   "source": "data/interim/serve/results_m3.json",
+   "sha256": "4a491a1595da203794a962da31303fc885da8714824cf05bf0d544defcc2e814"
+  },
+  "serve_latency": {
+   "source": "data/interim/serve/results_s2.json",
+   "sha256": "3a6048e4a6481827d2957de822d9da05b32adf6aa0e0917ebb79881f27153d5e"
+  },
+  "mcp_stdio": {
+   "source": "data/interim/mcp/results_stdio.json",
+   "sha256": "dc8f9a38379aedb6f2757e87a6736e8968516b3450c37c6847e6979b14094324"
+  },
+  "mcp_t5": {
+   "source": "data/interim/mcp/results_t5.json",
+   "sha256": "ccec3fe440a143ef42ce21a8d5290333c20a84af2c6e6f94a0b2861e50ecfeaf"
   }
  }
 }

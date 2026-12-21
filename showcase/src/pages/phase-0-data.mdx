@@ -44,7 +44,7 @@ The plan (`docs/PLAN.md` §3) listed criteria: high volume, a stable taxonomy, *
 
 For each candidate I pulled the GraphQL timeline of about 300 recent issues and counted who performed each `LabeledEvent`. A bot is a GraphQL actor of type `Bot`, or a login ending `[bot]`/`-bot`.
 
-<Bars client:visible
+<Bars client:load
   title="Share of label events applied by a bot account"
   subtitle="Latest ~300 issues per repo older than 30 days (GraphQL timeline). godot from the wider survey."
   digits={1}
@@ -70,7 +70,7 @@ A label can be human-free without involving any bot at all. Two subtler leaks sh
 
 To catch the second kind on any repo, I compared how often an area label's name appears in the issue body against a **shuffled baseline** (each issue paired with another issue's label). A large gap means the label is written into the body.
 
-<Columns client:visible
+<Columns client:load
   title="Shortlist: how much of the label is already decided at creation?"
   subtitle="Left pair: share of label events applied by the template (type, area). Right pair: area-label token found in the body vs a shuffled baseline. %"
   categories={["godot", "rust", "flutter", "PowerToys"]}
@@ -157,7 +157,7 @@ A **Pandera** schema (`src/triage/data/schemas.py`) runs on every load and check
 
 Godot's maintainers label after the fact, so "the label" depends on when you look. Live evaluation in Phase 8 has to wait for it. Read too early and many issues are unlabelled. Read too late and every live metric is delayed. I measured how much of the final label coverage each window captures (issues created 2024 or later and older than 45 days, n = 17,059):
 
-<Lines client:visible
+<Lines client:load
   title="Label coverage by ground-truth window N (days after creation)"
   subtitle="Percent of issues with exactly one type label, and with any area label, read at creation + N days. Final ('unbounded') coverage: type 76.4%, area 89.0%."
   series={[
@@ -236,14 +236,14 @@ All figures are aggregates from `notebooks/01_eda.ipynb` over issues created 202
 
 ### Class balance
 
-<Columns client:visible
+<Columns client:load
   title="Type at the 3-day cutoff (issues since 2021)"
   subtitle="Bug dominates; enhancement and documentation are tiny. Accuracy would reward always answering bug."
   categories={["bug", "none", "discussion", "conflict", "enhancement", "documentation"]}
   series={[{ name: "issues", color: "s1", values: [eda.type_counts_recent.bug, eda.type_counts_recent.none, eda.type_counts_recent.discussion, eda.type_counts_recent.conflict, eda.type_counts_recent.enhancement, eda.type_counts_recent.documentation] }]}
 />
 
-<Lines client:visible
+<Lines client:load
   title="Type share by creation year"
   subtitle="Percent of issues. Label usage drifts: bug dips in 2023–2024 (a labelling backlog), enhancement and documentation shrink. Another reason for time-based splits."
   series={[
@@ -257,7 +257,7 @@ All figures are aggregates from `notebooks/01_eda.ipynb` over issues created 202
 />
 <Source entry="Phase 0 · EDA (godot, issues created 2021 or later unless stated)" />
 
-<Bars client:visible
+<Bars client:load
   title="Issues per area label (since 2021)"
   subtitle="Multi-label: 51.2% of issues have one area, 30.0% two, 15.4% none. Orange = under 150 issues, too small to learn well."
   digits={0}
@@ -269,7 +269,7 @@ The four smallest areas (vfx 6, i18n 35, assetlib 69, multiplayer 134) stay in t
 
 ### Label latency
 
-<Bars client:visible
+<Bars client:load
   title="Median hours from creation to the first human label"
   subtitle="Labels ever applied, issues since 2021. Tooltip shows p90 and the share within 3 days."
   digits={1}
@@ -283,7 +283,7 @@ By kind: type median 2.1 h / p90 66.5 h (90.3% within 3 days); area 1.9 h / 52.5
 
 ### Text, templates and language
 
-<Columns client:visible
+<Columns client:load
   title="Issue-form template and code blocks by creation year"
   subtitle="Percent of issues. The form (all three form headings present) arrived in 2021 and reached 99% by 2023. Code blocks roughly doubled."
   categories={tmplYears}
@@ -301,7 +301,7 @@ By kind: type median 2.1 h / p90 66.5 h (90.3% within 3 days); area 1.9 h / 52.5
 
 18.7 issues/day in 2024, 16.6 in 2025, 12.3 over the last 90 days (busiest day 58). The weekday pattern is weak (13.7%–15.0% per day). 14 spike weeks pass a robust z ≥ 3.5, and only 2 of them fall within two weeks of a stable release.
 
-<Bars client:visible
+<Bars client:load
   title="Release effect: issues in the 7 days after a minor stable release vs the usual week"
   subtitle="Ratio > 1 means more issues than the median 7-day count in the 28 days before. Median 1.28; 4.x releases median 1.45."
   digits={2}
@@ -316,7 +316,7 @@ Releases lift volume by tens of percent but rarely trip a strict spike detector.
 
 ### Duplicates
 
-<Columns client:visible
+<Columns client:load
   title="Duplicate pairs by the duplicate's creation year"
   subtitle="Union of both sides. The 2025 jump is GitHub's 'close as duplicate' feature arriving, not more duplicates being filed."
   categories={dupYears}

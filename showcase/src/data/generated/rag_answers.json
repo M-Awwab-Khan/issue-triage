@@ -1,0 +1,85 @@
+{
+ "split": "heldout",
+ "n": {
+  "P": 163,
+  "N": 72,
+  "R": 139
+ },
+ "tau": 0.7526295185089111,
+ "balanced_accuracy_dev": 0.8724449685534592,
+ "retry": {
+  "P": {
+   "would_show": 126,
+   "first_try_valid": 114,
+   "shown_after_retry": 123
+  },
+  "N": {
+   "would_show": 2,
+   "first_try_valid": 0,
+   "shown_after_retry": 1
+  },
+  "R": {
+   "would_show": 37,
+   "first_try_valid": 32,
+   "shown_after_retry": 32
+  },
+  "I": {
+   "would_show": 0,
+   "first_try_valid": 0,
+   "shown_after_retry": 0
+  }
+ },
+ "P_answered": {
+  "n": 163,
+  "gate": 134,
+  "model": 150,
+  "final": 123
+ },
+ "N_answered": {
+  "n": 72,
+  "gate": 4,
+  "model": 17,
+  "final": 1
+ },
+ "R_answered": {
+  "n": 139,
+  "gate": 81,
+  "model": 49,
+  "final": 32
+ },
+ "P_source_in_top5": 0.7607361963190185,
+ "R_page_in_top5": 0.2949640287769784,
+ "C1_P": {
+  "would_show": 126,
+  "first_try_valid": 114
+ },
+ "C1_R": {
+  "would_show": 37,
+  "first_try_valid": 32
+ },
+ "C2_P": {
+  "sentences": 337,
+  "supported": 304,
+  "partial": 32,
+  "unsupported": 1
+ },
+ "C2_R": {
+  "sentences": 95,
+  "partial": 29,
+  "supported": 63,
+  "unsupported": 3
+ },
+ "G1_P": {
+  "answered": 123,
+  "yes": 90,
+  "partial": 30,
+  "unjudged": 1,
+  "no": 2
+ },
+ "generation": {
+  "calls": 374,
+  "median_seconds": 5.1850000000000005,
+  "cost_usd": 0.0727,
+  "judge_cost_usd": 0.0711
+ }
+}

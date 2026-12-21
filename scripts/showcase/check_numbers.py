@@ -28,6 +28,7 @@ RECORD = [
     ROOT / "docs" / "phase2-scope.md",
     ROOT / "docs" / "model-cards" / "issue-triage-modernbert.md",
     ROOT / "docs" / "ner_annotation_guide.md",
+    ROOT / "docs" / "mcp.md",
     ROOT / "AGENTS.md",
 ]
 GENERATED = SITE / "data" / "generated"

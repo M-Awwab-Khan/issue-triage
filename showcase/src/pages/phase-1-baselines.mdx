@@ -135,7 +135,7 @@ $$
 
 ### Results on the pooled validation folds
 
-<Bars client:visible
+<Bars client:load
   title="Type task: pooled validation macro-F1 (n = 10,357)"
   subtitle="95% week-bootstrap intervals. Test period not used. 'bal.' = class_weight balanced."
   digits={3}
@@ -153,7 +153,7 @@ $$
 />
 <Source entry="Phase 1 · TF-IDF + logistic regression, type task (validation folds only)" />
 
-<Forest client:visible
+<Forest client:load
   title="Paired comparisons on the same validation weeks (macro-F1)"
   subtitle="Each row is A minus B. Green = A better (interval above 0)."
   rows={[
@@ -182,7 +182,7 @@ A rerun of the class-weighted fits differed slightly from the logged MLflow runs
 
 ## Error analysis: the label-noise ceiling
 
-<Heatmap client:visible
+<Heatmap client:load
   title="Balanced LR confusion matrix, pooled validation (n = 10,357)"
   subtitle="Rows = true label, columns = predicted. Colour = share of the row (recall view)."
   rows={["bug", "discussion", "documentation", "enhancement"]}
@@ -192,7 +192,7 @@ A rerun of the class-weighted fits differed slightly from the logged MLflow runs
 
 Four confusions make up 1,494 of the 1,820 errors (82%). I hand-read 100 of them (25 per pair; one reader, the assistant, from the title and the first ~330 characters):
 
-<Columns client:visible
+<Columns client:load
   title="Hand-tagged causes in the four biggest confusion pairs (25 errors each)"
   categories={["discussion→bug", "documentation→bug", "enhancement→bug", "bug→discussion"]}
   series={[
@@ -215,7 +215,7 @@ Collapsing to three classes or to bug vs non-bug raises macro-F1 mechanically (0
 
 The same recipe on the 28 `topic:*` area labels (multi-label: one balanced logistic regression per area; an area is predicted at probability ≥ 0.5, and the top-scored area is always kept):
 
-<Bars client:visible
+<Bars client:load
   title="Area task: pooled validation (n = 12,530)"
   subtitle="Macro-F1 with 95% intervals. Majority = always 'editor'."
   digits={3}
@@ -249,7 +249,7 @@ Area errors are mostly defensible or fixable, while about half of type errors ar
   outcome="Type: C = 1 scores 0.379 [0.365, 0.394], +0.017 [+0.005, +0.029] over C = 10, so it was adopted. Area: 25 trials form a flat plateau (0.63–0.66); the best (C = 10, threshold 0.4) is +0.003 [−0.002, +0.008], so the default was kept."
 />
 
-<Lines client:visible
+<Lines client:load
   title="Type: macro-F1 vs regularisation strength C (pooled validation)"
   subtitle="Smaller C = stronger regularisation = better minority-class F1 but lower accuracy (0.784 at C = 1 vs about 0.825 at C = 10)."
   series={[{ name: "macro-F1", color: "s1", points: tuneType.map((t, i) => ({ x: i, y: t.macro_f1 })) }]}
@@ -273,7 +273,7 @@ Models were retrained on all labelled history before 2025-01-01 (`make_final_spl
   <Stat label="Bug vs non-bug macro-F1 (test)" value="0.621" note="[0.605, 0.636] · majority 0.478 · keywords 0.518" />
 </div>
 
-<Bars client:visible
+<Bars client:load
   title="Test period: macro-F1 of each baseline"
   subtitle="Scored once. 95% week-bootstrap intervals."
   digits={3}
@@ -288,7 +288,7 @@ Models were retrained on all labelled history before 2025-01-01 (`make_final_spl
   ]}
 />
 
-<Forest client:visible
+<Forest client:load
   title="Test period: paired differences, balanced LR minus baselines (macro-F1)"
   rows={[
     { label: "Area: LR − keywords", diff: 0.257, lo: 0.241, hi: 0.273 },
@@ -300,7 +300,7 @@ Models were retrained on all labelled history before 2025-01-01 (`make_final_spl
 <Source entry="Phase 1 · TEST SET, area task (scored once)" />
 <Source entry="Phase 1 · TEST SET, type task (scored once)" />
 
-<Bars client:visible
+<Bars client:load
   title="Area: per-label test F1 of the balanced LR"
   subtitle="Orange = F1 below 0.5. Tooltip shows test support and the keyword baseline."
   digits={2}

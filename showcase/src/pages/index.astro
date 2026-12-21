@@ -15,21 +15,23 @@ const phases = [
   { tag: "P1", name: "Baselines", date: "Dec 13–14", href: "/phase-1-baselines/", done: true, line: "Time-based splits, keyword rules, TF-IDF + logistic regression. Set the bar: area macro-F1 0.635 on the test period." },
   { tag: "P2", name: "Fine-tuning", date: "Dec 15–17", href: "/phase-2-deep-learning/", done: true, line: "Own PyTorch loop, ModernBERT multi-head, LoRA, a System One arm, calibration, ONNX int8 on CPU." },
   { tag: "P3", name: "NLP extras", date: "Dec 17–19", href: "/phase-3-duplicates/", done: true, line: "Duplicate retrieval (fine-tuned bi-encoder), entity extraction (rules beat a tagger), LLM thread summaries with a validated-or-not judge." },
-  { tag: "P4–9", name: "RAG agent → production", date: "next", href: "/roadmap/", done: false, line: "RAG + agent + MCP, eval gates in CI, deployment, OpenTelemetry, drift, anomalies, retraining." },
+  { tag: "P4", name: "RAG, agent, service, MCP", date: "Dec 19–21", href: "/phase-4-rag/", done: true, line: "Grounded, cited answers over the Godot docs with an abstain gate; an agent tried and rejected; FastAPI + SSE with Postgres memory; a read-only MCP server." },
+  { tag: "P5–9", name: "Eval gates → production", date: "next", href: "/roadmap/", done: false, line: "Eval suites in CI, deployment, OpenTelemetry, drift, anomalies, feedback, retraining." },
 ];
 ---
 <Base title="Overview" wide>
   <section class="hero">
-    <div class="eyebrow reveal">Portfolio project · Muhammad Awwab Khan · Phases 0–3 complete</div>
+    <div class="eyebrow reveal">Portfolio project · Muhammad Awwab Khan · Phases 0–4 complete</div>
     <h1 class="reveal reveal-2">An ML system that triages GitHub issues, <em>with every number defended</em>.</h1>
     <p class="lede reveal reveal-3">
       For each new issue on <code>godotengine/godot</code> it predicts labels, extracts structured fields, finds earlier duplicates
-      and summarizes long threads. It runs in <strong>shadow mode</strong>: it reads public issues and stores predictions, and never writes to a repository it doesn't own.
+      and summarizes long threads, and it drafts cited answers from the project's docs (or declines when they don't cover the question). It runs in <strong>shadow mode</strong>: it reads public issues and stores predictions, and never writes to a repository it doesn't own.
       This site walks through how each part was built, why it was built that way, and what the measurements actually show, including the parts that didn't work.
     </p>
     <div class="hero-cta reveal reveal-4">
       <a class="btn primary" href={url("/architecture/")}>See the architecture →</a>
       <a class="btn" href={url("/phase-0-data/")}>Start at Phase 0</a>
+      <a class="btn" href={url("/concepts/")}>Concept library</a>
       <a class="btn" href={url("/interview/")}>Interview prep</a>
     </div>
   </section>
@@ -48,6 +50,9 @@ const phases = [
     <Stat label="Thread summaries, faithfulness (owner rating, 1–5)" value="4.63" note="n = 30 · coverage 4.90 · 1.2% of 641 findings unsupported" tone="good" />
     <Stat label="Type head calibration, ECE (raw → temperature-scaled)" from="0.090" value="0.016" note="T ≈ 4 · fitted out-of-block · decisions unchanged" tone="good" />
     <Stat label="CPU latency, int8 ONNX, p95 per issue (4 threads)" value="868 ms" note="original 100 ms target MISSED; budget relaxed to 1,000 ms" tone="bad" />
+    <Stat label="RAG answers: declined when the docs can't answer" value="0.986" note="71 of 72 held-out should-abstain questions · target 0.85" tone="good" />
+    <Stat label="RAG answers: answered when the docs can" value="0.755" note="123 of 163 held-out answerable · target 0.80 MISSED · every shown answer cited" tone="bad" />
+    <Stat label="Follow-up retrieval with query rewriting (raw → rewritten)" from="0.133" value="0.833" note="30 held-out follow-ups · +0.700 [+0.533, +0.867]" tone="good" />
   </div>
 
   <h2 id="scoreboard">The scoreboard: rules fixed before the results</h2>

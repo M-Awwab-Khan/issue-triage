@@ -1,12 +1,12 @@
 ---
 layout: ../layouts/Chapter.astro
-title: Roadmap (Phases 4–9)
+title: Roadmap (Phases 5–9)
 eyebrow: What comes next · planned, not built
-lede: Phases 0–3 built and evaluated the models. Phases 4–9 turn them into a running, monitored system. Nothing on this page exists yet. Each phase is listed with its goal, the skills it adds, its "done when" criteria, and what it inherits from Phase 3.
+lede: Phases 0–4 built and evaluated the models, the RAG answer pipeline, a service and an MCP server. Phases 5–9 turn them into a deployed, monitored system. Nothing below Phase 4 on this page exists yet. Each phase is listed with its goal, the skills it adds, its "done when" criteria, and what it inherits.
 tldr:
-  - "<strong>Phase 4</strong>: RAG answers with citations, a LangGraph agent with streaming, memory and guardrails, and the same tools exposed over MCP."
+  - "<strong>Phase 4 is done</strong> (see its two chapters); this page starts with what it hands over."
   - "<strong>Phase 5</strong>: every golden set runs in CI, and a metric drop blocks the merge."
-  - "<strong>Phases 6–7</strong>: deploy with Docker Compose + GitHub Actions, then trace every prediction end to end with OpenTelemetry, Prometheus, Grafana and Langfuse."
+  - "<strong>Phases 6–7</strong>: deploy with Docker Compose + GitHub Actions, add authentication, then trace every prediction end to end with OpenTelemetry, Prometheus, Grafana and Langfuse."
   - "<strong>Phase 8</strong>: live accuracy from maintainers' delayed labels, drift, issue-volume anomaly detection, a feedback UI and champion/challenger retraining."
   - "If time runs short, the minimum path that still tells the whole story is <strong>0 → 1 → 2 → 6 → 7</strong>, then 8."
 ---
@@ -14,10 +14,10 @@ import Callout from "../components/Callout.astro";
 import Verdict from "../components/Verdict.astro";
 
 <Callout kind="caveat" title="Planned, not built">
-Everything below comes from <code>docs/PLAN.md</code>. None of it is implemented, and no number on this page is a result. The architecture diagram on the <a href="/architecture/">Architecture</a> page shades these parts as planned. Per the project rule, a line goes on a CV only once the thing is built.
+Phases 5–9 below come from <code>docs/PLAN.md</code>. None of them is implemented, and no number in those sections is a result. The hand-over tables quote recorded results. The architecture diagram on the <a href="/architecture/">Architecture</a> page shades these parts as planned. Per the project rule, a line goes on a CV only once the thing is built.
 </Callout>
 
-## What Phase 3 hands over
+## What Phase 3 handed over (for reference)
 
 | Carried forward | Status at the end of Phase 3 | What the next phases must do |
 |---|---|---|
@@ -27,18 +27,20 @@ Everything below comes from <code>docs/PLAN.md</code>. None of it is implemented
 | Thread summarizer (Qwen4 35B-A3B via wiro.ai) | Advisory text with citations; injection 5 of 20 after hardening (development number) | Never drives an action. A fresh injection set and a stronger defence before any claim |
 | ModernBERT int8 ONNX classifier | p95 868 ms at 4 threads; budget 1,000 ms asynchronous | Re-check latency in the real container (cold start, queueing, concurrency). Refit temperatures on validation or shadow data |
 
-## Phase 4 · RAG, agent, MCP
+## What Phase 4 hands over
 
-**Goal:** an agent that drafts grounded answers, with streaming, memory and guardrails, and the same tools exposed over MCP.
+Phase 4 is done: see <a href="/phase-4-rag/">RAG answers</a> and <a href="/phase-4-agent-service-mcp/">Agent, API, MCP</a>. From `results.md` "Phase 4 CLOSED":
 
-- **RAG corpus**: the godot-docs repository, FAQ pages and closed issues with an accepted resolution, chunked by heading, with source URL and section kept for citations.
-- **Hybrid retrieval**: Postgres full-text search + pgvector, fused with reciprocal rank fusion, then a reranker. Every answer cites sources, and with low retrieval confidence the agent says it doesn't know.
-- **Agent (LangGraph)** with tools `get_issue`, `search_docs`, `search_issues`, `find_duplicates`, `predict_labels`, `extract_fields`, `summarize_thread`. Per-issue memory in a Postgres checkpointer, and tokens plus tool events streamed over SSE.
-- **Guardrails**: issue text is delimited untrusted data, every claim needs a citation that resolves to a retrieved chunk, no secrets are echoed, a per-mode tool allowlist (no write tools in shadow mode), and a cost/latency budget enforced in code.
-- **MCP server** (FastMCP) exposing the read-only tools, tested from a real MCP client.
+| Carried forward | Status at the end of Phase 4 | Open items |
+|---|---|---|
+| The 4.5 answer pipeline + the policy module (allowlist, budget, guard) as the serving path | Held-out: answered 0.755 of answerable questions (target 0.80, not met), declined 0.986 of should-abstain | A human rating of a sample of answers (every quality number so far is model-judged) |
+| bge-base (local) as the docs retriever; no fusion; closed issues not adopted as a source | Real-issue page MRR about 0.2 | Retrieval on real bug reports is the bottleneck |
+| The 4.7 FastAPI service (SSE progress events, Postgres memory, 30-day retention) | All six rules met; localhost only, no login | Authentication, rate limiting and deployment (Phase 6) |
+| The 4.8 read-only MCP server (five tools over stdio) | T1–T5 met with the official Python client | An owner check from Claude Code; cold-start and memory measurements |
+| Prompt-injection tests at four layers | 0 reached a user in held-out tests, wide upper bounds; strict rules not met | A fresh injection set with forms the guard was never tuned on |
+| — | — | The README, and deleting the private data under `data/interim/` (30-day retention policy) |
 
-*Adds:* reranking in a RAG pipeline, a real MCP server, streaming, memory and guardrails.
-*Done when:* the agent answers a held-out question set with citations, injection tests pass, and the MCP server works from a real client.
+The LangGraph agent is **not** carried forward as the serving path. It stays as code and as an injection test harness.
 
 ## Phase 5 · Evaluation as a system
 
@@ -93,21 +95,21 @@ README with the architecture, how to run it, a results table and screenshots. A 
 
 ## The skills map: built vs planned
 
-The project exists to close specific gaps from AI/ML job postings (PLAN.md §1). Status after Phase 3:
+The project exists to close specific gaps from AI/ML job postings (PLAN.md §1). Status after Phase 4:
 
 | Gap from the postings | Where | Status |
 |---|---|---|
 | Trained classification, NER, summarization models | Phases 1–3 | <Verdict v="kept" size="sm" /> classifier trained and evaluated; NER tagger trained (did not beat rules); summaries via an LLM API, evaluated |
 | Fine-tuning with defensible numbers (LoRA, before/after metrics) | Phase 2 | <Verdict v="kept" size="sm" /> full fine-tune vs LoRA r16 vs baseline, paired intervals |
-| Reranking in a RAG pipeline | Phases 3, 4 | Duplicate reranking tested and <Verdict v="dropped" size="sm" />; RAG reranking planned (Phase 4) |
+| Reranking in a RAG pipeline | Phases 3, 4 | <Verdict v="kept" size="sm" /> RAG pipeline built (retrieval, abstain gate, citations); duplicate reranking tested and <Verdict v="dropped" size="sm" />; hybrid fusion tested and not adopted |
 | Experiment tracking and LLMOps tools (MLflow, LangSmith/Langfuse, W&B) | Phases 1, 2, 5, 7 | MLflow tracking + registry built; Langfuse planned |
 | Monitoring beyond logs: dashboards, alerts, owned metrics | Phases 7, 8 | Planned |
 | Anomaly detection | Phase 8 | Planned |
-| A real MCP server | Phase 4 | Planned |
-| Agent evaluation and human feedback loops | Phases 5, 8 | LLM-judge validation against human ratings done (Phase 3); CI gates and feedback UI planned |
-| Streaming, memory and guardrails in a named project | Phase 4 | Prompt-injection guard measured (Phase 3); agent streaming and memory planned |
+| A real MCP server | Phase 4 | <Verdict v="kept" size="sm" /> read-only stdio server, five tools, tested from the official Python client (Claude Code check open) |
+| Agent evaluation and human feedback loops | Phases 4, 5, 8 | LangGraph agent evaluated against the pipeline on pre-registered rules and rejected (Phase 4); LLM-judge validation against human ratings done (Phase 3); CI gates and feedback UI planned |
+| Streaming, memory and guardrails in a named project | Phase 4 | <Verdict v="kept" size="sm" /> SSE progress events, Postgres conversation memory with retention, allowlist, budget and output guards, injection tests at four layers |
 | Deployment, CI/CD, containers | Phase 6 | Docker Compose used for MLflow and Postgres/pgvector; deployment and CI/CD planned |
 
 <Callout kind="interview" title="How to talk about unfinished phases">
-"The models are built and evaluated. The production layer is designed but not built: here's the plan and the criteria I'll judge it by." That's a stronger answer than vague claims, and it shows you know what "done" means for each part.
+"The models, the RAG pipeline, the service and the MCP server are built and evaluated. Deployment and monitoring are designed but not built: here's the plan and the criteria I'll judge it by." That's a stronger answer than vague claims, and it shows you know what "done" means for each part.
 </Callout>

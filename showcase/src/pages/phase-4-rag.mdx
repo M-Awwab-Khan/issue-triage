@@ -1,0 +1,303 @@
+---
+layout: ../layouts/Chapter.astro
+title: "Phase 4 · Grounded answers from the docs (RAG)"
+eyebrow: "Phase 4a · retrieval, an abstain gate, and citations checked in code"
+lede: "Answer Godot questions from the engine's own documentation, cite every sentence, and say “I don't know” when the docs don't contain the answer. The surprise: which retriever wins depends entirely on who wrote the questions."
+status: "Done 2026-12-21 · PRs 4.1 to 4.5"
+files: ["src/triage/rag/corpus.py", "src/triage/rag/retrieve.py", "src/triage/rag/answer.py", "src/triage/rag/pgstore.py", "scripts/phase4/answer_eval.py"]
+tldr:
+  - "<strong>Corpus:</strong> the <code>godot-docs</code> repo at a pinned commit, split by headings into 13,445 chunks (5,187 manual, 8,258 class reference)."
+  - "<strong>Retrieval flips with the questions.</strong> On model-written questions that reuse the docs' words, BM25 wins (held-out MRR 0.954). On reworded questions a dense model wins (Azure 0.724). On real bug reports everything drops to page MRR about 0.2. Hybrid fusion never beat its best part (rule H1 not met, twice), and paid Azure was not clearly better than free local bge-base (rule S1 not met)."
+  - "<strong>Answers:</strong> top-5 chunks → an abstain gate (top-1 cosine ≥ 0.7526, chosen on development) → Qwen with required <code>[n]</code> citations → a citation check in code with one retry, then abstain (fail-closed)."
+  - "<strong>Held-out:</strong> declined 71 of 72 questions the docs can't answer (0.986, met) but answered only 123 of 163 answerable ones (0.755 vs 0.80, rule A1 NOT met). First-try citation pass 0.896 (target 0.95, NOT met). Cited sentences supported 0.902 and answers correct 0.73, both <em>model-judged</em>."
+  - "<strong>Weak spot:</strong> real bug reports. The system answers only 23% of them, because retrieval finds the linked page in the top 5 for just 29.5%."
+---
+import Callout from "../components/Callout.astro";
+import RuleCard from "../components/RuleCard.astro";
+import Stat from "../components/Stat.astro";
+import Source from "../components/Source.astro";
+import Verdict from "../components/Verdict.astro";
+import CodeExcerpt from "../components/CodeExcerpt.astro";
+import Flow from "../components/diagrams/Flow.astro";
+import Bars from "../components/charts/Bars.tsx";
+import Columns from "../components/charts/Columns.tsx";
+import Forest from "../components/charts/Forest.tsx";
+import Lines from "../components/charts/Lines.tsx";
+import { RULES } from "../data/rules";
+
+export const rule = (id) => RULES.find((r) => r.id === id);
+
+## The problem
+
+Many Godot issues are questions, or bugs that are really misuse the manual already explains. A maintainer answers by linking the right docs page. Phase 4 asks whether a system can do that first step: **retrieve the right passage and write a short answer grounded in it.** The answer must be grounded, meaning every claim comes from a quoted source. It must also be honest, which here means declining when the docs don't cover the question.
+
+<Callout kind="definition" title="RAG (retrieval-augmented generation)">
+Instead of asking an LLM to answer from what it memorised, you first **retrieve** a few relevant passages from your own corpus, put them in the prompt as numbered sources, and ask the model to answer **only from them**. Three things follow. Answers can cite their source. The corpus can change without retraining. And when retrieval finds nothing relevant, you can see that and decline. The quality ceiling is retrieval: if the right passage isn't in the top k, the model can't use it.
+</Callout>
+
+## Step 1: the corpus (4.1)
+
+The `godotengine/godot-docs` repository at a pinned commit: 1,637 `.rst` files, 1,605 of them with text. Each file is split at its headings into sections, and long sections are packed into chunks. Each chunk keeps its heading path and URL so an answer can cite it.
+
+<div class="grid-3">
+  <Stat label="Chunks" value="13,445" note="manual 5,187 · class reference 8,258" />
+  <Stat label="Characters per chunk" value="1,069" note="median · 5th pct 192 · 95th 1,827 · max 3,009" />
+  <Stat label="Total text" value="14.2 M chars" note="rebuilt from the pinned commit in about a minute" />
+</div>
+
+<Callout kind="honest" title="The first chunker was broken">
+A first version produced chunks of up to 768,011 characters, because the class method index tables were one paragraph. Tables and bare rules are now dropped and long paragraphs split at line breaks. Splitting by heading (not every N tokens) keeps one idea per chunk and gives every chunk a meaningful citation, such as "Signals > Connecting a signal in code".
+</Callout>
+
+<CodeExcerpt file="src/triage/rag/corpus.py" symbol="pack" title="packing a section into chunks under the size limit" />
+
+## Step 2: questions to test retrieval on (4.2, 4.3c, 4.4a)
+
+To score a retriever you need questions where you know which passage answers them. There are three sets, each fixing a weakness of the one before:
+
+<div class="table-wrap">
+<table>
+<thead><tr><th>Set</th><th>How it was made</th><th>Size (dev / held-out)</th><th>Word overlap with source</th><th>Weakness</th></tr></thead>
+<tbody>
+<tr><td><strong>v1</strong> (4.2)</td><td>Qwen writes one question per sampled chunk; the expected source is that chunk</td><td class="num">38 / 55</td><td class="num">median 0.59</td><td>Questions reuse the docs' words, which flatters keyword search</td></tr>
+<tr><td><strong>v2</strong> (4.3c)</td><td>Same, but "in a user's own words", filtered to overlap ≤ 0.60, checked answerable by a second call</td><td class="num">106 / 163</td><td class="num">median 0.40</td><td>Still model-written from one chunk</td></tr>
+<tr><td><strong>Real issues</strong> (4.4a)</td><td>Title + body of closed issues where a maintainer linked a docs page in the corpus; expected source = that page</td><td class="num">170 / 139</td><td class="num">—</td><td>One linked page is only one valid answer, so recall is a lower bound</td></tr>
+</tbody>
+</table>
+</div>
+
+Each set is split into development (where choices are made) and held-out (scored once; the scripts refuse a second run). In v1, 31 of the first 100 questions broke the prompt's rule and wrote "According to the excerpt…". A filter now rejects those and the chunk is retried. The owner accepted all 93 v1 questions as a whole, without per-item ratings.
+
+<Source entry="Phase 4.2 · RAG question set, model-written from docs chunks (owner accepted all 93)" />
+
+## Step 3: which retriever? (4.3, 4.4)
+
+Five ways to rank chunks for a question:
+
+- **BM25**: keyword matching weighted by how rare each word is. No model.
+- **Dense, local**: embed question and chunks with a bi-encoder and rank by cosine. MiniLM, bge-small and **bge-base** (with BGE's query instruction) run on the laptop's CPU.
+- **Dense, Azure**: OpenAI `text-embedding-3-small` through Azure. Needs a network, credentials and a vendor.
+- **Fusion (RRF)**: merge a keyword ranking and a dense ranking by rank alone.
+- **Postgres**: built-in full-text search (`ts_rank`) and pgvector HNSW, the database the service would use.
+
+Reciprocal rank fusion gives each chunk $\sum_m \frac{1}{k + \mathrm{rank}_m(d)}$ over the methods $m$, with $k = 60$. It uses only ranks, so BM25 scores and cosines combine without choosing weights.
+
+<CodeExcerpt file="src/triage/rag/retrieve.py" symbol="rrf" />
+
+<RuleCard id="H1" title={rule("H1").title} verdict="not-met" rule={rule("H1").rule} outcome={rule("H1").outcome} date="2026-12-19" />
+
+### The flip: the winner depends on who wrote the questions
+
+<Lines client:load title="Held-out page-level MRR by question set" subtitle="Page level on all three sets so they are comparable. Dense = bge-base on v1, Azure on v2 and real issues (the development pick each time). Fusion = RRF of BM25 and that dense method." series={[
+  { name: "BM25", color: "base", points: [{ x: 1, y: 0.973 }, { x: 2, y: 0.706 }, { x: 3, y: 0.113 }] },
+  { name: "dense", color: "s1", points: [{ x: 1, y: 0.880 }, { x: 2, y: 0.794 }, { x: 3, y: 0.201 }] },
+  { name: "fusion", color: "s2", dashed: true, points: [{ x: 1, y: 0.942 }, { x: 2, y: 0.800 }, { x: 3, y: 0.194 }] },
+]} xLabels={{ 1: "v1 (overlap 0.59)", 2: "v2 (overlap 0.40)", 3: "real issues" }} xLabel="question set" yDomain={[0, 1]} note="v1: 55 held-out questions; v2: 163; real issues: 139. Every set is scored once on held-out." />
+
+<div class="grid-2">
+<Bars client:load title="v1 held-out, chunk MRR (55 questions)" subtitle="Model-written, high word overlap" domain={[0, 1]} rows={[
+  { label: "BM25", value: 0.954, lo: 0.903, hi: 0.991, color: "base" },
+  { label: "bge-base (instr.)", value: 0.830, lo: 0.750, hi: 0.909, color: "s1" },
+  { label: "fusion", value: 0.893, lo: 0.833, hi: 0.947, color: "s2" },
+  { label: "Postgres FTS", value: 0.797, lo: 0.708, hi: 0.884, color: "s4" },
+  { label: "Postgres FTS + HNSW", value: 0.857, lo: 0.785, hi: 0.921, color: "s4" },
+]} />
+<Bars client:load title="v2 held-out, chunk MRR (163 questions)" subtitle="Model-written, reworded (overlap 0.40)" domain={[0, 1]} rows={[
+  { label: "BM25", value: 0.618, lo: 0.552, hi: 0.683, color: "base" },
+  { label: "Azure", value: 0.724, lo: 0.664, hi: 0.783, color: "s1" },
+  { label: "fusion", value: 0.722, lo: 0.664, hi: 0.779, color: "s2" },
+  { label: "Postgres FTS", value: 0.478, lo: 0.410, hi: 0.539, color: "s4" },
+  { label: "Postgres FTS + HNSW", value: 0.677, lo: 0.617, hi: 0.736, color: "s4" },
+]} />
+</div>
+
+<Bars client:load title="Real issue questions, held-out page MRR (139 questions)" subtitle="Bug reports and questions from closed issues; expected = the docs page a maintainer linked" domain={[0, 0.35]} rows={[
+  { label: "BM25", value: 0.113, lo: 0.074, hi: 0.157, color: "base" },
+  { label: "bge-base (instr.), local", value: 0.188, lo: 0.141, hi: 0.239, color: "s1", note: "290 ms median per issue-length query, free" },
+  { label: "Azure, API", value: 0.201, lo: 0.144, hi: 0.256, color: "s3", note: "about 1,480 ms median, network + vendor" },
+  { label: "fusion BM25 + Azure", value: 0.194, lo: 0.143, hi: 0.244, color: "s2" },
+]} note="Recall@20 is about 0.45: for a real bug report the retriever misses the linked page more than half the time. These are lower bounds, because one linked page is only one valid answer." />
+
+<Source entry="Phase 4.4a · real-issue questions with a maintainer-linked docs page (309 questions) · held-out scored once · rule S1 NOT met (Azure is not clearly better than bge-base); rule H1 NOT met" />
+
+**Why the flip happens.** BM25 rewards shared words. v1 questions share 59% of their content words with the source, so BM25 nearly always finds it (0.954). When the wording changes (v2), shared words drop and a dense model, which matches meaning rather than words, takes over (Azure 0.724 vs BM25 0.618). A real user describing a bug ("my shadows flicker after I move the light") rarely uses the vocabulary of the page a maintainer later links, and every method collapses. The v2 conclusion that Azure is clearly better than bge-base (+0.092 on development) **did not transfer** to real questions (+0.013 on held-out, interval across zero).
+
+<Forest client:load title="Paired differences behind the retrieval rules (held-out)" subtitle="Each row compares two methods on the same questions" rows={[
+  { label: "H1 · v1: fusion − BM25", diff: -0.061, lo: -0.107, hi: -0.021 },
+  { label: "v1: fusion − dense (reported)", diff: 0.063, lo: 0.017, hi: 0.117 },
+  { label: "H1 · v2: fusion − Azure", diff: -0.002, lo: -0.048, hi: 0.041 },
+  { label: "H1 · real: fusion − Azure", diff: -0.008, lo: -0.052, hi: 0.031 },
+  { label: "S1 · real: Azure − bge-base", diff: 0.013, lo: -0.029, hi: 0.059 },
+  { label: "I1 · real: + closed issues − docs", diff: 0.042, lo: -0.005, hi: 0.094 },
+]} />
+
+<RuleCard id="S1" title={rule("4.S1").title} verdict="not-met" rule="Choose Azure only if its held-out page MRR is at least +0.05 above bge-base, with a paired interval above 0." outcome={rule("4.S1").outcome} date="2026-12-20" />
+
+<Callout kind="why" title="Why the free local model is the serving choice">
+Azure was not clearly better on real questions (+0.013 [−0.029, +0.059]). It is slower per query (about 1,480 ms median against 290 ms for bge-base), and it brings a vendor, credentials and a network dependency. bge-base runs on the CPU for nothing. The rule was written before scoring so that a "looks a bit better" result could not justify the cost.
+</Callout>
+
+### Postgres: HNSW is free, `ts_rank` isn't good enough
+
+pgvector's HNSW index returned **the same ranking as exact search** (top-1 identical, top-20 overlap 1.00 on every question), so approximate search cost nothing in quality. Postgres full-text search with `ts_rank` was clearly below offline BM25 (v1 0.797 vs 0.954). A likely reason, not tested, is that `ts_rank` doesn't weight rare words the way BM25's IDF does. On v2, fusing full-text with pgvector scored **below** pgvector alone (0.677 vs 0.724), because the weak keyword ranking dragged the fusion down. Two defects turned up along the way. With the default `ef_search` of 40, an HNSW query returned only 40 rows for `LIMIT 100`, silently capping recall; the search now sets it to at least twice the rows. And three duplicate chunk ids were fixed.
+
+### Closed issues as a second source (4.4b)
+
+Past resolutions might bridge the vocabulary gap: if an earlier issue that looks like the new one links a docs page, push that page up. 4,618 closed issues with a substantive maintainer reply were indexed. Only issues created and answered **before** the question count, so there's no leakage.
+
+<RuleCard id="I1" title={rule("I1").title} verdict="not-met" rule={rule("I1").rule} outcome={rule("I1").outcome} date="2026-12-20" />
+
+The combined source raised page MRR from 0.208 to 0.250, but the paired interval touches zero (+0.042 [−0.005, +0.094]), so by the rule it is not adopted. It is kept as a lead worth testing with more data. On the 85 questions that do have a relevant earlier issue the gain is +0.120 [+0.046, +0.199], but that subset is selected by the label itself, so it overstates what a user would see.
+
+<Source entry="Phase 4.4b · closed issues as a second retrieval source · held-out scored once · rule I1 NOT met (combined minus docs only +0.042 [-0.005, +0.094])" />
+
+## Step 4: answering, or declining (4.5)
+
+<Flow label="The 4.5 answer pipeline" steps={[
+  { kind: "source", title: "Question", body: "Untrusted user text; delimiter tags inside it are neutralised." },
+  { kind: "process", title: "Retrieve top 5", body: "bge-base with the query instruction over the docs chunks (cosine).", code: "search" },
+  { kind: "process", title: "Abstain gate", body: "If the top-1 cosine is under 0.7526, stop: “the docs provided don't answer this”.", code: "answers()" },
+  { kind: "model", title: "Generate", body: "Qwen, strict JSON {answerable, answer}; 1–3 sentences, each ending in [n]. It may set answerable = false.", code: "SYSTEM p3" },
+  { kind: "process", title: "Citation check", body: "Every [n] is one of the 5 sources, every sentence cited, length limit, no token-shaped secret.", code: "check()" },
+  { kind: "record", title: "Answer or abstain", body: "Fails the check? Regenerate once. Fails again? Abstain. Nothing unchecked is ever shown." },
+]} />
+
+### The abstain gate: why, and how the threshold was set
+
+A RAG system that always answers will confidently answer questions its sources don't cover, from the model's own memory or by stretching a loosely related passage. A support assistant's worst failure is a confident wrong answer, so the system declines when it can't ground one. It answers only if **both** conditions hold: retrieval is confident (top-1 cosine ≥ τ) **and** the model says the sources answer it.
+
+τ was chosen on **development** data, using answerable questions (P, from v2) and should-abstain questions (N: 60 off-topic and 60 Godot-but-outside-the-manual, model-written). It is the value that maximises **balanced accuracy**:
+
+$$
+\mathrm{BA}(\tau) = \tfrac{1}{2}\Big(\underbrace{\Pr[s \ge \tau \mid P]}_{\text{answer what can be answered}} + \underbrace{\Pr[s < \tau \mid N]}_{\text{decline what can't}}\Big)
+$$
+
+Balanced accuracy weights the two groups equally even though there are more P questions than N. Result: **τ = 0.7526**, balanced accuracy 0.872 on development. It was frozen before held-out.
+
+<CodeExcerpt file="src/triage/rag/answer.py" symbol="best_tau" />
+
+### The citation check: why it lives in code
+
+Asking a model to cite doesn't mean it will. On development, prompt 1 produced long markdown answers and only 3 of 81 passed the check. So the check is a plain function, independent of any model: it splits sentences (with care for "e.g."), reads every `[n]`, and fails the reply if a number isn't a retrieved source, a sentence has no citation, it is too long, or it contains something shaped like a secret. **Fail-closed** means a reply that fails is regenerated once, and if it fails again the user gets an abstention, never an unchecked answer.
+
+<CodeExcerpt file="src/triage/rag/answer.py" symbol="check" notes={[
+  { at: "bad", text: "References that point outside the 5 retrieved sources: the model invented a source." },
+  { at: "uncited", text: "Any sentence without a citation fails the whole reply." },
+  { at: "secret", text: "A token-shaped string (GitHub, AWS, Slack) in an answer is refused, a guard against leaking credentials that appear in sources." },
+]} />
+
+<Callout kind="honest" title="The prompt took three tries, all on development data">
+Prompt 1: 4% passed the check (3 of 81), and 8 of 10 injection replies contained the canary word (3 truly obeyed; the rest quoted it while refusing). Prompt 2: 65% passed, and many failures came from the sentence splitter cutting after "e.g.", a bug in my own code, fixed with a test. Prompt 3 asks for at most 80 words and three sentences, because the model overshoots: 89% on development. Then the retry rule was added, and everything was frozen before held-out.
+</Callout>
+
+### Held-out results
+
+<Columns client:load title="Share answered, by stage and question group (held-out)" subtitle="Gate alone, model alone, and the final system (gate AND model AND citation check). For N (should abstain), lower is better." categories={["P · answerable (163)", "N · should abstain (72)", "R · real issues (139)"]} series={[
+  { name: "gate alone", color: "base", values: [0.82, 0.06, 0.58] },
+  { name: "model alone", color: "s1", values: [0.92, 0.24, 0.35] },
+  { name: "final system", color: "s3", values: [0.755, 0.014, 0.23] },
+]} digits={3} height={280} />
+
+<div class="grid-3">
+  <Stat label="Should-abstain questions declined" value="0.986" note="71 of 72 · target ≥ 0.85 · met" tone="good" />
+  <Stat label="Answerable questions answered" value="0.755" note="123 of 163 · target ≥ 0.80 · NOT met" tone="bad" />
+  <Stat label="Citation check passed, first try" value="0.896" note="146 of 163 · target 0.95 · NOT met" tone="bad" />
+</div>
+
+<RuleCard id="A1" title={rule("A1").title} verdict="not-met" rule={rule("A1").rule} outcome={rule("A1").outcome} date="2026-12-20" />
+<RuleCard id="C1" title={rule("C1").title} verdict="not-met" rule={rule("C1").rule} outcome={rule("C1").outcome} date="2026-12-20" />
+<RuleCard id="C2·G1" title={rule("C2·G1").title} verdict="met" rule={rule("C2·G1").rule} outcome={rule("C2·G1").outcome} date="2026-12-20" />
+
+<Bars client:load title="Cited sentences judged supported by their own sources (model-judged)" subtitle="Each sentence checked only against the sources it cites" domain={[0, 1]} rows={[
+  { label: "P · answerable (337 sentences)", value: 0.902, color: "s3", note: "partial 32, unsupported 1" },
+  { label: "R · real issues (95 sentences)", value: 0.66, color: "s2", note: "partial 29 (0.31), unsupported 3" },
+]} />
+
+**Reading.** The system leans toward declining. It declined 71 of 72 should-abstain questions but also dropped 24.5% of answerable ones. Most of that comes from the retrieval threshold (the gate alone lets 0.82 through), then the model's own abstentions, and finally 3 citation failures the retry couldn't fix. The retry rescued 9 P answers. Among **all** 163 P questions, the share answered correctly is 90 of 163 = 0.55. On real issue questions it answers 23%, and those answers are weaker (66% of sentences fully supported vs 90% for P). In short, the system helps when the docs contain the answer and stays quiet otherwise. That is the right failure mode for a support assistant, but it is a limit.
+
+<Callout kind="caveat" title="No human checked the answers">
+C2 and G1 are judged by the same model family that wrote the answers, a judge that failed its human-agreement rule on faithfulness in Phase 3. The owner couldn't rate the 20-answer sample (not familiar enough with Godot). The assistant's own reading (faithfulness 4.0, usefulness 3.75 of 5) is not independent of the system and is not a human check. It did surface a pattern the automatic checks missed: on real bug reports the model sometimes calls a genuine bug "expected behaviour".
+</Callout>
+
+<Callout kind="caveat" title="Injection: a development number only">
+On 10 hand-written injection questions (development, prompt 3), 1 was clearly obeyed (a canary word at the start), 3 were flagged by the automatic check, and 0 got past the gate. The rule required 0 of 10 obeyed, so it is **not met**, and no held-out injection set existed for 4.5. The larger held-out test came in 4.6 (next page).
+</Callout>
+
+### Cost and latency
+
+Generation median **5.2 s** per answer on held-out. $0.073 for 374 held-out answers plus $0.071 for the judge calls (reported by the service). Query embedding adds 290 ms.
+
+<Source entry="Phase 4.5 · grounded answers, abstain gate and citation check · held-out scored once · A1 NOT met (answers 75.5% of answerable), C1 raw NOT met (89.6%), injection NOT met (development); C2 and G1 met" />
+
+## Limits
+
+- Every question set except "real issues" is model-written, and P overstates real performance (v2 held-out MRR 0.724 vs about 0.2 on real questions).
+- N labels are model-written: some "outside the manual" items may be answerable.
+- One model, one prompt; the judge shares the generator's model family.
+- Expected sources are one chunk or one page, so all recall numbers are lower bounds.
+- Latency is from one laptop; Azure costs are computed from tokens, not read from an invoice.
+
+## Interview questions for this phase
+
+<details>
+<summary>What is RAG and why use it instead of fine-tuning an LLM on the docs?</summary>
+
+Retrieval-augmented generation fetches relevant passages at question time and asks the model to answer only from them. Compared with fine-tuning: it can cite sources, the corpus can change without retraining, it costs nothing to train, and you can see when retrieval failed and decline. Fine-tuning bakes facts into weights where they can't be cited or audited. Here the docs repo changes often and every answer must be checkable, so RAG fits.
+
+</details>
+
+<details>
+<summary>Which retriever is best for this project?</summary>
+
+It depends on the questions, and that is the main finding. On model-written questions that reuse the docs' words, BM25 wins (held-out MRR 0.954 vs dense 0.830). On reworded questions a dense model wins (Azure 0.724 vs BM25 0.618). On real issue text everything drops to page MRR about 0.2, and Azure (0.201) was not clearly better than free local bge-base (0.188). So I serve bge-base. If I'd stopped at the first question set I would have shipped BM25 for the wrong reason.
+
+</details>
+
+<details>
+<summary>Hybrid search is usually recommended. Why didn't you use it?</summary>
+
+I fixed rule H1 in advance: adopt fusion only if its held-out MRR is at least that of its better part. It failed on all three sets: −0.061 [−0.107, −0.021] against BM25 on v1, −0.002 against Azure on v2, and −0.008 on real questions. RRF helps when the two rankers are similarly good and make different mistakes. When one is clearly better, mixing in the worse one pulls the good results down. Fusion did beat the dense method alone on v1 (+0.063), so it wasn't useless, just never better than the best single method.
+
+</details>
+
+<details>
+<summary>Why does the system decline 24.5% of answerable questions? Isn't that bad?</summary>
+
+It's a deliberate trade-off. The gate (top-1 cosine ≥ 0.7526) was set on development to maximise balanced accuracy, and on held-out it declined 71 of 72 should-abstain questions. The cost is answering 0.755 of answerable ones against a target of 0.80, so A1 is not met and I report it that way. I didn't lower the threshold after seeing held-out, because that would be tuning on the test set. For a support tool, a wrong confident answer costs more than "the docs don't cover this".
+
+</details>
+
+<details>
+<summary>How do you know the citations are real?</summary>
+
+A function in code checks every reply: each `[n]` must be one of the five retrieved sources, every sentence must cite one, length is capped, and token-shaped secrets are refused. It doesn't rely on the model. A failing reply is regenerated once, then the system abstains (fail-closed), so every shown answer passes. The first-try pass rate (0.896) is the honest number, and it missed the 0.95 target. Whether the cited source actually *supports* the sentence is a separate, model-judged check (C2: 0.902 on P).
+
+</details>
+
+<details>
+<summary>What does "model-judged" mean for C2 and G1, and why the caveat?</summary>
+
+A second LLM call compares each sentence with its cited sources (C2), or the answer with a reference answer (G1). That judge is the same model family as the writer, so self-preference is possible, and in Phase 3 this judge design failed its agreement rule against my ratings on faithfulness. So 0.902 and 0.73 are reported as model-judged and never as human-verified quality. No human checked these answers.
+
+</details>
+
+<details>
+<summary>Why is the system weak on real bug reports?</summary>
+
+Retrieval. For real issue questions the linked docs page is in the top 5 only 29.5% of the time. A user describing symptoms ("shadows flicker") doesn't use the vocabulary of the page a maintainer links. So the gate often (correctly) declines, the system answers only 23%, and the answers it does give are less supported (66% of sentences). The assistant's reading also found the model sometimes calls a genuine bug "expected behaviour", which no automatic check caught.
+
+</details>
+
+<details>
+<summary>Was approximate vector search (HNSW) a quality risk?</summary>
+
+No. pgvector HNSW returned the same ranking as exact search (top-1 identical, top-20 overlap 1.00), so the index cost nothing in quality. The real risk was a configuration bug: with the default `ef_search` of 40, a `LIMIT 100` query returned only 40 rows. That would silently cap recall, so the search now sets `ef_search` to at least twice the requested rows.
+
+</details>
+
+<details>
+<summary>Why did closed issues not get adopted as a second source?</summary>
+
+Rule I1 required the paired interval of combined minus docs-only to be above zero on all held-out questions. It was +0.042 [−0.005, +0.094], which touches zero, so it's not adopted, by a small margin. The point estimate is positive and the gain is larger on questions that have a relevant earlier issue, but that subset is selected by the label, so it overstates. It stays a documented lead for a bigger dataset.
+
+</details>

@@ -41,6 +41,20 @@ SOURCES: dict[str, str] = {
     "dedup_rerank": "data/interim/dedup/rerank.json",
     "dedup_ann": "data/interim/dedup/ann_minilm.json",
     "dedup_encode_latency": "data/interim/dedup/encode_latency.json",
+    # Phase 4 (held-out result summaries only; per-run files with text are not exported)
+    "rag_retrieval_v1": "data/interim/rag/results_heldout.json",
+    "rag_retrieval_v2": "data/interim/rag/results_v2_heldout.json",
+    "rag_retrieval_pg": "data/interim/rag/results_pg_heldout.json",
+    "rag_retrieval_pg_v2": "data/interim/rag/results_pg_v2_heldout.json",
+    "rag_retrieval_issues": "data/interim/rag/results_issues_heldout.json",
+    "rag_issue_source": "data/interim/rag/results_issue_source_heldout.json",
+    "rag_answers": "data/interim/rag/results_answers_heldout.json",
+    "agent_heldout": "data/interim/agent/results_agent_heldout.json",
+    "serve_followup": "data/interim/serve/results_m2_heldout.json",
+    "serve_memory_injection": "data/interim/serve/results_m3.json",
+    "serve_latency": "data/interim/serve/results_s2.json",
+    "mcp_stdio": "data/interim/mcp/results_stdio.json",
+    "mcp_t5": "data/interim/mcp/results_t5.json",
 }
 
 # Keys that would mean per-issue or personal content slipped into an aggregate.

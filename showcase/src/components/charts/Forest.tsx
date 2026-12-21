@@ -40,7 +40,7 @@ export default function Forest({ title, subtitle, rows, digits = 3, note, xLabel
       table={{ columns: ["Comparison", "Difference", "95% interval"], rows: rows.map((r) => [r.label, sign(r.diff), `[${sign(r.lo)}, ${sign(r.hi)}]`]) }}
     >
       <div ref={ref} className="chart-body" onMouseLeave={() => setHover(null)}>
-        <svg width={width} height={h} role="img" aria-label={title}>
+        <svg width="100%" viewBox={`0 0 ${width} ${h}`} style={{ height: "auto" }} role="img" aria-label={title}>
           <rect x={x(Math.max(0, d0))} y={top} width={Math.max(0, x(d1) - x(Math.max(0, d0)))} height={h - top - bottom} fill="var(--good)" opacity={0.05} />
           {ticks.map((t) => (
             <g key={t}>

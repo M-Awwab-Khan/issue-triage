@@ -138,9 +138,9 @@ A **bi-encoder** turns each issue into one vector, once. Searching is then a dot
 
 Both dense models beat BM25 on every metric with intervals above 0 (MiniLM MRR **+0.117 [0.084, 0.149]**, bge-small **+0.121 [0.088, 0.152]**). They tie with each other. The rule written before the run sent the best *validation* MRR to the next step, which picked MiniLM (0.364 vs 0.362, effectively a tie). MiniLM is also twice as fast to embed (75 ms vs 149 ms p50 per issue). A larger model, bge-base, was run later on Kaggle as a ceiling and gave the same MRR (0.419). **Model size is not what limits the first stage.**
 
-<Bars client:visible title="Test MRR by method (700 queries, 95% week-bootstrap intervals)" subtitle="Gray = lexical baselines, blue = zero-shot embeddings, green = fine-tuned" domain={[0, 0.6]} rows={Object.entries(T).map(([k, v]) => ({ label: k, value: v.mrr[0], lo: v.mrr[1], hi: v.mrr[2], color: COLORS[k] }))} legend={[{label:"lexical baseline", color:"base"},{label:"zero-shot dense", color:"s1"},{label:"fine-tuned dense", color:"s3"}]} />
+<Bars client:load title="Test MRR by method (700 queries, 95% week-bootstrap intervals)" subtitle="Gray = lexical baselines, blue = zero-shot embeddings, green = fine-tuned" domain={[0, 0.6]} rows={Object.entries(T).map(([k, v]) => ({ label: k, value: v.mrr[0], lo: v.mrr[1], hi: v.mrr[2], color: COLORS[k] }))} legend={[{label:"lexical baseline", color:"base"},{label:"zero-shot dense", color:"s1"},{label:"fine-tuned dense", color:"s3"}]} />
 
-<Lines client:visible title="Recall@k on the test queries" subtitle="Share of queries with a known duplicate in the top k. Lower bounds (unmarked duplicates count as misses)." yDomain={[0, 1]} xLabels={{0: "k=1", 1: "k=5", 2: "k=10", 3: "k=50"}} xLabel="list length k" series={[
+<Lines client:load title="Recall@k on the test queries" subtitle="Share of queries with a known duplicate in the top k. Lower bounds (unmarked duplicates count as misses)." yDomain={[0, 1]} xLabels={{0: "k=1", 1: "k=5", 2: "k=10", 3: "k=50"}} xLabel="list length k" series={[
   { name: "BM25", color: "base", points: ["recall@1","recall@5","recall@10","recall@50"].map((m, i) => ({ x: i, y: base.test.bm25[m][0] })) },
   { name: "TF-IDF", color: "base", dashed: true, points: ["recall@1","recall@5","recall@10","recall@50"].map((m, i) => ({ x: i, y: base.test.tfidf[m][0] })) },
   { name: "MiniLM zero-shot", color: "s1", points: ["recall@1","recall@5","recall@10","recall@50"].map((m, i) => ({ x: i, y: dense.minilm.test[m][0] })) },
@@ -170,7 +170,7 @@ The textbook pipeline is to **retrieve with a bi-encoder, then rerank the top 50
 
 <RuleCard id="3.3" title={rule("3.3").title} verdict="not-met" rule={rule("3.3").rule} outcome={rule("3.3").outcome} date="2026-12-18" />
 
-<Forest client:visible title="Reranking vs the MiniLM first stage: paired MRR difference (700 test queries)" subtitle="Every variant except small-model fusion is significantly WORSE than not reranking" rows={[
+<Forest client:load title="Reranking vs the MiniLM first stage: paired MRR difference (700 test queries)" subtitle="Every variant except small-model fusion is significantly WORSE than not reranking" rows={[
   { label: "ms-marco · rerank top 10", diff: -0.038, lo: -0.061, hi: -0.014 },
   { label: "ms-marco · rerank top 20", diff: -0.051, lo: -0.076, hi: -0.025 },
   { label: "ms-marco · rerank top 50", diff: -0.080, lo: -0.107, hi: -0.053 },
@@ -181,7 +181,7 @@ The textbook pipeline is to **retrieve with a bi-encoder, then rerank the top 50
   { label: "bge-reranker · RRF fusion top 50", diff: -0.052, lo: -0.073, hi: -0.031 },
 ]} />
 
-<Bars client:visible title="CPU cost per new issue (p95 ms, 4 threads, fp32)" subtitle="Embedding one issue vs cross-encoding its candidate pairs; the dashed line is the 1,000 ms budget" digits={0} unit=" ms" ref1={{ value: 1000, label: "1,000 ms budget" }} rows={[
+<Bars client:load title="CPU cost per new issue (p95 ms, 4 threads, fp32)" subtitle="Embedding one issue vs cross-encoding its candidate pairs; the dashed line is the 1,000 ms budget" digits={0} unit=" ms" ref1={{ value: 1000, label: "1,000 ms budget" }} rows={[
   { label: "MiniLM embed", value: 89, color: "s1", note: "p50 75 ms" },
   { label: "bge-small embed", value: 178, color: "s1", note: "p50 149 ms" },
   { label: "bge-base embed", value: 528, color: "s1", note: "p50 474 ms" },
@@ -221,7 +221,7 @@ This is cross-entropy where the "correct class" for query *i* is document *i*. $
 
 <RuleCard id="3.4" title={rule("3.4").title} verdict="met" rule={rule("3.4").rule} outcome={rule("3.4").outcome} date="2026-12-18" />
 
-<Forest client:visible title="Fine-tuned minus zero-shot MiniLM, paired, test queries" subtitle="All intervals above 0, for every metric and every seed" rows={[
+<Forest client:load title="Fine-tuned minus zero-shot MiniLM, paired, test queries" subtitle="All intervals above 0, for every metric and every seed" rows={[
   { label: "seed 42 · MRR", diff: 0.080, lo: 0.058, hi: 0.102 },
   { label: "seed 42 · recall@1", diff: 0.063, lo: 0.035, hi: 0.091 },
   { label: "seed 42 · recall@5", diff: 0.121, lo: 0.092, hi: 0.150 },

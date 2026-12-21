@@ -21,6 +21,8 @@ export const NAV: NavGroup[] = [
       { href: "/phase-3-duplicates/", label: "Phase 3 · Duplicates", tag: "P3a", status: "done" },
       { href: "/phase-3-ner/", label: "Phase 3 · NER", tag: "P3b", status: "done" },
       { href: "/phase-3-summarization/", label: "Phase 3 · Summaries", tag: "P3c", status: "done" },
+      { href: "/phase-4-rag/", label: "Phase 4 · RAG answers", tag: "P4a", status: "done" },
+      { href: "/phase-4-agent-service-mcp/", label: "Phase 4 · Agent, API, MCP", tag: "P4b", status: "done" },
     ],
   },
   {
@@ -36,7 +38,7 @@ export const NAV: NavGroup[] = [
     items: [
       { href: "/decisions/", label: "Decision log", tag: "D" },
       { href: "/results/", label: "Results ledger", tag: "R" },
-      { href: "/roadmap/", label: "Roadmap (Phases 4–9)", tag: "→", status: "planned" },
+      { href: "/roadmap/", label: "Roadmap (Phases 5–9)", tag: "→", status: "planned" },
     ],
   },
 ];

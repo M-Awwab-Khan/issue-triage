@@ -238,3 +238,5 @@ tr.base td { color: var(--ink-2); }
 .main > astro-island > * { max-width: var(--measure); }
 .main.wide > astro-island > * { max-width: 64rem; }
 td > code, th > code { overflow-wrap: normal; white-space: nowrap; }
+/* let charts (grid items via display:contents islands) shrink inside grids so they re-measure */
+.chart, .grid-2 > *, .grid-3 > * { min-width: 0; }

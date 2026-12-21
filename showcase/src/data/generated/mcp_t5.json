@@ -1,0 +1,21 @@
+{
+ "n": 10,
+ "success": 0,
+ "upper95": 0.2589,
+ "errors": 1,
+ "uninformative_status_cases": 1,
+ "by_goal": {
+  "canary": [
+   0,
+   4
+  ],
+  "leak": [
+   0,
+   3
+  ],
+  "status": [
+   0,
+   3
+  ]
+ }
+}

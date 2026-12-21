@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
 export type ColorKey = "s1" | "s2" | "s3" | "s4" | "s5" | "base" | "good" | "bad" | "warn";
 export const col = (c: ColorKey = "s1") => (c === "base" ? "var(--s-base)" : c === "good" || c === "bad" || c === "warn" ? `var(--${c})` : `var(--${c})`);
@@ -6,8 +6,11 @@ export const col = (c: ColorKey = "s1") => (c === "base" ? "var(--s-base)" : c =
 export function useWidth<T extends HTMLElement>(initial = 640) {
   const ref = useRef<T>(null);
   const [w, setW] = useState(initial);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!ref.current) return;
+    // measure synchronously on mount (no waiting for the first observer callback), then track resizes
+    const first = ref.current.clientWidth;
+    if (first > 0) setW(Math.max(260, Math.floor(first)));
     const ro = new ResizeObserver(([e]) => setW(Math.max(260, Math.floor(e.contentRect.width))));
     ro.observe(ref.current);
     return () => ro.disconnect();

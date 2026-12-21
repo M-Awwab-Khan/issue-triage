@@ -1,0 +1,20 @@
+{
+ "n": 16,
+ "first_event_s": {
+  "median": 0.672,
+  "p95": 0.795
+ },
+ "retrieved_event_s": {
+  "median": 2.953,
+  "p95": 8.43
+ },
+ "total_s_no_history": {
+  "median": 5.983,
+  "p95": 10.895
+ },
+ "total_s_with_history": {
+  "median": 10.005,
+  "p95": 11.562
+ },
+ "rule_S2": true
+}

@@ -34,7 +34,7 @@ export default function Heatmap({ title, subtitle, rows, cols, values, rowTitle 
       table={{ columns: [`${rowTitle} \\ ${colTitle}`, ...cols], rows: rows.map((r, i) => [r, ...values[i].map((v) => v.toLocaleString("en-US"))]) }}
     >
       <div ref={ref} className="chart-body">
-        <svg width={width} height={h} role="img" aria-label={title} onMouseLeave={() => setHover(null)}>
+        <svg width="100%" viewBox={`0 0 ${width} ${h}`} style={{ height: "auto" }} role="img" aria-label={title} onMouseLeave={() => setHover(null)}>
           <text x={lw + (cols.length * size) / 2} y={12} textAnchor="middle" className="axis">{colTitle} →</text>
           {cols.map((c, j) => <text key={c} x={lw + j * size + size / 2} y={top - 8} textAnchor="middle" className="axis">{c.length > 9 ? c.slice(0, 8) + "…" : c}</text>)}
           {rows.map((r, i) => (

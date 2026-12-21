@@ -62,7 +62,7 @@ export default function Lines({ title, subtitle, series, xLabels, xTicks, yDomai
       table={{ columns: [xLabel ?? "x", ...series.map((s) => s.name)], rows: xs.map((v) => [xf(v), ...series.map((s) => { const p = s.points.find((q) => q.x === v); return p ? yf(p.y) : "–"; })]) }}
     >
       <div ref={ref} className="chart-body">
-        <svg width={width} height={height} role="img" aria-label={title} onMouseMove={onMove} onMouseLeave={() => setHx(null)}>
+        <svg width="100%" viewBox={`0 0 ${width} ${height}`} style={{ height: "auto" }} role="img" aria-label={title} onMouseMove={onMove} onMouseLeave={() => setHx(null)}>
           {yt.map((t) => (
             <g key={t}>
               <line x1={left} x2={left + pw} y1={Y(t)} y2={Y(t)} stroke="var(--grid)" />
