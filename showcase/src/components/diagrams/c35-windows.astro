@@ -1,0 +1,34 @@
+---
+// Sliding windows over a long issue: 512-token windows overlapping by 128 tokens.
+const n = 1300; // illustrative issue length in tokens
+const size = 512, stride = 128, step = size - stride;
+const wins: [number, number][] = [];
+for (let a = 0; ; a += step) { const b = Math.min(a + size, n); wins.push([a, b]); if (b === n) break; }
+const W = 600, X = (t: number) => 20 + (t / n) * W;
+---
+<figure class="win" aria-label="Sliding windows illustration">
+  <svg viewBox="0 0 640 160" role="img">
+    <rect x="20" y="20" width={W} height="18" rx="4" class="doc" />
+    <text x="20" y="14" class="t">one long issue (illustrative: {n} tokens)</text>
+    {wins.map(([a, b], i) => (
+      <g>
+        <rect x={X(a)} y={52 + i * 24} width={X(b) - X(a)} height="16" rx="4" class="w" />
+        <text x={X(a) + 6} y={64 + i * 24} class="tw">window {i + 1}: tokens {a}–{b}</text>
+      </g>
+    ))}
+    {wins.slice(1).map(([a], i) => (
+      <rect x={X(a)} y="20" width={X(wins[i][1]) - X(a)} height="18" class="ov" />
+    ))}
+  </svg>
+  <figcaption class="small muted">Windows of {size} tokens overlap by {stride}. A token in an overlap is tagged by two windows; their log-probabilities are averaged before the tag is chosen, so no token loses its context at a window edge.</figcaption>
+</figure>
+
+<style>
+  .win { margin: 0 0 1.4rem; background: var(--surface); border: 1px solid var(--rule); border-radius: var(--radius); padding: 0.6rem 0.8rem; box-shadow: var(--shadow); max-width: var(--measure); }
+  svg { width: 100%; height: auto; display: block; font-family: var(--font-body); }
+  .doc { fill: var(--surface-2); stroke: var(--ink-2); }
+  .ov { fill: var(--accent); opacity: 0.35; }
+  .w { fill: color-mix(in srgb, var(--s1) 22%, transparent); stroke: var(--s1); }
+  .t { font-size: 11px; fill: var(--muted); }
+  .tw { font-size: 10.5px; fill: var(--ink); font-family: var(--font-mono); }
+</style>

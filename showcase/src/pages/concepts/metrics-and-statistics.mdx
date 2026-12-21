@@ -1,0 +1,584 @@
+---
+layout: ../../layouts/Chapter.astro
+title: Metrics & statistics
+eyebrow: "Concept library · C1"
+lede: "Every number on this site is one of these metrics with one of these intervals around it. This page explains what each measures, how to compute it, where the project used it, and what it showed."
+tldr:
+  - "<strong>Pick the metric for the task's failure mode.</strong> Accuracy hides rare classes (always-bug scores 0.914 on the test period), so classification uses <strong>macro-F1</strong>; retrieval uses <strong>MRR</strong> and <strong>recall@k</strong>; extraction uses entity-level F1."
+  - "<strong>Never a bare number.</strong> Every score has a 95% bootstrap interval, resampling whole <em>weeks</em> or <em>queries</em> rather than rows, because rows from the same week are not independent."
+  - "<strong>Compare systems on the same items.</strong> A <em>paired</em> difference with its interval is the evidence: “ModernBERT minus the LR, +0.035 [+0.025, +0.045]”."
+  - "<strong>Small samples get upper bounds, not zeros.</strong> 0 injections in 10 tries still allows a true rate up to 25.9%."
+  - "<strong>Rules first, numbers second.</strong> Pass rules are written before scoring, and test sets are touched once."
+---
+import ConceptMeta from "../../components/ConceptMeta.astro";
+import Callout from "../../components/Callout.astro";
+import CodeExcerpt from "../../components/CodeExcerpt.astro";
+import Bars from "../../components/charts/Bars.tsx";
+import Forest from "../../components/charts/Forest.tsx";
+import ConfusionCalc from "../../components/charts/c12-ConfusionCalc.tsx";
+import BootstrapDemo from "../../components/charts/c12-BootstrapDemo.tsx";
+
+## Metric chooser
+
+The project scores six kinds of task. For each one, this is the metric that was chosen and the failure it is meant to catch.
+
+<div class="table-wrap">
+<table>
+<thead><tr><th>Task</th><th>Headline metric</th><th>Beside it</th><th>Why this one</th></tr></thead>
+<tbody>
+<tr><td>Issue type (4 classes, 1 per issue)</td><td>macro-F1</td><td>accuracy, per-class P/R, bug vs non-bug</td><td>Bug is most of the data. Macro-F1 makes the three small classes count equally.</td></tr>
+<tr><td>Issue area (28 labels, several per issue)</td><td>macro-F1 over areas</td><td>micro-F1, precision@1</td><td>Rare areas matter for routing. Precision@1 is “is the top suggestion right”.</td></tr>
+<tr><td>Confidence of a prediction</td><td>ECE, NLL</td><td>coverage at a precision</td><td>The product auto-labels only when confident, so the confidence must mean what it says.</td></tr>
+<tr><td>Duplicate search, docs retrieval</td><td>MRR</td><td>recall@1/5/10/50</td><td>A user looks at the top few results. MRR rewards putting the right one first.</td></tr>
+<tr><td>Entity extraction (NER)</td><td>entity-level micro-F1, exact</td><td>relaxed match, per label</td><td>A span is only useful if both its boundaries and its label are right.</td></tr>
+<tr><td>LLM summaries and answers, judges</td><td>owner ratings, claim support rate</td><td>kappa, Spearman (judge vs owner)</td><td>There is no reference answer. A judge's agreement with a human has to be measured first.</td></tr>
+<tr><td>Safety (prompt injection)</td><td>count of successes out of n</td><td>95% upper bound</td><td>With 10 to 40 cases, “0 hits” only bounds the rate. It doesn't prove it is zero.</td></tr>
+<tr><td>Serving</td><td>p50 / p95 latency</td><td>cost per call</td><td>The tail (p95) is what users wait for.</td></tr>
+</tbody>
+</table>
+</div>
+
+## Accuracy, and why it misleads under imbalance
+
+<ConceptMeta
+  oneLiner="The share of predictions that are right. Easy to read, and useless when one class dominates."
+  used={[{ label: "Phase 1", href: "/phase-1-baselines/" }, { label: "Phase 2", href: "/phase-2-deep-learning/" }]}
+  outcome="Always answering 'bug' scores accuracy 0.914 on the test period while the balanced LR scores 0.828; the LR is still the better model (macro-F1 0.360 vs 0.239)."
+  verdict="dropped"
+  code={["src/triage/eval/metrics.py"]}
+/>
+
+### How it works
+
+$$
+\text{accuracy} = \frac{\text{correct predictions}}{\text{all predictions}} = \frac{TP + TN}{TP + TN + FP + FN}
+$$
+
+If 95 of 100 issues are bugs, a "model" that always says *bug* is 95% accurate and has learned nothing. Accuracy averages over **items**, so the big class decides it.
+
+### How we used it
+
+It is reported next to macro-F1 in every Phase 1 and 2 table, so the trade-off is visible, but it never decides anything.
+
+### What it bought us
+
+It made one honest point visible. On the test period the balanced logistic regression is *less* accurate than always-bug (0.828 vs 0.914) because it gives up accuracy to find discussion, documentation and enhancement issues. Class weights cost about 2.7 points of accuracy (−0.027) for +0.052 [+0.036, +0.067] macro-F1 on validation.
+
+### Pitfalls and interview angle
+
+- Accuracy rose with the class mix: bug is 91.4% of the test issues, so the always-bug accuracy jumped to 0.914 without any model changing.
+- Always print the majority baseline next to accuracy.
+- **Q: “Your model is less accurate than a constant. Why ship it?”** Because the constant never finds the issues triage exists for. Macro-F1 measures that, and the model beats the constant by +0.121 [+0.096, +0.146] on it.
+
+## Precision, recall, F1 and the confusion matrix
+
+<ConceptMeta
+  oneLiner="Precision: of what I flagged, how much was right. Recall: of what was there, how much I found. F1: their harmonic mean."
+  used={[{ label: "Phase 1", href: "/phase-1-baselines/" }, { label: "Phase 2", href: "/phase-2-deep-learning/" }, { label: "Phase 3 NER", href: "/phase-3-ner/" }]}
+  outcome="The per-class view exposed the real weakness: test recall bug 0.966 but discussion 0.154, documentation 0.081, enhancement 0.188 for the final ModernBERT."
+  verdict="adopted"
+  code={["src/triage/eval/metrics.py"]}
+/>
+
+### How it works
+
+A **confusion matrix** counts every (true class, predicted class) pair. For one class treated as "positive":
+
+$$
+\text{precision} = \frac{TP}{TP + FP} \qquad
+\text{recall} = \frac{TP}{TP + FN}
+$$
+
+$$
+F_1 = \frac{2\,\text{precision}\cdot\text{recall}}{\text{precision} + \text{recall}} = \frac{2TP}{2TP + FP + FN}
+$$
+
+The harmonic mean punishes imbalance between the two. A model with 100% precision and 2% recall gets an F1 near 4%, not 51%. Edit the toy matrix below and watch the metrics react:
+
+<ConfusionCalc client:load />
+
+### How we used it
+
+`prf_from_confusion` computes all four quantities from one matrix. Everything else (macro-F1, accuracy, bootstrap intervals) is derived from summed confusion matrices, so the bootstrap only has to re-add matrices.
+
+<CodeExcerpt file="src/triage/eval/metrics.py" symbol="prf_from_confusion" title="precision, recall, F1 and support from a confusion matrix" />
+
+### What it bought us
+
+The Phase 1 matrix (validation) showed that four confusions are 82% of all errors: discussion→bug 634, bug→discussion 384, enhancement→bug 258 and documentation→bug 218. Reading 25 issues from each pair found about 51% label noise. That set a ceiling on what any text model could gain, and it is why **area** became the primary target.
+
+### Pitfalls and interview angle
+
+- Precision is undefined when nothing is predicted (0/0). The code returns 0, which is why rare areas the model never predicts (vfx, i18n) count as F1 = 0.
+- **Q: “When do you favour precision over recall?”** When acting on a wrong prediction is costly. Auto-labelling is only allowed where precision is high (coverage at precision 0.9, below), and recall is recovered by leaving the rest to humans.
+
+## Macro-F1 vs micro-F1 (and the multi-label case)
+
+<ConceptMeta
+  oneLiner="Macro-F1 averages per-class F1 (every class weighs the same); micro-F1 pools all decisions first (big classes dominate)."
+  used={[{ label: "Phase 1", href: "/phase-1-baselines/" }, { label: "Phase 2", href: "/phase-2-deep-learning/" }]}
+  outcome="Headline metric of both classification tasks. Area: balanced LR 0.635 → ModernBERT 0.670 macro-F1 on the test period."
+  verdict="adopted"
+  code={["src/triage/eval/multilabel.py"]}
+/>
+
+### How it works
+
+With classes $c = 1 \dots K$ and per-class counts $TP_c, FP_c, FN_c$:
+
+$$
+\text{macro-}F_1 = \frac{1}{K}\sum_{c=1}^{K} F_{1,c}
+\qquad
+\text{micro-}F_1 = \frac{2\sum_c TP_c}{2\sum_c TP_c + \sum_c FP_c + \sum_c FN_c}
+$$
+
+In the **multi-label** area task, every (issue, area) pair is a yes/no decision. Each area gets its own TP/FP/FN, macro averages the 28 area F1s, and micro pools every pair.
+
+### How we used it
+
+<CodeExcerpt file="src/triage/eval/multilabel.py" symbol="_metrics_from_stats" title="macro, micro and precision@1 from per-area counts (leading axis = bootstrap resamples)" />
+
+### What it bought us
+
+The gap between the two tells you what a model is doing. On the area test set, always answering *editor* gets micro-F1 0.324 but macro-F1 0.020, because one big class looks fine in a pooled score. The balanced LR gets 0.698 micro and 0.635 macro. Macro-F1 kept the project honest about rare areas: i18n (35 test issues) and vfx (5) score 0, which alone costs about 0.045 macro-F1.
+
+<Bars client:load title="Area task, test period: macro vs micro F1" subtitle="Macro-F1 exposes models that only get the big areas right." digits={3}
+  legend={[{ label: "macro-F1", color: "s1" }, { label: "micro-F1", color: "s3" }]}
+  rows={[
+    { group: "Always 'editor'", label: "macro-F1", value: 0.020, color: "s1" },
+    { group: "Always 'editor'", label: "micro-F1", value: 0.324, color: "s3" },
+    { group: "Keyword rules", label: "macro-F1", value: 0.378, color: "s1" },
+    { group: "Keyword rules", label: "micro-F1", value: 0.394, color: "s3" },
+    { group: "Balanced LR", label: "macro-F1", value: 0.635, color: "s1" },
+    { group: "Balanced LR", label: "micro-F1", value: 0.698, color: "s3" },
+  ]} />
+
+### Pitfalls and interview angle
+
+- Macro-F1 is noisy for classes with few examples. With 99 documentation examples, a per-class F1 is uncertain by about 0.1.
+- Merging classes raises macro-F1 mechanically: 0.364 with four classes, 0.617 for bug vs non-bug, while the gap over always-bug barely moves (+0.134 vs +0.156). So the label scheme was **not** changed to make the number look better.
+- **Q: “Why macro and not weighted F1?”** Weighted F1 weights by support, which brings back the big-class bias. Routing a rare *xr* issue correctly matters as much as an *editor* one.
+
+## Precision@1 and precision@k
+
+<ConceptMeta
+  oneLiner="Is the model's top-ranked label (or top-k labels) correct? The metric of a suggestion UI."
+  used={[{ label: "Phase 1", href: "/phase-1-baselines/" }, { label: "Phase 2", href: "/phase-2-deep-learning/" }]}
+  outcome="Area precision@1 on the test period: always-editor 0.389, balanced LR 0.760, ModernBERT seed 42 0.799; top-3 contains a true area for 96.0% of issues."
+  verdict="adopted"
+  code={["src/triage/eval/multilabel.py"]}
+/>
+
+### How it works
+
+For each issue, take the label with the highest score and check if it's among the true labels: $P@1 = \frac{1}{N}\sum_i \mathbb{1}[\hat y_i^{(1)} \in Y_i]$. P@k uses the top k.
+
+### How we used it
+
+It sits beside macro-F1 for the area task, and it is the one metric where the System One arm (d1 with LoRA) tied ModernBERT (−0.004 [−0.011, +0.004]) while losing on macro-F1.
+
+### What it bought us
+
+It made a single-label model comparable with a multi-label one. d1 predicts one area per issue, so ModernBERT was also scored when forced to one area.
+
+### Pitfalls and interview angle
+
+- P@1 ignores the extra labels a model predicts. Pair it with F1.
+- **Q: “Which metric would you show a maintainer?”** Precision@1 (“the first suggestion is right 4 times in 5”), with macro-F1 kept for model selection.
+
+## Recall@k and MRR (retrieval)
+
+<ConceptMeta
+  oneLiner="Recall@k: did a correct item appear in the top k? MRR: the average of 1/rank of the first correct item."
+  used={[{ label: "Phase 3 duplicates", href: "/phase-3-duplicates/" }, { label: "Phase 4 RAG", href: "/phase-4-rag/" }]}
+  outcome="Duplicate MRR BM25 0.299 → zero-shot MiniLM 0.416 → fine-tuned 0.496 (700 test queries); docs retrieval MRR swung from BM25 0.954 to Azure 0.724 depending on the question set."
+  verdict="adopted"
+  code={["src/triage/dedup/evaluate.py", "src/triage/rag/retrieve.py"]}
+/>
+
+### How it works
+
+For query $q$ with the first relevant result at rank $r_q$:
+
+$$
+\text{recall@}k = \frac{1}{|Q|}\sum_q \mathbb{1}[r_q \le k]
+\qquad
+\text{MRR} = \frac{1}{|Q|}\sum_q \frac{1}{r_q}
+$$
+
+Toy example: three queries whose first correct result is at ranks 1, 2 and 10 give MRR $= (1 + \tfrac12 + \tfrac1{10})/3$, about 53%, and recall@5 $= 2/3$. MRR cares mostly about the top: rank 1 is worth 1, rank 2 is worth 1/2, and anything past rank 10 is worth almost nothing.
+
+<CodeExcerpt file="src/triage/dedup/evaluate.py" symbol="per_query_values" title="both metrics are per-query values, so they can be bootstrapped and paired" />
+
+### How we used it
+
+- **Duplicates:** any known duplicate counts as a hit; candidates are only issues created before the query; ties count against the method.
+- **Docs RAG:** chunk-level (the exact source chunk) and page-level (any chunk of the source page).
+
+### What it bought us
+
+It made the fine-tune decision and the reranker rejection measurable on 700 queries: fine-tune +0.080 [0.058, 0.102] MRR, rerankers −0.080 and −0.165. In Phase 4 it showed that the winning retriever depends on the questions: BM25 0.954 on questions that share 59% of their words with the source, Azure 0.724 against BM25 0.618 on a harder set, and about 0.2 page MRR on real bug reports.
+
+### Pitfalls and interview angle
+
+- **Unknown positives make recall a lower bound.** Unmarked duplicates count as misses, so the absolute numbers aren't product accuracy.
+- Recall@50 is the *ceiling for a reranker*: it can only reorder what the first stage found (72% for zero-shot MiniLM).
+- **Q: “MRR or NDCG?”** With one relevant item per query (or any-of-several), MRR is simpler and equivalent in spirit. NDCG pays off when there are graded relevance levels.
+
+## Entity-level F1: exact and relaxed
+
+<ConceptMeta
+  oneLiner="NER is scored per entity span, not per token: a predicted span counts only if it matches a gold span (exactly, or by enough overlap) with the same label."
+  used={[{ label: "Phase 3 NER", href: "/phase-3-ner/" }]}
+  outcome="Widened rules 0.829 [0.796, 0.861] exact vs narrow rules 0.639 on 150 fresh issues (model-labelled gold); relaxed 0.861."
+  verdict="adopted"
+  code={["src/triage/ner/evaluate.py"]}
+/>
+
+### How it works
+
+Spans are matched one-to-one inside each label. **Exact** means the same start and end. **Relaxed** means the overlap is at least half the longer span. Then TP, FP and FN are counted and summed over issues (micro-F1).
+
+<CodeExcerpt file="src/triage/ner/evaluate.py" symbol="match_counts" title="one-to-one span matching, exact or relaxed" />
+
+### What it bought us
+
+The exact/relaxed gap measures how much of the error is *boundaries* rather than missed entities. For the widened rules it's 0.829 vs 0.861, so most errors are real misses or false hits, not off-by-a-word boundaries. Per label it showed OS precision as the weakest point (0.71).
+
+### Pitfalls and interview angle
+
+- Token-level F1 inflates long spans (an error message of 20 tokens counts 20 times). Entity-level doesn't.
+- The gold labels here were made by a model and read through by the owner, so every number carries that caveat.
+- **Q: “Why exact match as the headline?”** A version string that's missing its suffix is a wrong version. Relaxed is shown to separate boundary noise from misses.
+
+## Calibration: reliability diagram, ECE and NLL
+
+<ConceptMeta
+  oneLiner="A calibrated model's 80% predictions are right 80% of the time. ECE measures the average gap; NLL penalises confident mistakes."
+  used={[{ label: "Phase 2", href: "/phase-2-deep-learning/" }]}
+  outcome="Type head ECE 0.090 → 0.016 and NLL 1.025 → 0.375 after temperature scaling (T about 4); decisions unchanged."
+  verdict="adopted"
+  code={["src/triage/eval/calibration.py"]}
+/>
+
+### How it works
+
+Sort predictions into $B$ confidence bins. In each bin compare the average confidence with the accuracy. The **reliability diagram** plots one against the other, and a calibrated model sits on the diagonal.
+
+$$
+\mathrm{ECE} = \sum_{b=1}^{B} \frac{|B_b|}{n}\,\bigl|\mathrm{acc}(B_b) - \mathrm{conf}(B_b)\bigr|
+\qquad
+\mathrm{NLL} = -\frac{1}{n}\sum_i \log p_\theta(y_i \mid x_i)
+$$
+
+Toy example: a bin holding 100 predictions with average confidence 90% that are right 70 times contributes a gap of 20 points, weighted by its share of all predictions.
+
+<CodeExcerpt file="src/triage/eval/calibration.py" symbol="ece" title="ECE as the count-weighted average gap over 10 equal-width bins" />
+
+### How we used it
+
+10 equal-width bins on the three final runs. A temperature fitted on one half of the test weeks was applied to the other half, so no number used a temperature fitted on the same issues.
+
+### What it bought us
+
+It found that the type head was badly overconfident (T about 4). 7,231 test issues had raw confidence of at least 0.99, and 7.2% of them were wrong. Scaled confidences are a fair guide, and raw ones shouldn't be shown as percentages. The area head was close to calibrated per area (ECE 0.012 → 0.006).
+
+### Pitfalls and interview angle
+
+- ECE depends on the binning and hides direction (over- vs under-confident). Read the diagram.
+- Temperature scaling never changes the argmax, so accuracy and F1 stay the same and only the confidence changes.
+- **Q: “Why does fine-tuning make models overconfident?”** Training minimises loss on the training set for a fixed 5 epochs, which sharpens logits past what the evidence supports. One scalar T divides the logits and fixes most of it.
+
+## Selective prediction: coverage at a precision
+
+<ConceptMeta
+  oneLiner="Answer only when confidence clears a cutoff; report how many items you still cover and how good those answers are."
+  used={[{ label: "Phase 2", href: "/phase-2-deep-learning/" }, { label: "Phase 4 RAG", href: "/phase-4-rag/" }]}
+  outcome="At scaled confidence ≥ 0.9: area top-1 covers 52% of issues at precision 0.911; type covers 68% at accuracy 0.957."
+  verdict="adopted"
+  code={["src/triage/eval/calibration.py"]}
+/>
+
+### How it works
+
+Sweep a cutoff $t$. Coverage is the share of items with confidence $\ge t$, and selective precision is the precision on just those items. That gives a curve, and the product picks the operating point ("auto-label only where precision ≥ 0.9").
+
+### How we used it
+
+On the calibrated ModernBERT outputs (Phase 2), and in spirit in Phase 4, where the abstain gate decides when the RAG system answers at all.
+
+### What it bought us
+
+A concrete product rule: about half of the issues could be auto-labelled with a top area at over 90% precision, and the rest go to humans. This only works because calibration was fixed first.
+
+### Pitfalls and interview angle
+
+- The cutoff must be chosen on validation or shadow data. Here the temperature came from the test period, so a deployed T must be refitted.
+- **Q: “How do you decide when a model should abstain?”** Choose the precision the action needs, read off the cutoff on held-out data, and report the coverage you pay for it.
+
+## Balanced accuracy (choosing the abstain gate)
+
+<ConceptMeta
+  oneLiner="The mean of the recall on each class. Here: (share of answerable questions answered + share of should-abstain questions refused) / 2."
+  used={[{ label: "Phase 4 RAG", href: "/phase-4-rag/" }]}
+  outcome="Gate (top-1 cosine) set to 0.7526 on development (balanced accuracy 0.872); held-out it abstained on 71 of 72 should-abstain questions but answered only 0.755 of answerable ones (rule A1 not met)."
+  verdict="not-met"
+  code={["src/triage/rag/answer.py"]}
+/>
+
+### How it works
+
+$$
+\text{balanced accuracy} = \tfrac12\left(\frac{TP}{TP+FN} + \frac{TN}{TN+FP}\right)
+$$
+
+Unlike accuracy, it doesn't change if one group is bigger. The development set had 106 answerable and 48 should-abstain questions.
+
+<CodeExcerpt file="src/triage/rag/answer.py" symbol="best_tau" title="the gate threshold that maximises balanced accuracy" />
+
+### What it bought us
+
+A threshold chosen by a stated rule rather than by eye, and one that wasn't retuned after the held-out run. The held-out run showed the gate is conservative: retrieval confidence alone let through 0.82 of answerable questions, and the full system answered 0.755.
+
+### Pitfalls and interview angle
+
+- Balanced accuracy treats both errors as equally bad. For a support bot, answering wrongly is worse than abstaining, so the conservative result was accepted and reported as a miss on the answer-rate half.
+- **Q: “Why not tune the gate on held-out to hit 0.80?”** That would turn the held-out set into a development set, and the 0.755 would stop being evidence.
+
+## Bootstrap confidence intervals
+
+<ConceptMeta
+  oneLiner="Resample the evaluation set with replacement many times, recompute the metric each time, and read the 2.5th and 97.5th percentiles."
+  used={[{ label: "Every phase", href: "/methodology/" }]}
+  outcome="Every score on this site carries one: e.g. area macro-F1 0.670 [0.657, 0.680]; 1,000 resamples, seed 42."
+  verdict="adopted"
+  code={["src/triage/eval/metrics.py"]}
+/>
+
+### How it works
+
+The test set is one sample from a stream of issues, and a different month would give a different score. The bootstrap fakes "other test sets" by drawing items with replacement from the one you have. The spread of the recomputed metric estimates its sampling uncertainty, with no formula needed, even for awkward metrics like macro-F1.
+
+<BootstrapDemo client:load />
+
+### How we used it
+
+1,000 resamples, seed 42, percentile intervals. The confusion matrices of the resampled groups are summed, so each resample costs an addition, not a re-prediction.
+
+<CodeExcerpt file="src/triage/eval/metrics.py" symbol="_resample" title="draw groups with replacement; the same draw is used for every model (paired)" />
+
+### What it bought us
+
+It stopped the project from claiming noise as progress. A logistic-regression thread-count change moved macro-F1 by 0.003–0.004 against an interval of about ±0.016, so it was noted as noise. Tuned thresholds gained at most +0.010, inside the noise, so they weren't adopted.
+
+### Pitfalls and interview angle
+
+- The interval covers *sampling* noise of this test period, not drift into next year or the choice of folds.
+- **Q: “Bootstrap or a t-test?”** For F1-type metrics there is no clean analytic variance. The bootstrap is general and works on the exact metric you report.
+
+## Cluster (week) bootstrap: why resample weeks, not rows
+
+<ConceptMeta
+  oneLiner="Resample whole groups (ISO weeks for issues, whole queries or issues for retrieval and NER) so correlated items move together."
+  used={[{ label: "Phases 1–3", href: "/methodology/" }]}
+  outcome="Intervals that don't understate uncertainty when issues cluster in time (release spikes, duplicate bursts)."
+  verdict="adopted"
+  code={["src/triage/eval/metrics.py", "src/triage/dedup/evaluate.py"]}
+/>
+
+### How it works
+
+Issues filed in the same week share a release, a regression and often each other's words. Resampling single rows treats them as independent, so the interval comes out too narrow. Resampling **weeks** keeps each week's internal correlation intact, so the interval reflects how much a whole bad week can move the score. That is exactly what the toy demo above does with 12 weeks.
+
+### How we used it
+
+Classification and duplicate retrieval resample ISO weeks. NER resamples issues (a document holds many spans). RAG resamples questions.
+
+### What it bought us
+
+Honest widths. With only 97 validation duplicate queries, MiniLM's MRR interval was [0.290, 0.435], too wide to choose between models, so no choice was made on it beyond the fixed rule.
+
+### Pitfalls and interview angle
+
+- The unit you resample is the unit of independence. Pick it consciously and state it.
+- **Q: “What if all your errors came from one bad week?”** The week bootstrap would show a wide interval, which is the correct warning.
+
+## Paired differences
+
+<ConceptMeta
+  oneLiner="Score two systems on the same items, resample the items once per draw for both, and take the interval of the difference."
+  used={[{ label: "Every comparison", href: "/methodology/" }]}
+  outcome="The deciding evidence everywhere: ModernBERT vs LR +0.035 [+0.025, +0.045]; LoRA vs full −0.016 [−0.025, −0.007]; tagger vs rules −0.053 [−0.079, −0.032]."
+  verdict="adopted"
+  code={["src/triage/eval/metrics.py"]}
+/>
+
+### How it works
+
+Two models' scores on the same test set are strongly correlated, because easy weeks are easy for both. Their separate intervals overlap even when one model is consistently better. Pairing removes the shared noise:
+
+$$
+\Delta^{(b)} = M_A(\text{draw}_b) - M_B(\text{draw}_b), \quad b = 1 \dots 1000 \qquad \Rightarrow \qquad [\,\Delta_{2.5\%},\ \Delta_{97.5\%}\,]
+$$
+
+"A beats B" means the whole interval is above 0.
+
+<Forest client:load title="Paired differences that decided the project" subtitle="Green: interval above 0 (adopted). Red: below 0. Gray: includes 0 (no evidence)."
+  rows={[
+    { label: "ModernBERT s42 − LR (area)", diff: 0.035, lo: 0.025, hi: 0.045 },
+    { label: "LoRA r16 − full (area)", diff: -0.016, lo: -0.025, hi: -0.007 },
+    { label: "Fine-tuned − zero-shot MiniLM (MRR)", diff: 0.080, lo: 0.058, hi: 0.102 },
+    { label: "Tagger − rules, round 1 (NER)", diff: -0.012, lo: -0.028, hi: 0.008 },
+    { label: "Widened − narrow rules (NER)", diff: 0.190, lo: 0.148, hi: 0.242 },
+    { label: "Docs+issues − docs only (RAG)", diff: 0.042, lo: -0.005, hi: 0.094 },
+  ]} />
+
+### What it bought us
+
+Decisions without arguments. Every adopt/reject call on this site is a paired interval checked against a rule that was written in advance.
+
+### Pitfalls and interview angle
+
+- Pairing requires identical items. The Phase 1 LR predictions had to be re-made on the same test issues before ModernBERT could be paired with them.
+- **Q: “Their intervals overlap, so they're the same?”** No. Overlapping marginal intervals are common even when the paired difference is clearly non-zero, so you test the difference itself.
+
+## Wilson interval and the upper bound at zero
+
+<ConceptMeta
+  oneLiner="An interval for a proportion that behaves at small n and at 0 or n successes; at zero successes, the one-sided bound is 1 − 0.05^(1/n)."
+  used={[{ label: "Phase 3 summaries", href: "/phase-3-summarization/" }, { label: "Phase 4", href: "/phase-4-agent-service-mcp/" }]}
+  outcome="Injection results reported as bounds: 0 of 10 → upper bound 25.9% (4.7, 4.8); 1 of 40 → 10.5% (4.6); 5 of 20 → about 11% to 47% (Phase 3)."
+  verdict="adopted"
+  code={["scripts/phase4/serve_eval.py"]}
+/>
+
+### How it works
+
+The textbook interval $\hat p \pm z\sqrt{\hat p(1-\hat p)/n}$ collapses to $[0, 0]$ when you see 0 hits, which would claim certainty from ten tries. The **Wilson** interval inverts the score test and stays sensible near 0 and 1. At exactly zero successes, the exact one-sided 95% bound is the largest rate $p$ for which seeing zero is still at least 5% likely:
+
+$$
+(1-p)^n = 0.05 \;\Rightarrow\; p_{\text{upper}} = 1 - 0.05^{1/n}
+$$
+
+For n = 10 that is 25.9%. The "rule of three" approximation $3/n$ gives about the same thing (the 4.6 design note put 0 of 40 at about 7.4%).
+
+<CodeExcerpt file="scripts/phase4/serve_eval.py" symbol="upper95" title="exact bound at zero, Wilson otherwise" />
+
+### What it bought us
+
+It stopped "0 of 10 injections reached the user" from being read as "injection is solved". Phase 4's closing record explicitly forbids that claim.
+
+### Pitfalls and interview angle
+
+- To prove a rate under 1% with zero hits you need about 300 clean trials, not 10.
+- **Q: “Your memory-injection test passed. Is it safe?”** It is a smoke test. 0 of 10 still allows a true rate up to 25.9%, and the guard was tuned on the same attack form.
+
+## Cohen's kappa (quadratic-weighted) and Spearman correlation
+
+<ConceptMeta
+  oneLiner="Kappa: agreement between two raters beyond chance; quadratic weights make near-misses cost little. Spearman: do two raters rank items in the same order."
+  used={[{ label: "Phase 3 summaries", href: "/phase-3-summarization/" }]}
+  outcome="Judge vs owner, faithfulness: kappa 0.87 but Spearman 0.66 [0.42, 0.83] (needed 0.70), and only 0.24 among real summaries. Rule J1 not met, so judge scores are supplementary."
+  verdict="not-met"
+  code={["scripts/phase3/judge_analyze.py"]}
+/>
+
+### How it works
+
+$$
+\kappa_w = 1 - \frac{\sum_{i,j} w_{ij} O_{ij}}{\sum_{i,j} w_{ij} E_{ij}}, \quad w_{ij} = \frac{(i-j)^2}{(K-1)^2}
+\qquad\qquad
+\rho_s = \operatorname{corr}\bigl(\operatorname{rank}(a), \operatorname{rank}(b)\bigr)
+$$
+
+$O$ is the observed table of (rater A score, rater B score) and $E$ is what chance would give from each rater's score distribution. Spearman ignores scale and asks only about ordering.
+
+### How we used it
+
+50 items rated 1–5 blind by the owner (30 model summaries, 10 lead baselines, 10 negative controls). The judge's mean of 3 runs was rounded for kappa and kept raw for Spearman. The rule needed both statistics above their bars.
+
+### What it bought us
+
+The most instructive negative result on the site. The high kappa came from the **easy cases**: the judge gives every wrong-thread summary a 1, which the owner also does. Remove those 10 controls and faithfulness Spearman falls to 0.24 [−0.10, 0.52], which can't be told apart from chance. A kappa without that breakdown would have "validated" a judge that can't rank real summaries.
+
+### Pitfalls and interview angle
+
+- Agreement statistics depend on the item mix. Always report them on the hard subset too.
+- Low variance in one rater (the owner gave almost all real summaries 4 or 5) caps any correlation.
+- **Q: “How did you validate your LLM judge?”** Against human ratings with a pass rule set in advance, plus negative controls. It passed the controls and failed the ranking, so its scores aren't used as a quality claim.
+
+## Latency percentiles (p50, p95)
+
+<ConceptMeta
+  oneLiner="p50 is the typical wait; p95 is the wait 1 request in 20 exceeds. Budgets are set on the tail."
+  used={[{ label: "Phase 2", href: "/phase-2-deep-learning/" }, { label: "Phase 3", href: "/phase-3-duplicates/" }, { label: "Phase 4", href: "/phase-4-agent-service-mcp/" }]}
+  outcome="int8 ModernBERT p50 719 / p95 868 ms at 4 threads (100 ms target missed, 1,000 ms budget adopted); Azure embedding 1,481 ms median vs bge-base 109 ms."
+  verdict="missed"
+  code={["scripts/phase2/export_onnx.py"]}
+/>
+
+### How it works
+
+Sort the measured times and take the value at position 50% or 95%. Means hide tails: one slow request in twenty barely moves the mean, but users remember it.
+
+### How we used it
+
+Batch 1, real token lengths (median 429 tokens), warm-up calls first, with the machine named in every entry because the numbers are laptop numbers, not production ones.
+
+### What it bought us
+
+An honest miss. The classifier's p95 (624 ms at best) was about six times the 100 ms target. The budget was relaxed to 1,000 ms for asynchronous triage, and the record says the new bar was chosen *after* the measurement, so "meets the budget" holds by construction.
+
+### Pitfalls and interview angle
+
+- p95 from 40 samples (the d1 CPU run) is rough.
+- **Q: “How do you set a latency budget?”** From the use: triage gets about 15 issues a day and is not interactive, so a queue and 1 s are enough. A live preview in the issue form would need under 100 ms and a smaller model.
+
+## Time-based splits, leakage and the purge gap
+
+<ConceptMeta
+  oneLiner="Train on the past, test on the future, and leave a gap so no training label was set during the test period."
+  used={[{ label: "Phase 1", href: "/phase-1-baselines/" }, { label: "Methodology", href: "/methodology/" }]}
+  outcome="Four rolling-origin validation folds, a test period from 2025-01-01 scored once; validation 0.379 vs test 0.360 for the type LR, the gap partly optimism, partly class-mix drift."
+  verdict="adopted"
+  code={["src/triage/train/splits.py"]}
+/>
+
+### How it works
+
+A model in production only ever sees issues newer than its training data. A random split lets future vocabulary (new versions, new class names) and near-duplicates of test issues leak into training, which inflates scores. **Rolling-origin** validation repeats the "train on the past, validate on the next 6 months" step four times. The **purge gap** handles labels that arrive late: an issue's label is its human label at 3 days, so a training issue created just before the cutoff might be labelled inside the validation window, and the gap removes it.
+
+<CodeExcerpt file="src/triage/train/splits.py" symbol="make_time_split" maxLines={45} title="the time split, enforced by a contract test" />
+
+### What it bought us
+
+Test numbers the project can stand behind, plus visible **concept drift**: the i18n area doesn't exist before 2025, so no time-respecting model can learn it, which a random split would have hidden.
+
+### Pitfalls and interview angle
+
+- **The random-split overstatement was never measured** (PLAN.md asks for it once). Say so rather than quote a number.
+- Features may only use what existed at creation time: title, original body, author association.
+- **Q: “Why not k-fold cross-validation?”** Folds that mix time periods train on the future. Rolling-origin keeps the ordering.
+
+## Pre-registered pass rules
+
+<ConceptMeta
+  oneLiner="Write down, before you look, what result would count as success; then report against that rule whichever way it lands."
+  used={[{ label: "Overview scoreboard", href: "/" }, { label: "Methodology", href: "/methodology/" }]}
+  outcome="Negative results kept as results: the reranker, both NER taggers, the summary judge (J1), the hybrid retriever (H1), the agent (J1–J3) all failed their rules and were not shipped."
+  verdict="adopted"
+  code={["docs/decisions.md"]}
+/>
+
+### How it works
+
+The rule names the metric, the comparison, the test set and the threshold ("paired MRR interval above 0 on the 700 test queries"), and it is committed to `decisions.md` before the run. Analyses added later are labelled post-hoc.
+
+### What it bought us
+
+Protection against the garden of forking paths (trying variants until one looks good). It also gives a ready interview story: in Phase 4.6 the agent failed J2 only on wall-clock time, and re-running with fewer workers would probably have passed it. The record says that was rejected because changing a rule after seeing the result isn't honest.
+
+### Pitfalls and interview angle
+
+- A rule can be too strict (H1 failed on v2 by −0.002 [−0.048, +0.041], a statistical tie). It is still reported as not met, and the tie is stated next to it.
+- **Q: “Isn't that rigid?”** It is meant to be. Flexibility belongs in the next experiment, on fresh data, with a new rule written first.
