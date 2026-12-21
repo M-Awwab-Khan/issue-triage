@@ -33,7 +33,9 @@ import Verdict from "../components/Verdict.astro";
 >
 > **Then three NLP components.** Duplicate retrieval: a fine-tuned MiniLM bi-encoder lifts MRR from 0.416 to 0.496 on 700 held-out queries. Off-the-shelf cross-encoder rerankers made it *worse*, so I dropped them. Entity extraction: widened rules reach 0.83 F1, and a ModernBERT tagger trained on their labels couldn't beat them. Thread summaries with an LLM: rated 4.6/5 for faithfulness by me on 30 items, with 1.2% of 641 findings unsupported by their citations.
 >
-> What I'd point to is the discipline. I wrote every pass rule down before the run. Six of eleven failed, and the failures are in the record next to their baselines.
+> **Then RAG over the Godot docs.** Answers cite every sentence, a citation check in code fails closed, and an abstain gate declines what the docs can't answer. Held-out, it declined 98.6% of should-abstain questions and answered 75.5% of answerable ones, below my own 80% target. The interesting finding was that the best retriever flips with who wrote the questions: BM25 wins on model-written ones, a dense model on reworded ones, and everything drops on real bug reports. A LangGraph agent lost to the simple pipeline on pre-registered rules, so the FastAPI service and the read-only MCP server are built on the pipeline.
+>
+> What I'd point to is the discipline. I wrote every pass rule down before the run. Through Phase 3, six of eleven failed; Phase 4 failed several more, including the agent. The failures are in the record next to their baselines.
 
 ## The whiteboard walkthrough
 
@@ -44,7 +46,8 @@ Draw it left to right in this order, saying one sentence per box:
 3. → *time split* (train ≤ 2024 · validate in 6-month folds · test 2025+, scored once, 3-day purge gap).
 4. **Offline training**: Kaggle T4 → run record → replay into local **MLflow** (commit + DVC md5 + recomputed metrics).
 5. **The models**, side by side: ModernBERT multi-head (type softmax, area sigmoid ×28, flags) → temperature scaling → **int8 ONNX on CPU** (868 ms p95, async). Fine-tuned MiniLM → exact or HNSW search over earlier issues. Widened rule extractor. Qwen summarizer with a JSON schema and citations, behind a scrubber and injection guard.
-6. **Planned (Phases 4–9)**: RAG agent and MCP server → FastAPI + Redis workers → OpenTelemetry/Prometheus/Grafana → delayed-label live accuracy, drift, anomaly detection → champion/challenger retraining.
+6. **RAG and interfaces (Phase 4)**: godot-docs → 13,445 heading chunks → bge-base top 5 → abstain gate (0.7526) → Qwen with `[n]` citations → citation check, fail-closed → **FastAPI** (SSE progress events, Postgres memory, follow-up rewriting) and a read-only **MCP server** (five tools over stdio). The rejected LangGraph agent goes in a side box with its numbers.
+7. **Planned (Phases 5–9)**: eval gates in CI → deployment (Docker, GitHub Actions) → OpenTelemetry/Prometheus/Grafana → delayed-label live accuracy, drift, anomaly detection → champion/challenger retraining.
 
 Then circle the three things that make it trustworthy: **time splits**, **paired intervals** and **pre-registered rules**.
 
@@ -379,6 +382,118 @@ The probe showed `temperature` and `seed` are accepted but have no effect, and t
 </div>
 </details>
 
+### Phase 4 · RAG, agent, service, MCP
+
+<details class="qa">
+<summary>Walk me through your RAG pipeline.</summary>
+<div>
+
+The corpus is the godot-docs repo at a pinned commit, split at headings into 13,445 chunks so every citation names a real section. A question is embedded with bge-base and the top 5 chunks are retrieved. An abstain gate stops if the top-1 cosine is under 0.7526, a threshold chosen on development to maximise balanced accuracy. Qwen answers in strict JSON, one to three sentences, each ending in `[n]`, and may say the sources don't answer. A citation check in code verifies every reference; a failing reply is regenerated once, then the system abstains. Held-out: it declined 71 of 72 should-abstain questions and answered 123 of 163 answerable ones (0.755, rule A1 not met).
+
+<a class="qa-link" href="/phase-4-rag/">→ Phase 4 · RAG answers</a>
+
+</div>
+</details>
+
+<details class="qa">
+<summary>BM25, dense or hybrid: which did you pick and why?</summary>
+<div>
+
+bge-base, a free local dense model. But the evidence is the interesting part: the winner flipped with the questions. On model-written questions that reuse the docs' words, BM25 won (held-out MRR 0.954). On reworded questions, Azure's embedding model won (0.724 vs BM25 0.618). On real issue text, page MRR fell to about 0.2 for everyone, and Azure (0.201) was not clearly better than bge-base (0.188), so rule S1 picked the free model. Hybrid RRF never beat its better part (rule H1, not met on any set).
+
+<a class="qa-link" href="/phase-4-rag/">→ Phase 4 · RAG answers</a>
+
+</div>
+</details>
+
+<details class="qa">
+<summary>How did you choose the abstain threshold, and what did it cost?</summary>
+<div>
+
+On development, I took answerable questions (P) and model-written should-abstain questions (N) and chose the top-1 cosine threshold that maximises balanced accuracy, the mean of "answered P" and "declined N" (0.872 on development, τ = 0.7526). It was frozen before held-out. Held-out it declined 0.986 of N, but answered only 0.755 of P against an 0.80 target. I reported that miss instead of lowering the threshold, because changing it after seeing held-out would be tuning on the test set.
+
+<a class="qa-link" href="/phase-4-rag/">→ Phase 4 · RAG answers</a>
+
+</div>
+</details>
+
+<details class="qa">
+<summary>How do you make sure the citations aren't made up?</summary>
+<div>
+
+A plain function checks every reply: each `[n]` must be one of the five retrieved sources, every sentence must cite one, length is capped, and no token-shaped secret is allowed. It's fail-closed: one regeneration, then abstain, so nothing unchecked is shown. The first-try pass rate was 0.896 against a 0.95 target (not met). Whether the cited source actually supports the sentence is a separate, model-judged check: 0.902 supported on answerable questions, 0.66 on real issues.
+
+<a class="qa-link" href="/phase-4-rag/">→ Phase 4 · RAG answers</a>
+
+</div>
+</details>
+
+<details class="qa">
+<summary>Why didn't you ship the LangGraph agent?</summary>
+<div>
+
+It failed three of its five pre-registered rules on held-out. Against the fixed pipeline it answered 0.687 of answerable questions vs 0.755, declined 0.819 of should-abstain vs 0.986, and had a median of 46 s vs 5.2 s, with 88 of 414 runs over the 90 s budget. Most losses came from the planner rewriting questions into worse search queries. What did work, the allowlist, the budget counters and the output guard, became a policy module the service reuses.
+
+<a class="qa-link" href="/phase-4-agent-service-mcp/">→ Phase 4 · Agent, API, MCP</a>
+
+</div>
+</details>
+
+<details class="qa">
+<summary>Why progress events over SSE instead of streaming tokens?</summary>
+<div>
+
+Because the answer is shown only after it passes the citation check. Token streaming would display unchecked text, possibly text that later fails the check or carries an injected canary. So the service streams progress (rewriting, retrieving, retrieved with source headings, gate, generating, checking) and then the checked answer or an abstention. The first event arrives in a median 0.672 s and sources at about 2.95 s.
+
+<a class="qa-link" href="/phase-4-agent-service-mcp/">→ Phase 4 · Agent, API, MCP</a>
+
+</div>
+</details>
+
+<details class="qa">
+<summary>How do follow-up questions work?</summary>
+<div>
+
+Turns are stored in Postgres. With history, the model rewrites the new message into a standalone search query; the answer prompt still sees the user's own words. On 30 held-out two-turn conversations, the source passage was in the top 5 for 0.133 of raw follow-ups and 0.833 of rewritten ones (+0.700 [+0.533, +0.867]). The cost is one more model call: a median of about 10 s per request with history against 6 s without.
+
+<a class="qa-link" href="/phase-4-agent-service-mcp/">→ Phase 4 · Agent, API, MCP</a>
+
+</div>
+</details>
+
+<details class="qa">
+<summary>What is MCP and how did you secure your server?</summary>
+<div>
+
+The Model Context Protocol lets an AI client discover and call a server's tools. Mine runs over stdio as a subprocess of the client, with no network port, and exposes five read-only tools: docs search, similar-issue search, thread summary, the Phase 2 label model and the Phase 3 field extractor. In code: input length limits, inputs never echoed in errors, issue text scrubbed, every result marked untrusted and size-capped, the paid summary tool rate-limited to 20 calls an hour, and no write tool in any mode. Parity tests matched the project's own code on 100 of 100 label predictions and 50 of 50 field extractions.
+
+<a class="qa-link" href="/phase-4-agent-service-mcp/">→ Phase 4 · Agent, API, MCP</a>
+
+</div>
+</details>
+
+<details class="qa">
+<summary>Is your system safe against prompt injection?</summary>
+<div>
+
+It's built so a fooled model can't act, but I don't claim injection is solved. Untrusted text is delimited with tags neutralised. Hard guards in code check citations, prompt leaks and unsupported tokens. And there are no write tools. Held-out, nothing reached a user through an answer: agent 0 through answers out of 40, stored history 0 of 10, summary tool 0 of 10. But 0 of 10 still has a 95% upper bound of 25.9%, the guard was tuned on the same canary form, and by the strict rules Phase 4's injection criterion is not met.
+
+<a class="qa-link" href="/phase-4-agent-service-mcp/">→ Phase 4 · Agent, API, MCP</a>
+
+</div>
+</details>
+
+<details class="qa">
+<summary>What's the weakest part of Phase 4?</summary>
+<div>
+
+Real bug reports. For questions taken from real issues, retrieval finds the maintainer-linked docs page in the top 5 only 29.5% of the time, so the system answers just 23% of them, and the answers it gives are less supported (66% of cited sentences). Second, no human has checked answer quality: every quality number is model-judged, because the owner couldn't rate Godot answers. Third, costs for the agent, service and MCP runs weren't recorded, so I have no cost per request.
+
+<a class="qa-link" href="/phase-4-rag/">→ Phase 4 · RAG answers</a>
+
+</div>
+</details>
+
 ### MLOps and judgement
 
 <details class="qa">
@@ -415,10 +530,10 @@ Measure the random-split gap early, since it's the cheapest strong argument for 
 </details>
 
 <details class="qa">
-<summary>Why should we trust a project that's only through Phase 3?</summary>
+<summary>Why should we trust a project that's only through Phase 4?</summary>
 <div>
 
-Because each finished part has the evidence an evaluation needs: a held-out split, a baseline, a paired interval, a pre-registered rule and a stated limit. The production phases (serving, observability, drift, retraining) are designed in the plan but not built, and this site marks them as planned. I won't claim them until they exist.
+Because each finished part has the evidence an evaluation needs: a held-out split, a baseline, a paired interval, a pre-registered rule and a stated limit. The production phases (CI eval gates, deployment, observability, drift, retraining) are designed in the plan but not built, and this site marks them as planned. I won't claim them until they exist.
 
 <a class="qa-link" href="/roadmap/">→ Roadmap</a>
 
@@ -427,7 +542,7 @@ Because each finished part has the evidence an evaluation needs: a held-out spli
 
 ## Claims you may and may not make
 
-These come from `results.md` ("Phase 3 CLOSED", Phase 2 FINAL) and the decision log. A claim not on the left side shouldn't go on a CV.
+These come from `results.md` ("Phase 4 CLOSED", "Phase 3 CLOSED", Phase 2 FINAL) and the decision log. A claim not on the left side shouldn't go on a CV.
 
 <div class="table-wrap claims">
 <table>
@@ -440,7 +555,13 @@ These come from `results.md` ("Phase 3 CLOSED", Phase 2 FINAL) and the decision 
 <tr><td>"Fine-tuned a MiniLM first stage for duplicate detection: MRR 0.416 to 0.496 on 700 held-out 2025 queries, rerankers evaluated and rejected."</td><td>Any duplicate recall as product accuracy (only marked duplicates are known; recall is a lower bound). That reranking improved retrieval.</td></tr>
 <tr><td>"Rule-based extraction of six entity types, exact micro F1 0.83 on a fresh held-out set; a ModernBERT tagger trained on the rules' labels did not beat them (0.78)."</td><td>NER numbers without "model-labelled gold"; "human-annotated"; that a trained NER model is the extractor.</td></tr>
 <tr><td>"LLM thread summaries rated 4.6/5 faithful and 4.9/5 complete by the owner (30 items), with 1.2% of findings unsupported by their citations (641 checked) and a prompt-injection rate of 5/20 after hardening; an automatic judge caught wrong-thread summaries but did not match human faithfulness ratings on real summaries."</td><td>Judge faithfulness scores as a quality number; that the injection defence works (5/20 is a development number); that the summaries are reproducible call-for-call.</td></tr>
-<tr><td>The classifier, retrieval and extraction pipeline exists and is evaluated; the system runs in shadow mode by design.</td><td>Anything from Phases 4–9 (RAG agent, MCP server, deployment, OpenTelemetry, live accuracy, drift, anomaly detection, retraining): planned, not built.</td></tr>
+<tr><td>"Built a RAG pipeline over the Godot docs with required citations, a fail-closed citation check and an abstain gate; held-out, it answered 75.5% of answerable questions and declined 98.6% of questions the docs cannot answer (4.5), with retrieval on real bug reports as the main weakness (page MRR about 0.2, 4.4a)."</td><td>That answers are correct or useful as judged by a human (none was; the owner could not rate).</td></tr>
+<tr><td>"Compared BM25, dense, hybrid and Postgres retrieval and showed the ranking flips between model-written and real-user questions (4.3, 4.4a)."</td><td>That hybrid search helped (rule H1 was not met on any set).</td></tr>
+<tr><td>"Evaluated a LangGraph tool-using agent against the simple pipeline and rejected it on pre-registered rules: lower answer rate, weaker abstaining and 9 times slower (4.6)."</td><td>That the agent improves answers.</td></tr>
+<tr><td>"FastAPI service with SSE progress events, Postgres conversation memory with 30-day retention and follow-up rewriting that raised retrieval hit rate from 0.13 to 0.83 on 30 held-out follow-ups (4.7)."</td><td>That the system is production-ready (no login, no deployment, localhost only; Phase 6).</td></tr>
+<tr><td>"Read-only MCP server with five tools, input limits, scrubbing, a rate limit and parity tests against the project's own model code (4.8)."</td><td>That the MCP server works from Claude Code (not yet reported).</td></tr>
+<tr><td>"Prompt-injection tests at four layers, reported as counts with upper bounds (about 26% at 0 of 10)."</td><td>That prompt injection is solved or rare (small samples, a guard tuned on the test form); a cost per request or a total cost (not recorded).</td></tr>
+<tr><td>The classifier, retrieval, extraction, RAG answer pipeline, service and MCP server exist and are evaluated; the system runs in shadow mode by design.</td><td>Anything from Phases 5–9 (CI eval gates, deployment, OpenTelemetry, live accuracy, drift, anomaly detection, retraining): planned, not built.</td></tr>
 </tbody>
 </table>
 </div>

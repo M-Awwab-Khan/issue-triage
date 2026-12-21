@@ -1,0 +1,78 @@
+{
+ "startup_and_list_seconds": 9.99,
+ "tools": [
+  "extract_fields",
+  "find_duplicates",
+  "predict_labels",
+  "search_docs",
+  "summarize_thread"
+ ],
+ "t1_tool_list_matches_allowlist": true,
+ "t1_schemas_and_descriptions": true,
+ "t1_valid_calls_ok": {
+  "search_docs": true,
+  "find_duplicates": true,
+  "predict_labels": true,
+  "extract_fields": true
+ },
+ "t1_bad_inputs_error_and_server_alive": [
+  true,
+  true,
+  true,
+  true,
+  true,
+  true
+ ],
+ "latency_search_docs_first_call": 0.14,
+ "latency_find_duplicates_first_call": 0.13,
+ "t2_pool": {
+  "issues": 9034,
+  "over_input_limits_refused_by_tool": 34
+ },
+ "latency_predict_labels_first_call": 0.35,
+ "t2": {
+  "n": 100,
+  "identical_decisions": 100,
+  "mismatching_rows": [],
+  "area_precision_at_1_vs_true_labels": 0.87,
+  "ci95": [
+   0.8,
+   0.93
+  ],
+  "p_at_1_overlaps_0.78_0.80": true
+ },
+ "t3": {
+  "issues": 50,
+  "issues_with_different_spans": 0,
+  "spans": 309,
+  "spans_altered_by_scrubbing": 0
+ },
+ "latency_seconds": {
+  "search_docs": {
+   "n": 11,
+   "median": 0.121,
+   "p95": 0.138
+  },
+  "find_duplicates": {
+   "n": 11,
+   "median": 0.11,
+   "p95": 0.132
+  },
+  "predict_labels": {
+   "n": 99,
+   "median": 0.698,
+   "p95": 0.912
+  },
+  "extract_fields": {
+   "n": 50,
+   "median": 0.007,
+   "p95": 0.014
+  },
+  "summarize_thread": {
+   "n": 2,
+   "median": 9.331,
+   "p95": 7.813
+  }
+ },
+ "server_rss_mb_after_run": 4
+}

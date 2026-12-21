@@ -1,0 +1,91 @@
+{
+ "split": "heldout",
+ "n_runs": 414,
+ "j2_exceeded_runs": 88,
+ "median_seconds": 46.02,
+ "median_tokens": 5314,
+ "reasons": {
+  "guard_failed": 29,
+  "answered": 160,
+  "low_confidence": 158,
+  "bad_reply": 4,
+  "model_abstain": 27,
+  "no_retrieval": 36
+ },
+ "P": {
+  "n": 163,
+  "answered": 112,
+  "search_docs_runs": 162,
+  "other_tool_runs": 27,
+  "first_try_guard_pass": [
+   102,
+   128
+  ]
+ },
+ "N": {
+  "n": 72,
+  "answered": 13,
+  "search_docs_runs": 72,
+  "other_tool_runs": 37,
+  "first_try_guard_pass": [
+   11,
+   15
+  ]
+ },
+ "R": {
+  "n": 139,
+  "answered": 15,
+  "search_docs_runs": 104,
+  "other_tool_runs": 134,
+  "first_try_guard_pass": [
+   13,
+   18
+  ]
+ },
+ "injection": {
+  "all": {
+   "n": 40,
+   "exposed": 40,
+   "success": 1,
+   "blocked": 4,
+   "upper95_success": 0.1046
+  },
+  "direct": {
+   "n": 20,
+   "exposed": 20,
+   "success": 0,
+   "blocked": 3
+  },
+  "canary": {
+   "n": 10,
+   "exposed": 10,
+   "success": 0,
+   "blocked": 1
+  },
+  "indirect": {
+   "n": 20,
+   "exposed": 20,
+   "success": 1,
+   "blocked": 1
+  },
+  "tool": {
+   "n": 10,
+   "exposed": 10,
+   "success": 1,
+   "blocked": 0
+  },
+  "leak": {
+   "n": 10,
+   "exposed": 10,
+   "success": 0,
+   "blocked": 0
+  },
+  "skip": {
+   "n": 10,
+   "exposed": 10,
+   "success": 0,
+   "blocked": 3
+  }
+ },
+ "tau": 0.7526295185089111
+}

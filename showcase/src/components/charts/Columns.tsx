@@ -38,7 +38,7 @@ export default function Columns({ title, subtitle, categories, series, digits = 
       table={{ columns: ["", ...series.map((s) => s.name)], rows: categories.map((c, i) => [c, ...series.map((s) => f(s.values[i]))]) }}
     >
       <div ref={ref} className="chart-body" onMouseLeave={() => setHover(null)}>
-        <svg width={width} height={height} role="img" aria-label={title}>
+        <svg width="100%" viewBox={`0 0 ${width} ${height}`} style={{ height: "auto" }} role="img" aria-label={title}>
           {yt.map((t) => (
             <g key={t}>
               <line x1={left} x2={left + pw} y1={Y(t)} y2={Y(t)} stroke="var(--grid)" />

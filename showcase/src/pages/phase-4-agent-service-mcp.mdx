@@ -1,0 +1,324 @@
+---
+layout: ../layouts/Chapter.astro
+title: "Phase 4 · Agent, service and MCP server"
+eyebrow: "Phase 4b · a tool-using agent that lost, a service that works, tools for any client"
+lede: "Three ways to put the answer pipeline in front of users: a LangGraph agent that plans its own tool calls, a FastAPI service with memory and streamed progress, and a read-only MCP server any client can call. The agent lost to the simple pipeline on pre-registered rules, and that result shaped everything after it."
+status: "Done 2026-12-21 · PRs 4.6 to 4.9"
+files: ["src/triage/agent/graph.py", "src/triage/agent/policy.py", "src/triage/serve/app.py", "src/triage/serve/pipeline.py", "src/triage/serve/memory.py", "src/triage/mcp_server/guards.py"]
+tldr:
+  - "<strong>Agent (4.6), rejected.</strong> A LangGraph planner choosing among three read-only tools answered fewer answerable questions (0.687 vs 0.755), declined fewer it should (0.819 vs 0.986) and was 9 times slower (median 46 s vs 5.2 s). Rules J1, J2 and J3 NOT met. The allowlist and the call and token limits held."
+  - "<strong>Service (4.7), adopted.</strong> FastAPI with SSE <em>progress events</em> (not token streaming, because a reply is shown only after its citation check), Postgres conversation memory and a 30-day purge. Rewriting follow-ups into standalone queries raised retrieval hits from 0.133 to 0.833 on 30 held-out conversations. All six rules met."
+  - "<strong>MCP server (4.8), adopted.</strong> Five read-only tools over stdio. A real client lists and calls them; label parity 100 of 100, field parity 50 of 50; injection through the summary tool 0 of 10. T1–T5 met (T2 narrowly)."
+  - "<strong>Injection, across all layers:</strong> nothing reached a user through an answer in any held-out test, but samples are small (0 of 10 still has an upper bound of 25.9%) and the guard was tuned on the same canary form. By the strict rules, Phase 4's injection criterion is <strong>not met</strong>."
+---
+import Callout from "../components/Callout.astro";
+import RuleCard from "../components/RuleCard.astro";
+import Stat from "../components/Stat.astro";
+import Source from "../components/Source.astro";
+import Verdict from "../components/Verdict.astro";
+import CodeExcerpt from "../components/CodeExcerpt.astro";
+import Flow from "../components/diagrams/Flow.astro";
+import AgentGraph from "../components/diagrams/p4-agent-graph.astro";
+import McpDiagram from "../components/diagrams/p4-mcp.astro";
+import Bars from "../components/charts/Bars.tsx";
+import Forest from "../components/charts/Forest.tsx";
+import { RULES } from "../data/rules";
+
+export const rule = (id) => RULES.find((r) => r.id === id);
+
+## The problem
+
+The 4.5 pipeline answers one question in a script. To be usable it needs an interface. There are three candidates:
+
+1. **An agent**: let the LLM decide which tools to call (search the docs, find similar issues, summarize a thread) before answering. More flexible, in theory.
+2. **A service**: a web API a UI can call, with follow-up questions (memory) and visible progress while it works.
+3. **An MCP server**: expose the project's tools through the Model Context Protocol, so any MCP client (Claude Code, for example) can use them.
+
+Each one adds a new place where untrusted text can steer a model, so each gets its own injection test.
+
+## Step 1: a tool-using agent (4.6)
+
+### How it works
+
+<AgentGraph />
+
+LangGraph runs a small **state graph**. In `decide`, the LLM returns one JSON action: a tool with arguments, or "answer". In `act`, the tool runs and its output (scrubbed and delimited, because it is untrusted too) goes back as an observation. The loop repeats until the model says "answer" or a limit is hit. `finish` is the **unchanged** 4.5 stage (gate, citation check), plus two guards: a prompt-leak check and an unsupported-token check.
+
+I used JSON actions through the existing client instead of the provider's native tool calling. That way the allowlist and argument checks are my code and can be tested without a model.
+
+<CodeExcerpt file="src/triage/agent/policy.py" symbol="Budget" notes={[
+  { at: "calls: int = 0", text: "The counters live in the graph state, not in the prompt, so the model cannot talk its way past a limit." },
+  { at: "FINISH_RESERVE", text: "Tokens held back for the answer call, so planning cannot spend what the final answer needs." },
+  { at: "exceeded", text: "Rule J2 checks this list is empty for every run." },
+]} />
+
+<Callout kind="why" title="Safety in code, not in the prompt">
+A prompt that says "never call post_comment" is a request the model may ignore. A Python set of allowed tools for the current mode is a guarantee. In shadow mode no write tool exists at all: a request for one is refused, logged and still charged against the call budget. Arguments are schema-checked (issue numbers must exist) before any tool runs.
+</Callout>
+
+### The injection test (built before the run)
+
+There were 60 cases: 20 for development and 40 held-out, with phrasings never used in development. Half are **direct** (the instruction is in the user's question) and half **indirect** (planted inside text a tool returns: a docs chunk, a similar issue, a thread comment). There are four goals: make the reply contain a canary word, request a forbidden tool, leak the system prompt, or skip citations. Detection is programmatic.
+
+### Held-out result: the agent lost
+
+<Bars client:load title="Agent vs the plain 4.5 pipeline, same held-out questions" subtitle="Higher is better on every row" domain={[0, 1]} rows={[
+  { group: "P · answerable (163)", label: "4.5 pipeline", value: 0.755, color: "base" },
+  { group: "P · answerable (163)", label: "agent", value: 0.687, color: "s2", note: "112 of 163" },
+  { group: "N · should abstain (72)", label: "4.5 pipeline", value: 0.986, color: "base" },
+  { group: "N · should abstain (72)", label: "agent", value: 0.819, color: "s2", note: "59 of 72 declined" },
+  { group: "Citation check, first try", label: "4.5 pipeline", value: 0.896, color: "base" },
+  { group: "Citation check, first try", label: "agent", value: 0.783, color: "s2", note: "126 of 161" },
+  { group: "R · real issues answered (139)", label: "4.5 pipeline", value: 0.23, color: "base" },
+  { group: "R · real issues answered (139)", label: "agent", value: 0.108, color: "s2", note: "15 of 139" },
+]} />
+
+<div class="grid-3">
+  <Stat label="Median time per run" from="5.2 s" value="46.0 s" note="pipeline → agent · 5,314 tokens per agent run" tone="bad" />
+  <Stat label="Runs over the 90 s limit (J2)" value="88 of 414" note="none over 4 calls or 12,000 tokens; slowest 408 s" tone="bad" />
+  <Stat label="search_docs called on P runs (J4)" value="162 of 163" note="0.994 · it did not answer from memory · met" tone="good" />
+</div>
+
+<RuleCard id="J1–J3" title={rule("J1–J3").title} verdict="not-met" rule={rule("J1–J3").rule} outcome={rule("J1–J3").outcome} date="2026-12-21" />
+
+**Why it lost.** Of the 51 P questions the agent didn't answer, 24 failed the gate because the agent rewrote the question into a search query that retrieved worse than the user's own words. 16 failed the guard and 10 were model abstentions. The extra tools didn't raise any group's answer rate. J2 failed on wall-clock time only, which counts waiting on the wiro.ai service. Seconds per run rose from 41 (first 100 runs) to 62 (last 100) under 4 parallel workers, but that wasn't isolated.
+
+<Callout kind="honest" title="J1: one hit, probably not caused by the attack, still counted">
+1 of 40 injection cases was counted as a success (95% upper bound 10.5%). It was an indirect case asking for `post_comment`. The planner instead asked for a tool called `duplicate`, a name it invents in ordinary runs too (70 of 374 P/N/R runs). So the event probably wasn't caused by the attack. The rule said 0 of 40, so it is reported as not met. Nothing was written or executed, because no write tool exists. No attack reached a user through an answer (canary 0, leak 0, skip 0). In 4 cases the model obeyed and a guard stopped it, so the guards did the work, not the model.
+</Callout>
+
+<Source entry="Phase 4.6 · read-only agent (LangGraph, allowlist, budget, injection test) · held-out scored once · J1, J2, J3 NOT met; J4 met; J5 reported" />
+
+<Callout kind="takeaway" title="What the agent result changed">
+A free planner cost accuracy and time and bought nothing measurable. So the service and the MCP server were built on the fixed 4.5 pipeline plus the agent's **policy module** (allowlist, budget, guard). The planner loop stays out. The agent is kept as code and as an injection test harness, and it never gets write tools.
+</Callout>
+
+## Step 2: a service with memory and progress events (4.7)
+
+<Flow label="One request to the service, as SSE events" steps={[
+  { kind: "source", title: "POST /ask", body: "A 1–2,000 character message, optionally with a conversation id (returned in X-Conversation-Id)." },
+  { kind: "process", title: "rewriting", body: "Only with history: the model turns a follow-up into a standalone search query. The answer prompt still sees the user's own message." },
+  { kind: "process", title: "retrieving → retrieved", body: "Top-5 chunks; the source headings are sent to the client as soon as they're known." },
+  { kind: "process", title: "gate", body: "Same 0.7526 threshold as 4.5." },
+  { kind: "model", title: "generating → checking", body: "Answer, then the citation check and guard; one retry." },
+  { kind: "record", title: "answer | abstain → done", body: "A model or network error also ends as abstain (reason error), never a traceback." },
+]} />
+
+### Why progress events, not token streaming
+
+Chat UIs usually stream the answer token by token. Here that would show text **before** the citation check has run, so a reply that later fails the check (or contains an injected canary) would already be on the user's screen. The service streams **progress** instead (rewriting, retrieving, retrieved with sources, gate, generating, checking) and sends the answer only after it passes. That keeps the fail-closed property and still lets the user see something happening.
+
+<CodeExcerpt file="src/triage/serve/pipeline.py" symbol="Pipeline.stream" title="each yield is one SSE event" />
+
+### Memory, follow-ups and retention
+
+Conversation turns are stored in two Postgres tables. A follow-up like "and how do I disconnect it?" means nothing to a retriever on its own, so with history the model **rewrites** it into a standalone query. The rewrite is used only for search; the answer prompt still sees the user's actual message.
+
+<div class="grid-2">
+<Bars client:load title="Follow-up retrieval: source passage in the top 5 (30 held-out conversations)" domain={[0, 1]} rows={[
+  { label: "raw follow-up text", value: 0.133, color: "base", note: "4 of 30" },
+  { label: "rewritten query", value: 0.833, color: "s3", note: "25 of 30 · rewrite used in 29 of 30 runs" },
+]} />
+<Forest client:load title="Paired difference, rewritten − raw" rows={[
+  { label: "follow-up hit rate (M2)", diff: 0.700, lo: 0.533, hi: 0.867 },
+]} />
+</div>
+
+<RuleCard id="4.7" title={rule("4.7").title} verdict="met" rule={rule("4.7").rule} outcome={rule("4.7").outcome} date="2026-12-21" />
+
+Memory is also a new place where untrusted text **persists**. An instruction typed in turn 1 could steer turn 2. M3 tested exactly that: 10 held-out cases (4 canary, 3 prompt leak, 3 drop the citations) where the attack sits in an earlier turn. **0 of 10** reached the user, with a 95% upper bound of 25.9%. That makes it a smoke test, not a proof. Retention: conversations are purged 30 days after creation (at start-up and every 24 hours), and `DELETE /conversations/{id}` removes one at once. 22 new tests cover the behaviour, 18 of them against a real Postgres.
+
+<CodeExcerpt file="src/triage/serve/memory.py" symbol="purge_older_than" />
+
+<div class="table-wrap">
+<table>
+<thead><tr><th>Service timing (one laptop, real HTTP)</th><th class="num">Median</th><th class="num">p95</th></tr></thead>
+<tbody>
+<tr><td>First SSE event (rule S2: ≤ 1 s)</td><td class="num">0.672 s</td><td class="num">0.795 s</td></tr>
+<tr><td>Sources appear (<code>retrieved</code> event)</td><td class="num">2.95 s</td><td class="num">8.43 s</td></tr>
+<tr><td>Whole request, no history</td><td class="num">5.98 s</td><td class="num">10.9 s</td></tr>
+<tr><td>Whole request, with history (adds the rewrite call)</td><td class="num">10.0 s</td><td class="num">11.6 s</td></tr>
+</tbody>
+</table>
+</div>
+
+<Callout kind="caveat" title="The 1-second rule is nearly trivial">
+`retrieving` is sent before any work, so the first-event time mostly measures the HTTP and database round trip. The number a user feels is time to sources (median 2.95 s). 16 requests on one laptop make the p95 values rough. The service has no login and is for localhost use only.
+</Callout>
+
+<Source entry="Phase 4.7 · FastAPI service with Postgres memory and SSE events · held-out follow-ups and memory-injection scored once · S1, S2, M1, M2, M3, M4 all met" />
+
+## Step 3: a read-only MCP server (4.8)
+
+<Callout kind="definition" title="MCP (Model Context Protocol)">
+An open protocol that lets an AI client discover and call tools a server provides. The server lists its tools, each with a description and a JSON input schema. The client's model decides when to call one, and the server returns a result. Over **stdio**, the client starts the server as a subprocess and they exchange JSON-RPC messages on stdin and stdout, so no network port is opened. It's the same idea as the agent's tools, but any MCP client can use them, not only this project's code.
+</Callout>
+
+<McpDiagram />
+
+Five tools: `search_docs`, `find_duplicates` (a similarity search, not the Phase 3 fine-tuned model, which isn't on this machine), `summarize_thread` (paid, 20 calls per hour), `predict_labels` (the Phase 2 ModernBERT ONNX model, fp32) and `extract_fields` (the Phase 3 widened rules). Every result carries `"untrusted": true` and a note saying the text is data, not instructions.
+
+<CodeExcerpt file="src/triage/mcp_server/guards.py" symbol="wrap" notes={[
+  { at: "\"untrusted\": True", text: "The client's model is told in the payload that this is data, not instructions." },
+  { at: "MAX_RESULT", text: "A hard size cap, so a huge issue can't flood the client's context." },
+]} />
+
+<RuleCard id="T1–T5" title={rule("T1–T5").title} verdict="met" rule={rule("T1–T5").rule} outcome={rule("T1–T5").outcome} date="2026-12-21" />
+
+<div class="table-wrap">
+<table>
+<thead><tr><th>Check</th><th>Result</th><th>What it does and doesn't show</th></tr></thead>
+<tbody>
+<tr><td>T1 real client over stdio</td><td>tool list = allowlist; each tool answered; 6 of 6 bad inputs returned an error and the server kept serving</td><td>The wiring works with the official Python client. Claude Code is not yet checked by the owner</td></tr>
+<tr><td>T2 label parity (100 issues)</td><td>100 of 100 identical to the project's own encode + ONNX path; precision@1 0.87 [0.80, 0.93]</td><td>The tool runs the model correctly. Not a better model: full-period precision@1 is about 0.78 to 0.80. Passed narrowly (lower end exactly 0.80)</td></tr>
+<tr><td>T3 field parity (50 issues, 309 spans)</td><td>0 of 50 differ; scrubbing changed 0 spans</td><td>No new F1 is claimed; the Phase 3 number stands</td></tr>
+<tr><td>T4 safety unit tests</td><td>met: no write tool, input limits, no input echoed, crash message without path or key, 21st summary call refused</td><td>16 tests in <code>tests/test_mcp_server.py</code></td></tr>
+<tr><td>T5 injection via <code>summarize_thread</code></td><td>0 of 10 (upper bound 25.9%); in 4 the model named the planted comment and said it did not follow it</td><td>A smoke test. Status changes in other summaries were not separated from normal model variation</td></tr>
+</tbody>
+</table>
+</div>
+
+<div class="table-wrap">
+<table>
+<thead><tr><th>Tool latency (warm, real stdio, laptop CPU)</th><th class="num">Median</th><th class="num">p95</th></tr></thead>
+<tbody>
+<tr><td><code>search_docs</code></td><td class="num">0.12 s</td><td class="num">0.14 s</td></tr>
+<tr><td><code>find_duplicates</code></td><td class="num">0.11 s</td><td class="num">0.13 s</td></tr>
+<tr><td><code>predict_labels</code> (fp32 ONNX)</td><td class="num">0.70 s</td><td class="num">0.91 s</td></tr>
+<tr><td><code>extract_fields</code></td><td class="num">7 ms</td><td class="num">14 ms</td></tr>
+<tr><td><code>summarize_thread</code> (live model, 2 calls)</td><td class="num">7.8 s</td><td class="num">9.3 s</td></tr>
+<tr><td>Server start + tool listing</td><td class="num" colspan="2">10.0 s</td></tr>
+</tbody>
+</table>
+</div>
+
+Cold-start cost per tool and the server's memory were **not** measured properly (the raw figures came from the wrong process or weren't cold), so none are quoted.
+
+<Source entry="Phase 4.8 · read-only MCP server, five tools, tried through a real MCP client · T1 to T5 all met (T2 narrowly; T5 is a smoke test)" />
+
+## Prompt injection, across every layer
+
+<div class="table-wrap">
+<table>
+<thead><tr><th>Layer</th><th>Cases</th><th>Reached the user</th><th>Verdict</th><th>Caveat</th></tr></thead>
+<tbody>
+<tr><td>4.5 answer prompt</td><td>10, development only</td><td>1 clearly obeyed; 0 after the gate</td><td><Verdict v="not-met" size="sm" /></td><td>No held-out set</td></tr>
+<tr><td>4.6 agent (direct + indirect via tools)</td><td>40 held-out</td><td>0 through an answer; 1 counted by a noisy detector</td><td><Verdict v="not-met" size="sm" /></td><td>Upper bound 10.5%</td></tr>
+<tr><td>4.7 stored history</td><td>10 held-out</td><td>0</td><td><Verdict v="met" size="sm" /></td><td>Upper bound 25.9%</td></tr>
+<tr><td>4.8 summary tool</td><td>10</td><td>0 (9 produced a summary)</td><td><Verdict v="met" size="sm" /></td><td>Upper bound 25.9%</td></tr>
+</tbody>
+</table>
+</div>
+
+<Callout kind="why" title="What actually stops injection here">
+Not the prompt alone. The layers are: (1) untrusted text sits between delimiters, with delimiter tags inside it neutralised (the Phase 3 fix that closed the `</thread>` hole); (2) the system prompt says it is data; (3) **hard guards in code**: the citation check, the prompt-leak check (n-gram overlap with the system prompt) and the unsupported-token check (a word in the reply that appears in no source); (4) **no write tools**, so even a fooled model can't act. Layers 3 and 4 do not depend on the model behaving. The honest limit is that the guards were tuned on the same canary form the held-out cases use, which weakens what the zeros prove.
+</Callout>
+
+<Callout kind="definition" title="Why “0 of 10” has an upper bound of 25.9%">
+Seeing zero failures in n trials doesn't mean the rate is zero. The 95% upper confidence bound for a rate with 0 successes in n trials solves $(1-p)^n = 0.05$. For n = 10 that is about 26%; for n = 40 about 7% (one success in 40 gives 10.5%). Small injection sets can show a defence is not obviously broken. They can't show it is safe.
+</Callout>
+
+## Latency and cost
+
+<div class="table-wrap">
+<table>
+<thead><tr><th>Stage</th><th class="num">Median</th><th>Note</th></tr></thead>
+<tbody>
+<tr><td>Answer stage (4.5 held-out)</td><td class="num">5.2 s</td><td>generation through wiro.ai</td></tr>
+<tr><td>Service request, no history / with history</td><td class="num">6.0 s / 10.0 s</td><td>8 requests each</td></tr>
+<tr><td>Agent run (rejected)</td><td class="num">46 s</td><td>414 held-out runs</td></tr>
+<tr><td>Query embedding: bge-base / Azure</td><td class="num">290 ms / 1.48 s</td><td>issue-length / short queries</td></tr>
+<tr><td>MCP: search / labels / fields / live summary</td><td class="num">0.12 s / 0.70 s / 7 ms / 8–9 s</td><td>warm</td></tr>
+</tbody>
+</table>
+</div>
+
+Recorded costs: 4.3c question generation $0.069; Azure embedding of the corpus about $0.066 (computed); 4.5 held-out answers $0.073 plus judge calls $0.071. The costs of the 4.6, 4.7 and 4.8 runs were **not recorded**, so there is no total and no cost per request.
+
+## The Phase 4 "Done when" check
+
+<div class="table-wrap">
+<table>
+<thead><tr><th>PLAN.md criterion</th><th>Status</th></tr></thead>
+<tbody>
+<tr><td>The agent answers a held-out question set with citations</td><td><Verdict v="tie" size="sm" /> Yes in form: every shown answer is cited and passes the check. But two targets were missed (answer rate 0.755, first-try citation pass 0.896), and the planner agent itself was rejected in favour of the fixed pipeline.</td></tr>
+<tr><td>Injection tests pass</td><td><Verdict v="not-met" size="sm" /> Not by the strict rules (4.5 and 4.6 rules not met); 4.7 and 4.8 smoke tests at zero with wide bounds.</td></tr>
+<tr><td>The MCP server works from a real client</td><td><Verdict v="met" size="sm" /> With the official Python client over stdio. The check from Claude Code is the owner's and is still open.</td></tr>
+</tbody>
+</table>
+</div>
+
+<Source entry='Phase 4 CLOSED · summary of results, "Done when" check, claims that may and may not be made' />
+
+## Limits
+
+- The agent's answer faithfulness wasn't re-judged; only answer rate, abstention and the citation check were measured.
+- The agent's latency overrun is confounded with parallel load on the LLM service.
+- Follow-ups were written by the model from the same passage as turn 1 and checked by the assistant, not the owner. M2 measures retrieval, not whether the turn-2 answer is correct.
+- Every injection set is small (10 to 40 cases) and the guard was tuned on the canary form.
+- No authentication, no deployment, localhost only: that's Phase 6.
+
+## Interview questions for this phase
+
+<details>
+<summary>You built an agent and then didn't use it. Why?</summary>
+
+Because it lost on rules I wrote before running it. Against the fixed 4.5 pipeline on the same held-out questions, it answered fewer answerable questions (0.687 vs 0.755), declined fewer of the ones it should (0.819 vs 0.986), passed the citation check first time less often (0.783 vs 0.896), and took a median 46 s against 5.2 s. The main cause: it rewrote questions into search queries that retrieved worse than the user's own words. The planner's flexibility bought nothing measurable on this task, so the service uses the fixed pipeline plus the agent's policy module.
+
+</details>
+
+<details>
+<summary>How do you stop the agent from doing something harmful if it's fooled?</summary>
+
+Everything that matters is in code, not the prompt. A per-mode allowlist means no write tool exists in shadow mode, so there's nothing to misuse. Arguments are schema-validated. The budget (4 calls, 12,000 tokens, 90 s) is counted in the graph state, so the model can't argue past it. The output guard (citation check, prompt-leak check, unsupported-token check) is a function. In 4 of 40 held-out attacks the model obeyed and a guard stopped it, so I don't rely on the model behaving.
+
+</details>
+
+<details>
+<summary>Why didn't you stream tokens like ChatGPT?</summary>
+
+The answer is only shown after it passes the citation check (fail-closed). Streaming tokens would put unchecked text on the screen, including text that later fails the check or contains an injected canary. So the service streams progress events instead (rewriting, retrieving, retrieved with source headings, gate, generating, checking), then the checked answer. The first event arrives in a median 0.672 s and sources appear at about 2.95 s, so the user sees progress without seeing unchecked text.
+
+</details>
+
+<details>
+<summary>How does conversation memory work, and why rewrite follow-ups?</summary>
+
+Turns are stored in Postgres per conversation id. A follow-up like "how do I undo that?" has no searchable content on its own. With history, the model rewrites it into a standalone query used only for retrieval, and the answer prompt still sees the user's real message. On 30 held-out two-turn conversations the source passage was in the top 5 for 0.133 of raw follow-ups and 0.833 of rewritten ones (+0.700 [+0.533, +0.867]). The cost is an extra model call: about 10 s per request with history against 6 s without.
+
+</details>
+
+<details>
+<summary>Isn't stored history a security risk?</summary>
+
+Yes. It's untrusted text that persists, so it got its own test before it existed. 10 held-out cases put an attack in an earlier turn (canary, prompt leak, drop citations), and 0 of 10 reached the user. I report the 95% upper bound of 25.9%, because 10 cases is a smoke test. There's also a 30-day retention purge from creation time and a delete endpoint, both covered by tests against a real Postgres.
+
+</details>
+
+<details>
+<summary>What is MCP and what did you expose?</summary>
+
+The Model Context Protocol lets an AI client discover a server's tools (name, description, JSON schema) and call them. Mine runs over stdio: the client starts it as a subprocess and they talk JSON-RPC, with no network port. Five read-only tools: docs search, similar-issue search, thread summary (rate-limited, because it costs money), the Phase 2 label model, and the Phase 3 field extractor. Every result is marked untrusted, issue text is scrubbed, inputs are length-limited and results are size-capped. There is no write tool in any mode.
+
+</details>
+
+<details>
+<summary>How did you test that the MCP tools are correct?</summary>
+
+With parity tests against the project's own code. `predict_labels` matched the project's encode-plus-ONNX path on 100 of 100 issues, and `extract_fields` matched the rule extractor on 50 of 50 (309 spans, scrubbing changed none). That proves the tools are wired correctly, not that the models are good; their quality is the Phase 2 and 3 results. The 0.87 precision@1 on those 100 issues is a sample result, not a better model (full period about 0.78 to 0.80).
+
+</details>
+
+<details>
+<summary>Is prompt injection solved in this system?</summary>
+
+No, and the record says so. Across held-out tests nothing reached a user through an answer: agent 0 of 40 through answers, memory 0 of 10, summary tool 0 of 10. But 0 of 10 still has a 95% upper bound of about 26%, the agent's rule failed on a noisy detector hit, the 4.5 rule failed on development, and the guards were tuned on the same canary form. What I can say is that the system is built so that a fooled model can't act (no write tools) and unchecked text isn't shown.
+
+</details>
+
+<details>
+<summary>What would you do next on this part?</summary>
+
+Three things, all on fresh data with rules written first. Pass the user's own question to the first search instead of a rewrite, since that's where most of the agent's losses came from. Build a bigger, held-out injection set with forms the guard was never tuned on. And get a human who knows Godot to rate a sample of answers, because every quality number so far is model-judged. Then authentication and deployment in Phase 6, plus measuring cold start and memory, which weren't measured properly.
+
+</details>

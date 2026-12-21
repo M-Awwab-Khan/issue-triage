@@ -67,7 +67,7 @@ export default function Bars({ title, subtitle, rows, domain, digits = 3, unit =
       }}
     >
       <div ref={ref} className="chart-body" onMouseLeave={() => setHover(null)}>
-        <svg width={width} height={h} role="img" aria-label={title}>
+        <svg width="100%" viewBox={`0 0 ${width} ${h}`} style={{ height: "auto" }} role="img" aria-label={title}>
           {ticks.map((t) => (
             <g key={t}>
               <line x1={x(t)} x2={x(t)} y1={top} y2={h - bottom} stroke="var(--grid)" />

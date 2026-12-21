@@ -63,7 +63,7 @@ The six entity types (two of them split from one "renderer/GPU" type in the plan
   { at: "if self.wide:", text: "Round 2: add VERSION/OS/RENDERER/GPU found anywhere in the text (with context words), then <code>_refine</code> boundaries to match the annotation guide." },
 ]} />
 
-<Lines client:visible title="Silver coverage by creation year: share of issues with at least one span (%)" subtitle="Templates appear in 2018; the engine prints renderer and GPU only from Godot 4 (2020 on)" yDigits={0} yDomain={[0, 100]} xLabel="issue creation year" series={[
+<Lines client:load title="Silver coverage by creation year: share of issues with at least one span (%)" subtitle="Templates appear in 2018; the engine prints renderer and GPU only from Godot 4 (2020 on)" yDigits={0} yDomain={[0, 100]} xLabel="issue creation year" series={[
   { name: "VERSION", color: "s1", points: YEARS.map((y, i) => ({ x: y, y: COV.VERSION[i] })) },
   { name: "OS", color: "s3", points: YEARS.map((y, i) => ({ x: y, y: COV.OS[i] })) },
   { name: "RENDERER", color: "s5", points: YEARS.map((y, i) => ({ x: y, y: COV.RENDERER[i] })) },
@@ -164,14 +164,14 @@ The direct fix is to let the rules read VERSION, OS, RENDERER and GPU **anywhere
 <RuleCard id="R1" title={rule("R1").title} verdict="met" rule={rule("R1").rule} outcome={rule("R1").outcome} date="2026-12-19" />
 <RuleCard id="R2" title={rule("R2").title} verdict="not-met" rule={rule("R2").rule} outcome={rule("R2").outcome} date="2026-12-19" />
 
-<Bars client:visible title="Exact micro-F1 on the 150 fresh test issues (648 gold spans)" subtitle="95% issue-bootstrap intervals · gold is model-labelled and unreviewed" domain={[0, 1]} rows={[
+<Bars client:load title="Exact micro-F1 on the 150 fresh test issues (648 gold spans)" subtitle="95% issue-bootstrap intervals · gold is model-labelled and unreviewed" domain={[0, 1]} rows={[
   { label: "narrow rules (baseline)", value: 0.639, lo: 0.577, hi: 0.694, color: "base", note: "P 0.754 · R 0.554" },
   { label: "round-1 tagger", value: 0.629, lo: 0.563, hi: 0.688, color: "s2" },
   { label: "round-2 tagger (widened labels)", value: 0.776, lo: 0.735, hi: 0.814, color: "s2", note: "P 0.734 · R 0.823" },
   { label: "widened rules (shipped)", value: 0.829, lo: 0.796, hi: 0.861, color: "s3", note: "P 0.802 · R 0.858" },
 ]} legend={[{label:"baseline", color:"base"},{label:"learned tagger", color:"s2"},{label:"widened rules", color:"s3"}]} />
 
-<Forest client:visible title="Paired differences in exact micro-F1 (bootstrap over issues)" rows={[
+<Forest client:load title="Paired differences in exact micro-F1 (bootstrap over issues)" rows={[
   { label: "R1 · widened − narrow rules (all 150)", diff: 0.190, lo: 0.148, hi: 0.242 },
   { label: "R1 · no template (95)", diff: 0.256, lo: 0.170, hi: 0.362 },
   { label: "R1 · template (55)", diff: 0.160, lo: 0.104, hi: 0.225 },

@@ -1,0 +1,59 @@
+---
+// The Phase 4.8 MCP server: a client starts it as a subprocess and talks JSON-RPC over stdin/stdout.
+---
+<figure class="mcp" aria-label="Diagram: an MCP client starts the server as a subprocess and calls five read-only tools over stdio">
+  <svg viewBox="0 0 760 270" role="img">
+    <title>MCP client and the read-only stdio server</title>
+    <defs><marker id="p4m" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="tip" /></marker></defs>
+    <rect x="20" y="70" width="170" height="110" rx="10" class="cl" />
+    <text x="105" y="98" text-anchor="middle" class="t">MCP client</text>
+    <text x="105" y="118" text-anchor="middle" class="s">Claude Code, or the</text>
+    <text x="105" y="133" text-anchor="middle" class="s">official Python client</text>
+    <text x="105" y="160" text-anchor="middle" class="s">starts the server as a</text>
+    <text x="105" y="173" text-anchor="middle" class="s">subprocess</text>
+
+    <path d="M190 105 H290" class="ar" marker-end="url(#p4m)" /><text x="240" y="98" text-anchor="middle" class="s">tools/list, tools/call</text>
+    <path d="M290 150 H190" class="ar" marker-end="url(#p4m)" /><text x="240" y="168" text-anchor="middle" class="s">JSON results</text>
+    <text x="240" y="200" text-anchor="middle" class="s">JSON-RPC over stdin/stdout</text>
+    <text x="240" y="214" text-anchor="middle" class="s">(no network port)</text>
+
+    <rect x="290" y="20" width="450" height="230" rx="12" class="sv" />
+    <text x="515" y="44" text-anchor="middle" class="t">triage.mcp_server (read-only)</text>
+    <rect x="305" y="58" width="190" height="80" rx="8" class="gd" />
+    <text x="400" y="78" text-anchor="middle" class="t2">guards (code)</text>
+    <text x="400" y="96" text-anchor="middle" class="s">input limits · no echo of input</text>
+    <text x="400" y="110" text-anchor="middle" class="s">scrub issue text · untrusted marker</text>
+    <text x="400" y="124" text-anchor="middle" class="s">result cap · 20 summaries / hour</text>
+    {[
+      ["search_docs", "bge-base docs index"],
+      ["find_duplicates", "similarity search"],
+      ["predict_labels", "Phase 2 ONNX model"],
+      ["extract_fields", "Phase 3 widened rules"],
+      ["summarize_thread", "Qwen via wiro.ai (paid)"],
+    ].map(([n, d], i) => (
+      <g>
+        <rect x="510" y={58 + i * 37} width="215" height="31" rx="6" class="tool" />
+        <text x="520" y={78 + i * 37} class="m">{n}</text>
+        <text x="715" y={78 + i * 37} text-anchor="end" class="s">{d}</text>
+      </g>
+    ))}
+    <text x="400" y="170" text-anchor="middle" class="s">no write tool in any mode:</text>
+    <text x="400" y="184" text-anchor="middle" class="s">it cannot comment, label,</text>
+    <text x="400" y="198" text-anchor="middle" class="s">close or post anything</text>
+  </svg>
+</figure>
+
+<style>
+  .mcp { margin: 0 0 1.5rem; background: var(--surface); border: 1px solid var(--rule); border-radius: var(--radius); padding: 0.8rem; }
+  svg { width: 100%; height: auto; display: block; font-family: var(--font-body); }
+  .t { font-size: 13px; font-weight: 600; fill: var(--ink); }
+  .t2 { font-size: 12px; font-weight: 600; fill: var(--ink); }
+  .s { font-size: 10.5px; fill: var(--ink-2); }
+  .m { font-size: 11px; fill: var(--ink); font-family: var(--font-mono); }
+  .cl { fill: var(--surface-2); stroke: var(--rule-strong); }
+  .sv { fill: none; stroke: var(--ink-2); stroke-width: 1.3; }
+  .gd { fill: color-mix(in srgb, var(--s3) 12%, var(--surface)); stroke: var(--s3); }
+  .tool { fill: color-mix(in srgb, var(--s1) 10%, var(--surface)); stroke: var(--s1); }
+  .ar { fill: none; stroke: var(--ink-2); stroke-width: 1.4; }
+  .tip { fill: var(--ink-2); }
+</style>

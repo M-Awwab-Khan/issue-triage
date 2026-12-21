@@ -1,0 +1,60 @@
+---
+// The Phase 4.6 LangGraph agent: decide → act loop with policy checks in code, then the fixed 4.5 finish stage.
+---
+<figure class="ag" aria-label="Diagram of the agent's state graph: decide, act, finish, with the allowlist, budget and guard enforced in code">
+  <svg viewBox="0 0 760 330" role="img">
+    <title>Agent state graph: decide → act → finish</title>
+    <defs>
+      <marker id="p4a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="tip" /></marker>
+    </defs>
+    <rect x="20" y="130" width="110" height="46" rx="8" class="io" /><text x="75" y="150" text-anchor="middle" class="t">question</text><text x="75" y="166" text-anchor="middle" class="s">(untrusted)</text>
+    <path d="M130 153 H180" class="ar" marker-end="url(#p4a)" />
+
+    <rect x="180" y="118" width="150" height="70" rx="10" class="llm" />
+    <text x="255" y="145" text-anchor="middle" class="t">decide</text>
+    <text x="255" y="162" text-anchor="middle" class="s">LLM picks one JSON action:</text>
+    <text x="255" y="176" text-anchor="middle" class="s">a tool + args, or "answer"</text>
+
+    <path d="M330 140 C 380 90, 420 90, 450 105" class="ar" marker-end="url(#p4a)" />
+    <text x="392" y="84" text-anchor="middle" class="s">tool call</text>
+    <rect x="450" y="90" width="150" height="70" rx="10" class="code" />
+    <text x="525" y="117" text-anchor="middle" class="t">act</text>
+    <text x="525" y="134" text-anchor="middle" class="s">run the tool; output is</text>
+    <text x="525" y="148" text-anchor="middle" class="s">scrubbed + delimited</text>
+    <path d="M450 150 C 410 200, 370 200, 330 172" class="ar" marker-end="url(#p4a)" />
+    <text x="392" y="214" text-anchor="middle" class="s">observation</text>
+
+    <path d="M255 188 V250 H440" class="ar" marker-end="url(#p4a)" />
+    <text x="300" y="244" class="s">"answer" or a limit hit</text>
+    <rect x="440" y="226" width="300" height="70" rx="10" class="fixed" />
+    <text x="590" y="252" text-anchor="middle" class="t">finish = the fixed 4.5 answer stage</text>
+    <text x="590" y="270" text-anchor="middle" class="s">gate (0.7526) → generate → citation check</text>
+    <text x="590" y="284" text-anchor="middle" class="s">+ prompt-leak + unsupported-token guard → answer / abstain</text>
+
+    <rect x="620" y="20" width="125" height="150" rx="8" class="pol" />
+    <text x="682" y="40" text-anchor="middle" class="t">policy (code)</text>
+    <text x="682" y="62" text-anchor="middle" class="s">allowlist per mode</text>
+    <text x="682" y="78" text-anchor="middle" class="s">(no write tool exists)</text>
+    <text x="682" y="98" text-anchor="middle" class="s">arg validation</text>
+    <text x="682" y="118" text-anchor="middle" class="s">budget: 4 calls,</text>
+    <text x="682" y="134" text-anchor="middle" class="s">12,000 tokens, 90 s</text>
+    <text x="682" y="154" text-anchor="middle" class="s">counted in graph state</text>
+    <path d="M620 110 H600" class="ar dash" />
+  </svg>
+  <figcaption>Green = code you can test without a model; orange = where the LLM decides. Every safety property sits in a green box, so it holds even when the model is fooled.</figcaption>
+</figure>
+
+<style>
+  .ag { margin: 0 0 1.5rem; background: var(--surface); border: 1px solid var(--rule); border-radius: var(--radius); padding: 0.8rem; }
+  svg { width: 100%; height: auto; display: block; font-family: var(--font-body); }
+  .t { font-size: 13px; font-weight: 600; fill: var(--ink); }
+  .s { font-size: 11px; fill: var(--ink-2); }
+  .io { fill: var(--surface-2); stroke: var(--rule-strong); }
+  .llm { fill: color-mix(in srgb, var(--s2) 14%, var(--surface)); stroke: var(--s2); stroke-width: 1.5; }
+  .code, .pol { fill: color-mix(in srgb, var(--s3) 12%, var(--surface)); stroke: var(--s3); stroke-width: 1.5; }
+  .fixed { fill: color-mix(in srgb, var(--s3) 12%, var(--surface)); stroke: var(--s3); stroke-width: 1.5; }
+  .ar { fill: none; stroke: var(--ink-2); stroke-width: 1.4; }
+  .dash { stroke-dasharray: 4 3; }
+  .tip { fill: var(--ink-2); }
+  figcaption { font-size: 0.78rem; color: var(--muted); margin-top: 0.4rem; }
+</style>

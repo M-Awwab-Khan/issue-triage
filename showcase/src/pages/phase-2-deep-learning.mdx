@@ -254,7 +254,7 @@ Dropped for time and quota: E0 frozen embeddings, E2 DeBERTa-v3-small, LoRA rank
 />
 
 <Bars
-  client:visible
+  client:load
   title="Area macro-F1 on the test period (2025→, 9,034 issues)"
   subtitle="95% intervals from resampling whole ISO weeks (1,000 resamples). Gray = Phase 1 baseline."
   domain={[0.35, 0.72]}
@@ -272,7 +272,7 @@ Dropped for time and quota: E0 frozen embeddings, E2 DeBERTa-v3-small, LoRA rank
 />
 
 <Forest
-  client:visible
+  client:load
   title="Paired differences in area macro-F1 (test period)"
   subtitle="Each row compares two systems on the same issues. The interval must clear 0 to count."
   rows={[
@@ -400,7 +400,7 @@ The type head is badly overconfident (T ≈ 4). Training ran a fixed 5 epochs an
 ### Selective answering: coverage versus precision
 
 <Lines
-  client:visible
+  client:load
   title="Answer only when scaled confidence ≥ cutoff (seed 42, test period)"
   subtitle="Solid = share of issues answered (coverage). Dashed = quality on the answered ones (area precision@1, type accuracy)."
   yDomain={[0.45, 1]}
@@ -422,7 +422,7 @@ PLAN.md's rule is "auto-label only where precision ≥ 0.9". At cutoff 0.9 the a
 ## Error analysis: where the model is wrong, and why
 
 <Heatmap
-  client:visible
+  client:load
   title="Type confusion, seed 42 (test period, 7,945 issues)"
   subtitle="Rows = true label, columns = predicted. Color = share of the row (that row's recall on the diagonal)."
   rows={["bug", "discussion", "documentation", "enhancement"]}
@@ -437,7 +437,7 @@ PLAN.md's rule is "auto-label only where precision ≥ 0.9". At cutoff 0.9 the a
 </Callout>
 
 <Bars
-  client:visible
+  client:load
   title="Area F1 per label, seed 42 (test period)"
   subtitle="Orange = F1 below 0.5. Hover for support, precision and recall."
   domain={[0, 1]}
@@ -480,7 +480,7 @@ Without `per_channel` and `reduce_range`, the int8 model's area macro-F1 fell to
 ### Latency
 
 <Bars
-  client:visible
+  client:load
   title="CPU latency per issue, p95, batch 1 (ms)"
   subtitle="AMD desktop CPU, 12 logical cores, onnxruntime, 100 real test issues. The original 100 ms target sits at the far left; every configuration misses it."
   digits={0}
