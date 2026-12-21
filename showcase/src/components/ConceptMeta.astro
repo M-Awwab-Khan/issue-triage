@@ -1,0 +1,36 @@
+---
+// The summary strip under a concept heading: where it was used, what it bought, the code.
+// Pattern for each concept:  ## Name  →  <ConceptMeta …/>  →  ### How it works / ### How we used it /
+// ### What it bought us / ### Pitfalls and interview angle
+import Verdict from "./Verdict.astro";
+import type { VerdictKind } from "../lib/types";
+import { url } from "../data/nav";
+
+interface Props {
+  oneLiner: string;                       // what it is, in one sentence
+  used: { label: string; href: string }[]; // phase pages where it appears
+  outcome: string;                        // the measured benefit (or harm), with the number
+  verdict?: VerdictKind;                  // optional stamp: adopted / dropped / met / not-met …
+  code?: string[];                        // key code paths
+}
+const { oneLiner, used, outcome, verdict, code = [] } = Astro.props;
+---
+<div class="cmeta">
+  <p class="one">{oneLiner}</p>
+  <dl>
+    <div><dt>Used in</dt><dd>{used.map((u, i) => <>{i > 0 && " · "}<a href={url(u.href)}>{u.label}</a></>)}</dd></div>
+    <div><dt>What it bought us</dt><dd>{outcome} {verdict && <Verdict v={verdict} size="sm" />}</dd></div>
+    {code.length > 0 && <div><dt>Code</dt><dd>{code.map((c) => <code>{c}</code>)}</dd></div>}
+  </dl>
+</div>
+
+<style>
+  .cmeta { background: var(--surface); border: 1px solid var(--rule); border-radius: var(--radius); padding: 0.8rem 1rem 0.7rem; margin: 0 0 1.4rem; box-shadow: var(--shadow); }
+  .one { font-family: var(--font-display); font-size: 1.08rem; line-height: 1.4; margin: 0 0 0.6rem; }
+  dl { margin: 0; display: grid; gap: 0.35rem; }
+  dl > div { display: grid; grid-template-columns: 9.5rem 1fr; gap: 0.6rem; align-items: baseline; }
+  dt { font-family: var(--font-mono); font-size: 0.66rem; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); }
+  dd { margin: 0; font-size: 0.9rem; }
+  dd code { margin-right: 0.35rem; font-size: 0.74rem; }
+  @media (max-width: 560px) { dl > div { grid-template-columns: 1fr; gap: 0.05rem; } }
+</style>

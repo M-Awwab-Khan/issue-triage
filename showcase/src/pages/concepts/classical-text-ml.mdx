@@ -1,0 +1,399 @@
+---
+layout: ../../layouts/Chapter.astro
+title: Classical text ML
+eyebrow: "Concept library · C2"
+lede: "Before any transformer, the project built the strongest cheap baselines it could: word and character TF-IDF, logistic regression, gradient boosting, keyword rules, BM25 and Postgres full-text search. They set every bar the later models had to clear, and a couple of them were never beaten."
+tldr:
+  - "<strong>TF-IDF + balanced logistic regression</strong> was the bar for Phase 2: area macro-F1 0.635 on the test period. ModernBERT beat it by +0.026 to +0.035 per seed, which is real but smaller than people expect."
+  - "<strong>Class weights</strong> bought about +0.05 macro-F1 for about 2.7 points of accuracy, the single biggest cheap win."
+  - "<strong>LightGBM lost</strong> to the linear model on sparse text (−0.027 [−0.044, −0.008])."
+  - "<strong>BM25</strong> was the duplicate baseline (MRR 0.299) and <em>won</em> docs retrieval on keyword-heavy questions (0.954), then fell to 0.113 page MRR on real bug reports."
+  - "<strong>Trivial baselines</strong> (majority, keyword rules) are in every table, so a number always has something to be compared with."
+---
+import ConceptMeta from "../../components/ConceptMeta.astro";
+import Callout from "../../components/Callout.astro";
+import CodeExcerpt from "../../components/CodeExcerpt.astro";
+import Bars from "../../components/charts/Bars.tsx";
+import Bm25Curve from "../../components/charts/c12-Bm25Curve.tsx";
+
+## Tokenisation and n-grams (word and character)
+
+<ConceptMeta
+  oneLiner="Turn text into countable units: words, pairs of words (bigrams) and short character sequences (character n-grams)."
+  used={[{ label: "Phase 1", href: "/phase-1-baselines/" }, { label: "Phase 3 duplicates", href: "/phase-3-duplicates/" }]}
+  outcome="The Phase 1 type model used 250,000 features: word 1–2-grams (100k) plus character 3–5-grams (150k)."
+  verdict="adopted"
+  code={["src/triage/features/text.py"]}
+/>
+
+### How it works
+
+A **word n-gram** is a run of n consecutive tokens. Bigrams keep useful phrases like "not working" or "crash on" that single words lose. A **character n-gram** (`char_wb`: inside word boundaries) breaks words into overlapping pieces:
+
+<div class="table-wrap">
+<table>
+<thead><tr><th>Text (toy example)</th><th>Word 1–2-grams</th><th>Character 3-grams of one word</th></tr></thead>
+<tbody>
+<tr><td><code>shader crash</code></td><td><code>shader</code>, <code>crash</code>, <code>shader crash</code></td><td><code> sh</code>, <code>sha</code>, <code>had</code>, <code>ade</code>, <code>der</code>, <code>er </code></td></tr>
+</tbody>
+</table>
+</div>
+
+Character n-grams are robust to typos, inflections and code identifiers (`get_node` and `get_nodes` share most pieces), which matters on GitHub text full of class names and error strings.
+
+### How we used it
+
+Word 1–2-grams over the title plus the first 5,000 body characters (min_df 3) and character 3–5-grams over the title plus the first 1,500 body characters (min_df 5). Vocabulary and IDF were fitted on each split's **training rows only**, so test words don't leak into the features.
+
+<CodeExcerpt file="src/triage/features/text.py" symbol="TextFeaturizer" maxLines={45} title="word + character TF-IDF, one pass over the text" />
+
+### What it bought us
+
+A strong, cheap representation that ran on the laptop CPU. One engineering lesson: the first version tokenised every document twice (fit, then transform), and featurisation took 798 s over four folds. `fit_transform` in one pass fixed that.
+
+### Pitfalls and interview angle
+
+- Fit the vocabulary on training data only. A vocabulary fitted on all data leaks the future's words.
+- **Q: “Why character n-grams for issues?”** Identifiers, version strings and misspellings. A word model treats `CharacterBody3D` as one rare token, while character pieces generalise across `CharacterBody2D`.
+
+## TF-IDF
+
+<ConceptMeta
+  oneLiner="Weight each term by how often it appears in this document (TF) times how rare it is across documents (IDF)."
+  used={[{ label: "Phase 1", href: "/phase-1-baselines/" }, { label: "Phase 3 duplicates", href: "/phase-3-duplicates/" }]}
+  outcome="Feature basis of the Phase 1 bar (area macro-F1 0.635 test); as a duplicate retriever, MRR 0.243 vs BM25 0.299 (paired −0.056 [−0.081, −0.031])."
+  verdict="adopted"
+  code={["src/triage/features/text.py", "src/triage/dedup/retrieval.py"]}
+/>
+
+### How it works
+
+$$
+\text{tfidf}(t, d) = \underbrace{\bigl(1 + \log \text{tf}(t,d)\bigr)}_{\text{sublinear TF}} \cdot \underbrace{\log\frac{1 + N}{1 + \text{df}(t)} + 1}_{\text{IDF}}
+$$
+
+then each document vector is scaled to length 1. A word in every issue ("godot", "the") gets an IDF near the minimum. A word in a handful of issues ("navmesh") gets a large one. **Sublinear TF** means a word repeated 50 times in a pasted log isn't treated as 50 times more informative.
+
+### How we used it
+
+As features for logistic regression and LightGBM (Phase 1), and directly as a retriever for duplicates (cosine of sublinear TF-IDF, IDF fitted on issues before 2024).
+
+### What it bought us
+
+The Phase 1 baselines, and the evidence for one data decision: for both sparse retrievers, removing the issue template ("clean" text) was best on validation (BM25 0.271 vs 0.180 on raw text). Template headers are shared by every issue, so they add noise to similarity.
+
+### Pitfalls and interview angle
+
+- TF-IDF has no notion of meaning: "crash" and "segfault" are unrelated dimensions. That gap is what embeddings close.
+- **Q: “TF-IDF or BM25 for search?”** BM25. Its TF saturates and it normalises length, and it beat TF-IDF on the duplicate test queries with an interval below 0 for TF-IDF.
+
+## Cosine similarity
+
+<ConceptMeta
+  oneLiner="The angle between two vectors: dot product divided by the product of their lengths. 1 = same direction, 0 = unrelated."
+  used={[{ label: "Phase 3 duplicates", href: "/phase-3-duplicates/" }, { label: "Phase 4 RAG", href: "/phase-4-rag/" }]}
+  outcome="Scoring function for TF-IDF and every embedding retriever; the top-1 cosine is also the Phase 4 abstain gate (threshold 0.7526)."
+  verdict="adopted"
+  code={["src/triage/dedup/retrieval.py", "src/triage/rag/retrieve.py"]}
+/>
+
+### How it works
+
+$$
+\cos(\mathbf{u}, \mathbf{v}) = \frac{\mathbf{u}\cdot\mathbf{v}}{\lVert\mathbf{u}\rVert\,\lVert\mathbf{v}\rVert}
+$$
+
+If vectors are normalised to length 1 once, cosine is just a dot product, so searching 64,806 issues is one matrix multiply.
+
+### How we used it
+
+TF-IDF rows are L2-normalised by scikit-learn. Embeddings are normalised after encoding. pgvector uses its cosine operator with an HNSW cosine index.
+
+### What it bought us
+
+Exact search fast enough to remove approximation as a variable in Phase 3. In Phase 4, a confidence signal: if even the best chunk's cosine is low, the docs probably don't cover the question.
+
+### Pitfalls and interview angle
+
+- Cosine values aren't comparable across models (each model has its own score range). The Phase 4 gate threshold belongs to bge-base specifically.
+- **Q: “Why normalise?”** So document length doesn't decide similarity, and so you can use a fast dot product.
+
+## Logistic regression (sigmoid, softmax, cross-entropy, L2 and C)
+
+<ConceptMeta
+  oneLiner="A linear score per class, squashed into probabilities, trained by minimising cross-entropy with an L2 penalty."
+  used={[{ label: "Phase 1", href: "/phase-1-baselines/" }]}
+  outcome="The model to beat: type macro-F1 0.360 [0.335, 0.384], area 0.635 [0.621, 0.646] on the test period; tuning C to 1 added +0.017 [+0.005, +0.029] on type."
+  verdict="adopted"
+  code={["src/triage/models/fitted.py"]}
+/>
+
+### How it works
+
+For features $\mathbf{x}$ and classes $k$, the model scores $z_k = \mathbf{w}_k\cdot\mathbf{x} + b_k$ and turns the scores into probabilities:
+
+$$
+p(k \mid \mathbf{x}) = \frac{e^{z_k}}{\sum_j e^{z_j}} \ (\text{softmax}) \qquad
+p(\text{yes}\mid\mathbf{x}) = \sigma(z) = \frac{1}{1+e^{-z}} \ (\text{sigmoid, binary})
+$$
+
+Training minimises the cross-entropy plus an L2 penalty:
+
+$$
+\mathcal{L} = -\frac{1}{N}\sum_i \log p(y_i \mid \mathbf{x}_i) \;+\; \frac{1}{2C}\lVert \mathbf{W} \rVert_2^2
+$$
+
+**C is the inverse of regularisation strength.** A small C means a strong penalty, smaller weights and a smoother model. With 250,000 sparse features and 35,031 training issues (test-period fit), regularisation is what stops the model memorising rare n-grams.
+
+<CodeExcerpt file="src/triage/models/fitted.py" symbol="TfidfLogReg.fit" title="the fit (note the one-BLAS-thread pin, below)" />
+
+### How we used it
+
+Multinomial (softmax) for the 4-class type task, lbfgs solver, C tuned over 1/3/10/30 on pooled validation with the rule "adopt only if the paired interval beats the default".
+
+### What it bought us
+
+A tough baseline. Its type score was mostly capped by label noise, not by the model. Lowering C to 1 raised macro-F1 (+0.017 [+0.005, +0.029]) and lowered accuracy (0.784 vs about 0.825): stronger regularisation shrinks the confident bug weights and lets small classes through. ModernBERT later beat its area score by only +0.026 to +0.035 per seed.
+
+### Pitfalls and interview angle
+
+- C was not tuned below 1, even though the trend was still rising. A second round on the same folds would have added optimism.
+- **Q: “Why start with logistic regression?”** It is fast, convex (same answer every run, given fixed threads), calibrated-ish, and very hard to beat on sparse text. If a transformer can't beat it clearly, the transformer isn't worth serving.
+
+## One-vs-rest for multi-label areas
+
+<ConceptMeta
+  oneLiner="Train one independent yes/no classifier per label; an issue gets every label whose probability clears a threshold."
+  used={[{ label: "Phase 1", href: "/phase-1-baselines/" }]}
+  outcome="Area LR (28 binary models) reached macro-F1 0.655 on validation and 0.635 on test, against 0.408 / 0.378 for keyword matching."
+  verdict="adopted"
+  code={["src/triage/train/area.py"]}
+/>
+
+### How it works
+
+The area task allows several labels per issue (51.2% have one area, 30.0% two). A softmax would force the areas to compete, so instead each area $a$ gets its own sigmoid model $p_a(\mathbf{x})$, and the decision rule is:
+
+$$
+\hat{Y} = \{\, a : p_a(\mathbf{x}) \ge 0.5 \,\} \cup \{\arg\max_a p_a(\mathbf{x})\}
+$$
+
+The top-scored area is always kept, so every issue gets at least one area.
+
+### How we used it
+
+Balanced class weights per area. Issues with no area label were excluded rather than treated as "no area", because a missing label is not a negative. The same decision rule carried into ModernBERT's sigmoid area head.
+
+### What it bought us
+
+A large, tight margin over the baselines on test: LR minus keywords +0.257 [+0.241, +0.273] macro-F1. Tuning C and the threshold over 25 trials found a flat plateau (0.63 to 0.66), and the best trial didn't beat the default (+0.003 [−0.002, +0.008]).
+
+### Pitfalls and interview angle
+
+- Independent classifiers ignore label co-occurrence. That was checked: editor and gui confusions aren't explained by co-labelling, since only 5% of editor issues also carry gui.
+- **Q: “Why not tune one threshold per area?”** Phase 2 tried it with cross-fitting. Per-area thresholds overfit rare areas and gained at most +0.010, inside the noise.
+
+## Class weights ("balanced")
+
+<ConceptMeta
+  oneLiner="Make mistakes on rare classes cost more in the loss, so the model stops ignoring them."
+  used={[{ label: "Phase 1", href: "/phase-1-baselines/" }, { label: "Phase 2", href: "/phase-2-deep-learning/" }]}
+  outcome="+0.052 [+0.036, +0.067] type macro-F1 for −0.027 accuracy (LR, 2016 start); +0.056 [+0.044, +0.070] for LightGBM."
+  verdict="adopted"
+  code={["src/triage/models/fitted.py"]}
+/>
+
+### How it works
+
+scikit-learn's `balanced` weights each class inversely to its frequency:
+
+$$
+w_c = \frac{N}{K \cdot N_c}
+$$
+
+Each example's loss term is multiplied by $w_{y_i}$. Toy example: with 900 bugs and 100 other issues in 2 classes, $w_\text{bug} = 1000/(2\cdot900)$ and $w_\text{other} = 1000/(2\cdot100)$, so one "other" example counts 9 times as much as one bug.
+
+### How we used it
+
+Compared with and without weights for every fitted baseline. In Phase 2 a gentler version for the area head, $\mathrm{clip}\bigl(((N - n_a)/n_a)^{0.5}, 1, 20\bigr)$ as a BCE positive weight, was a tie on ModernBERT and was not kept.
+
+### What it bought us
+
+The biggest cheap gain in Phase 1, paid for openly in accuracy. Every comparison reports both numbers.
+
+<Bars client:load title="Type task, pooled validation: what class weights did" subtitle="Macro-F1 with 95% week-bootstrap intervals; 2016 training start for the LR, 2019 for LightGBM." digits={3}
+  legend={[{ label: "unweighted", color: "base" }, { label: "balanced", color: "s1" }]}
+  rows={[
+    { group: "Logistic regression", label: "unweighted", value: 0.312, lo: 0.297, hi: 0.329, color: "base" },
+    { group: "Logistic regression", label: "balanced", value: 0.361, lo: 0.345, hi: 0.376, color: "s1" },
+    { group: "LightGBM", label: "unweighted", value: 0.274, lo: 0.259, hi: 0.288, color: "base" },
+    { group: "LightGBM", label: "balanced", value: 0.330, lo: 0.315, hi: 0.348, color: "s1" },
+  ]} />
+
+### Pitfalls and interview angle
+
+- Weights shift probabilities upward for rare classes, so calibration changes and must be re-checked.
+- **Q: “Class weights or resampling?”** Weights use every example with no duplicates and no thrown-away data. Resampling changes the effective dataset and needs more care with time splits.
+
+## Gradient boosting (LightGBM)
+
+<ConceptMeta
+  oneLiner="An ensemble of small decision trees, each fitted to the mistakes (gradients) of the ensemble so far."
+  used={[{ label: "Phase 1", href: "/phase-1-baselines/" }]}
+  outcome="Balanced LightGBM 0.330 vs balanced LR on the same folds: −0.027 [−0.044, −0.008]. Not adopted."
+  verdict="dropped"
+  code={["src/triage/models/fitted.py"]}
+/>
+
+### How it works
+
+Start with a constant prediction. At each round, fit a tree to the negative gradient of the loss (for squared error, the residuals) and add it with a small learning rate:
+
+$$
+F_m(\mathbf{x}) = F_{m-1}(\mathbf{x}) + \eta\, h_m(\mathbf{x}), \qquad h_m \approx -\nabla_{F}\, \mathcal{L}\bigl(y, F_{m-1}(\mathbf{x})\bigr)
+$$
+
+LightGBM grows trees leaf-wise using histograms, so it is fast on large tables. Trees capture interactions and thresholds that a linear model can't.
+
+### How we used it
+
+150 trees, learning rate 0.2, 31 leaves and 20% of columns per tree, all time-boxed and **not tuned**. Inputs were a smaller word TF-IDF (20,000 features) plus 16 creation-time features (lengths, code blocks, URLs, issue-form flag, author association). Trees on 250,000 sparse columns are slow and overfit.
+
+### What it bought us
+
+A negative result worth knowing: on high-dimensional sparse text, a regularised linear model beat untuned boosting. Unweighted LightGBM was no better than the keyword rules (−0.006 [−0.024, +0.010]).
+
+### Pitfalls and interview angle
+
+- The settings were untuned, so this says little about tuned boosting. The record says so.
+- LightGBM determinism across thread counts was not checked.
+- **Q: “When would you use boosting here?”** On dense, tabular signals (metadata, counts, embeddings reduced to a few hundred dimensions), not on raw sparse n-grams.
+
+## Trivial baselines: majority class and keyword rules
+
+<ConceptMeta
+  oneLiner="The dumbest possible predictors, always reported, so every model's number is read against 'no skill'."
+  used={[{ label: "Phase 1", href: "/phase-1-baselines/" }]}
+  outcome="Type (validation): majority 0.230, keywords 0.280 macro-F1. Area (test): always-editor 0.020, keywords 0.378; the LR beat keywords by +0.257."
+  verdict="kept"
+  code={["src/triage/models/baselines.py"]}
+/>
+
+### How it works
+
+**Majority** predicts the most frequent training class for everything. **Keyword rules** are hand-written, first-match-wins cue words (six rules for type, default bug), frozen before validation. Nothing is learned.
+
+<CodeExcerpt file="src/triage/models/baselines.py" symbol="KeywordRules" maxLines={40} title="first-match-wins cue rules: an honest 'what can a person do in an afternoon'" />
+
+### What it bought us
+
+- It exposed **label drift**: the body-cue enhancement rule was right about 34–45% of the time on the data it was written from and 15.6% on validation.
+- It caught a misleading metric: on the area test set, keyword rules were no better than always-editor on precision@1 (−0.003).
+- It kept the binary "bug vs non-bug" headline honest: 0.617 sounds good until you see the majority baseline at 0.461.
+
+### Pitfalls and interview angle
+
+- A baseline is only useful if it is reported beside every later number, not just once.
+- **Q: “Why bother with a keyword baseline?”** It is what a maintainer could write without ML. If the model doesn't clearly beat it, the model isn't worth its cost.
+
+## BM25
+
+<ConceptMeta
+  oneLiner="The classic search ranking: TF-IDF with a saturating term frequency (k1) and document-length normalisation (b)."
+  used={[{ label: "Phase 3 duplicates", href: "/phase-3-duplicates/" }, { label: "Phase 4 RAG", href: "/phase-4-rag/" }]}
+  outcome="Duplicate baseline MRR 0.299 (dense beat it by +0.117); docs retrieval: best on model-written questions (0.954), weakest on real bug reports (page MRR 0.113 vs bge-base 0.188)."
+  verdict="kept"
+  code={["src/triage/dedup/retrieval.py", "src/triage/rag/retrieve.py"]}
+/>
+
+### How it works
+
+For query $q$ and document $d$ of length $|d|$ (average length $\overline{|d|}$):
+
+$$
+\text{BM25}(q,d) = \sum_{t \in q} \text{IDF}(t)\cdot\frac{\text{tf}(t,d)\,(k_1+1)}{\text{tf}(t,d) + k_1\bigl(1 - b + b\,\frac{|d|}{\overline{|d|}}\bigr)}
+$$
+
+$$
+\text{IDF}(t) = \ln\Bigl(1 + \frac{N - \text{df}(t) + 0.5}{\text{df}(t) + 0.5}\Bigr)
+$$
+
+- **$k_1$ (saturation):** the first occurrences of a word matter most. The term part can never exceed $k_1 + 1$, however often the word repeats, so a pasted log can't dominate.
+- **$b$ (length normalisation):** a word in a short document is stronger evidence than the same word in a very long one. $b = 0$ turns it off, and $b = 1$ normalises fully.
+
+Move the sliders to see both effects:
+
+<Bm25Curve client:load />
+
+<CodeExcerpt file="src/triage/dedup/retrieval.py" symbol="bm25" title="BM25 as a sparse matrix (k1 = 1.2, b = 0.75), vocabulary and IDF from training issues only" />
+
+### How we used it
+
+Phase 3 used BM25 over title plus template-free body to rank all earlier issues per query. Phase 4 used it over 13,445 docs chunks, compared against dense retrieval and fused with it by RRF.
+
+### What it bought us
+
+- **Phase 3:** the bar for duplicates (MRR 0.299, recall@10 0.450). 40% of known duplicates weren't even in its top 50, which is the gap embeddings closed (MiniLM +0.117 [0.084, 0.149] MRR).
+- **Phase 4:** a lesson about test sets. On questions that share 59% of their words with the source, BM25 won (0.954, ahead of dense 0.830 and fusion 0.893). On a set with 40% overlap it dropped to 0.618, behind Azure embeddings (0.724). On real bug reports it was the worst (page MRR 0.113). The ranking flips with the question style, which is why model-written questions alone can't choose a retriever.
+
+### Pitfalls and interview angle
+
+- BM25 needs exact words. Users describe symptoms ("flickers"), while docs name features ("shadow atlas").
+- **Q: “Is BM25 obsolete?”** No. It's a strong, cheap first-stage and fusion partner, and it beat dense retrieval when the query shares the document's vocabulary. Measure on real queries before dropping it.
+
+## Postgres full-text search (tsvector, ts_rank)
+
+<ConceptMeta
+  oneLiner="Keyword search inside Postgres: documents stored as stemmed lexeme vectors (tsvector), matched by a query (tsquery), ranked by ts_rank."
+  used={[{ label: "Phase 4 RAG", href: "/phase-4-rag/" }]}
+  outcome="Held-out chunk MRR 0.797 vs offline BM25 0.954 (first set); on v2 0.478, and fusing it with pgvector (0.677) was worse than pgvector alone (0.724)."
+  verdict="dropped"
+  code={["src/triage/rag/pgstore.py"]}
+/>
+
+### How it works
+
+`to_tsvector('english', body)` lower-cases, removes stop words and stems ("crashing" → "crash"), storing lexemes and positions in a GIN index. A query becomes a `tsquery` and the `@@` operator matches. Two ranking functions: `ts_rank` (term frequency) and `ts_rank_cd` (cover density: rewards query words that appear close together). Neither uses corpus-wide IDF the way BM25 does.
+
+<CodeExcerpt file="src/triage/rag/pgstore.py" symbol="or_query" title="question words joined with OR; only letters, digits and underscores survive (no operator injection)" />
+<CodeExcerpt file="src/triage/rag/pgstore.py" symbol="fts_search" title="ranking function from a fixed allowlist, everything else bound as parameters" />
+
+### How we used it
+
+A stored English `tsvector` with a GIN index next to a pgvector column in the same table, so the system could be served from one database. `ts_rank` vs `ts_rank_cd` was chosen on development data.
+
+### What it bought us
+
+Mostly a reason not to use it. `ts_rank_cd` was about 10 times worse (0.070 vs 0.709 MRR on development) and 4 times slower. `ts_rank` stayed clearly below offline BM25, plausibly because it lacks IDF (not tested). On v2 it dragged a fusion below vector search alone. Two safety habits came out of it: user text never builds query operators, and the SQL ranking-function name comes from an allowlist.
+
+### Pitfalls and interview angle
+
+- An OR query of 10 to 20 words rarely puts terms next to each other, which is a guess at why cover density failed. The record labels it a guess, not a measurement.
+- **Q: “Why not just use Postgres for everything?”** pgvector in Postgres was as good as exact search (identical ranks). Postgres keyword ranking was not as good as BM25, so keyword search would need its own index.
+
+## Determinism: pinning BLAS threads
+
+<ConceptMeta
+  oneLiner="Multi-threaded linear algebra adds floating-point numbers in a varying order, so 'identical' fits can differ slightly; one thread makes them bit-identical."
+  used={[{ label: "Phase 1", href: "/phase-1-baselines/" }, { label: "Methodology", href: "/methodology/" }]}
+  outcome="8 of 2,920 predictions (0.3%) flipped between a default-thread and a single-thread fit (about 0.003–0.004 macro-F1); pinned to one thread at about 15% more fit time."
+  verdict="adopted"
+  code={["src/triage/models/fitted.py"]}
+/>
+
+### How it works
+
+Floating-point addition isn't associative: $(a+b)+c$ can differ from $a+(b+c)$ in the last bits. A multi-threaded BLAS splits sums across threads in whatever order the scheduler picks. The optimiser then stops at a slightly different point inside its tolerance, and a few borderline predictions flip.
+
+### How we used it
+
+`threadpool_limits(limits=1)` around the logistic-regression fit (see the `TfidfLogReg.fit` excerpt above). Refits in the same process and two single-thread fits are now bit-identical.
+
+### What it bought us
+
+The project rule "a result must be reproducible from a commit plus a data hash" now holds for the baselines on one machine. The pre-pin runs were left as logged, with the caveat recorded (0.361 logged vs 0.364 rerun).
+
+### Pitfalls and interview angle
+
+- Determinism holds for a fixed thread count on one BLAS build, not across machines.
+- **Q: “Your rerun gave a different number. Bug or noise?”** Find the cause before deciding. Here it was thread order, sized at 0.003 against a ±0.016 interval, so it was fixed and documented rather than ignored.
