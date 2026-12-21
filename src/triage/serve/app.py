@@ -138,18 +138,17 @@ def create_app(
     return app
 
 
-def default_app() -> FastAPI:
-    """The real wiring, for `uvicorn --factory triage.serve.app:default_app --host 127.0.0.1`.
-    Needs DATABASE_URL and WIRO_API_KEY in the environment (or .env) and the private 4.4 and 4.5
-    files under data/interim/rag. Heavy imports are here so that tests do not load the model."""
+def wire() -> Pipeline:
+    """The real pipeline: bge-base search over the docs index, the wiro.ai model, the 4.5 gate.
+    Needs WIRO_API_KEY (environment or .env) and the private 4.4 and 4.5 files in data/interim/rag.
+    Heavy imports are here so that tests do not load the embedding model."""
     from triage.agent import tools as tl
     from triage.threads import summarize as sm
 
     load_dotenv(".env")
     key = os.environ.get("WIRO_API_KEY", "")
-    url = os.environ.get("DATABASE_URL", "")
-    if not key or not url:
-        raise RuntimeError("WIRO_API_KEY and DATABASE_URL must be set")
+    if not key:
+        raise RuntimeError("WIRO_API_KEY must be set")
     rag = Path(os.environ.get("RAG_DIR", "data/interim/rag"))
     tau = float(json.loads((rag / "answers_tau.json").read_text())["tau"])
     chunks = [
@@ -166,4 +165,14 @@ def default_app() -> FastAPI:
         return sm.chat(key, msgs, schema, name, reasoning_effort="low", max_tokens=mt)
 
     llm_fn: Llm = llm
-    return create_app(Pipeline(llm_fn, search, tau), lambda: psycopg.connect(url))
+    return Pipeline(llm_fn, search, tau)
+
+
+def default_app() -> FastAPI:
+    """For `uvicorn --factory triage.serve.app:default_app --host 127.0.0.1`. Needs DATABASE_URL
+    as well as what `wire` needs."""
+    pipeline = wire()
+    url = os.environ.get("DATABASE_URL", "")
+    if not url:
+        raise RuntimeError("DATABASE_URL must be set")
+    return create_app(pipeline, lambda: psycopg.connect(url))
