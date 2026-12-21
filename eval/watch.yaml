@@ -1,0 +1,17 @@
+# Phase 5: a pull request that changes any of these paths must also update the tier-2 report
+# (eval/reports/tier2_latest.json), produced locally with `triage eval all`. CI cannot re-run tier 2
+# (it needs the private data and the models); it checks that the report was refreshed and that it
+# passes the gate. Patterns are fnmatch patterns on forward-slash paths ("*" also matches "/").
+paths:
+  - src/triage/nn/*
+  - src/triage/rag/*
+  - src/triage/ner/*
+  - src/triage/serve/pipeline.py
+  - src/triage/agent/policy.py
+  - src/triage/mcp_server/labels.py
+  - src/triage/prompts.py
+  - src/triage/threads/summarize.py
+  - configs/nn_data.yaml
+  - configs/areas.json
+  - configs/ner/*
+  - eval/tolerances.yaml

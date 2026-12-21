@@ -25,6 +25,7 @@ from triage.rag import answer as ans
 Llm = Callable[[list[dict[str, str]], dict[str, Any], str, int], dict[str, Any]]
 Search = Callable[[str], tuple[list[dict[str, Any]], float]]
 
+REWRITE_PROMPT_VERSION = "r1"
 REWRITE_MAX_TOKENS = 1200
 ANSWER_MAX_TOKENS = 2500
 TURN_CHARS = 500

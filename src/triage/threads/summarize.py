@@ -23,6 +23,7 @@ from triage.threads import scrub as sc
 
 URL = "https://llm.wiro.ai/v1/chat/completions"
 MODEL = "alibaba/qwen-4-35b-a3b"
+PROMPT_VERSION = "s1"  # the summary prompt below; see triage.prompts
 
 # Hidden comments that are noise for a summary; "resolved", "outdated" and "duplicate" are kept
 # because they say something about the thread.

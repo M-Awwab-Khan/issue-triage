@@ -9,3 +9,6 @@ __pycache__/
 mlruns/
 *.parquet
 .ipynb_checkpoints/
+
+# Phase 5: the CI report is rebuilt on every run; the tier-2 report is committed
+eval/reports/ci_latest.json

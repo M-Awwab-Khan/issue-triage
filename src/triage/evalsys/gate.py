@@ -1,0 +1,159 @@
+"""Phase 5.2: the metric gate (decisions.md, "Phase 5 design", rules E2, E6 and E7).
+
+`compare` checks a candidate report against the last release's metrics and the written tolerances.
+A pull request fails when a gated metric drops by more than its tolerance, a gated metric or its
+suite is missing, skipped or broken, or a new metric has no baseline. Improvements pass. Advisory
+metrics (and judged metrics whose judge has not been shown to agree with humans) are shown but never
+fail.
+"""
+
+from __future__ import annotations
+
+import fnmatch
+from dataclasses import dataclass, field
+from typing import Any
+
+from triage.evalsys.report import provenance_problems
+
+EPS = 1e-9
+# a judged metric may gate only with this much evidence that the judge agrees with people
+MIN_JUDGE_ITEMS = 30
+MIN_SPEARMAN = 0.70
+MIN_SPEARMAN_LOW = 0.40
+
+
+@dataclass
+class Row:
+    metric: str
+    release: float | None
+    candidate: float | None
+    tolerance: float | None
+    status: str  # pass, FAIL, advisory
+    note: str = ""
+
+
+@dataclass
+class GateResult:
+    rows: list[Row] = field(default_factory=list)
+    problems: list[str] = field(default_factory=list)
+
+    @property
+    def passed(self) -> bool:
+        return not self.problems and all(r.status != "FAIL" for r in self.rows)
+
+
+def flatten(report: dict[str, Any]) -> tuple[dict[str, float], dict[str, dict[str, Any]]]:
+    """({"suite.metric": value} for suites that ran, {suite: the suite entry})."""
+    metrics: dict[str, float] = {}
+    suites = report.get("suites") or {}
+    for name, s in suites.items():
+        if s.get("status") == "ok":
+            for m, v in (s.get("metrics") or {}).items():
+                metrics[f"{name}.{m}"] = float(v)
+    return metrics, suites
+
+
+def judged_can_gate(agreement: dict[str, Any] | None) -> bool:
+    """Rule E6: enough human-rated items (negative controls excluded) and a strong, stable
+    Spearman correlation between the judge and the people."""
+    if not agreement:
+        return False
+    return (
+        int(agreement.get("n_items", 0)) >= MIN_JUDGE_ITEMS
+        and float(agreement.get("spearman", -1)) >= MIN_SPEARMAN
+        and float(agreement.get("spearman_ci_low", -1)) >= MIN_SPEARMAN_LOW
+    )
+
+
+def compare(
+    candidate: dict[str, Any],
+    release: dict[str, Any],
+    tolerances: dict[str, Any],
+    require_clean: bool = False,
+) -> GateResult:
+    res = GateResult()
+    res.problems += provenance_problems(candidate, require_clean)
+    cand, suites = flatten(candidate)
+    specs: dict[str, Any] = tolerances.get("metrics") or {}
+    advisory = set(tolerances.get("advisory") or [])
+    agreement = candidate.get("agreement") or {}
+    base: dict[str, float] = release.get("metrics") or {}
+
+    def is_advisory(key: str) -> tuple[bool, str]:
+        spec = specs.get(key) or {}
+        if key in advisory:
+            return True, "advisory metric"
+        if spec.get("judged") and not judged_can_gate(agreement.get(key)):
+            return True, "judge not shown to agree with people"
+        return False, ""
+
+    for key, rel in sorted(base.items()):
+        spec = specs.get(key)
+        adv, why = is_advisory(key)
+        got = cand.get(key)
+        if spec is None and not adv:
+            res.rows.append(
+                Row(key, rel, got, None, "FAIL", "no tolerance written for this metric")
+            )
+            continue
+        tol = float(spec["tolerance"]) if spec else None
+        if got is None:
+            suite = key.split(".", 1)[0]
+            entry = suites.get(suite)
+            if entry is None:
+                note = "suite missing from the report"
+            elif entry.get("status") != "ok":
+                note = f"suite {entry.get('status')}: {entry.get('reason', '')}"
+            else:
+                note = "metric missing from the suite"
+            res.rows.append(Row(key, rel, None, tol, "advisory" if adv else "FAIL", note))
+            continue
+        higher = (spec or {}).get("direction", "higher") == "higher"
+        delta = got - rel
+        worse = -delta if higher else delta
+        if adv:
+            res.rows.append(Row(key, rel, got, tol, "advisory", why))
+        elif worse > (tol or 0.0) + EPS:
+            res.rows.append(Row(key, rel, got, tol, "FAIL", "worse than the tolerance allows"))
+        else:
+            res.rows.append(Row(key, rel, got, tol, "pass"))
+
+    for key, got in sorted(cand.items()):
+        if key in base:
+            continue
+        adv, why = is_advisory(key)
+        if adv:
+            res.rows.append(Row(key, None, got, None, "advisory", why))
+        else:
+            res.rows.append(
+                Row(key, None, got, None, "FAIL", "new metric without a baseline in release.json")
+            )
+    return res
+
+
+def report_required(changed: list[str], watch: list[str], report_path: str) -> str | None:
+    """Tier 2 rule: a change under a watched path needs a refreshed tier-2 report in the same
+    pull request. Returns the reason if it is missing, else None."""
+    paths = [c.replace("\\", "/") for c in changed]
+    hit = [c for c in paths if any(fnmatch.fnmatch(c, w) for w in watch)]
+    if hit and report_path not in paths:
+        return f"{hit[0]} changed (and {len(hit) - 1} more) but {report_path} was not updated"
+    return None
+
+
+def table(res: GateResult) -> str:
+    """The result as a Markdown table (for the CI job summary)."""
+
+    def f(x: float | None) -> str:
+        return "-" if x is None else f"{x:.4f}"
+
+    head = "| metric | release | candidate | tolerance | status | note |"
+    lines = [head, "|---|---|---|---|---|---|"]
+    for r in res.rows:
+        cells = [r.metric, f(r.release), f(r.candidate), f(r.tolerance), r.status, r.note]
+        lines.append("| " + " | ".join(cells) + " |")
+    for p in res.problems:
+        lines.append(f"| PROBLEM | | | | FAIL | {p} |")
+    lines.append("")
+    lines.append("**Gate: " + ("PASSED" if res.passed else "FAILED") + "**")
+    return "\n".join(lines)

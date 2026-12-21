@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from triage.train import area, baseline, flags
+from triage.evalsys import cli as eval_cli
 
 
 def force_utf8() -> None:
@@ -86,7 +86,11 @@ def main(argv: list[str] | None = None) -> int:
         metavar="REASON",
         help="record a run whose tree was dirty anyway; the reason is stored as a tag",
     )
+    eval_cli.add_parser(sub)
     args = parser.parse_args(argv)
+
+    if args.command == "eval":
+        return eval_cli.run(args)
 
     if args.command == "replay":
         from triage.nn.record import RecordError
@@ -107,6 +111,12 @@ def main(argv: list[str] | None = None) -> int:
                     break
         print("  ".join(parts))
         return 0
+
+    from triage.train import (
+        area,
+        baseline,
+        flags,
+    )  # heavy (MLflow, scikit-learn): only for training
 
     if args.command == "train" and args.model == "flags":
         results = flags.run(
