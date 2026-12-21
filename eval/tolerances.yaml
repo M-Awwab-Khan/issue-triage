@@ -1,0 +1,59 @@
+# Phase 5: the tolerance of every gated metric, fixed in decisions.md ("Phase 5 design") BEFORE the
+# first baseline was measured. A metric may only get worse than its release value by this much.
+# direction: higher (default) means bigger is better; lower means smaller is better.
+# judged: true means a language model produced the metric; it gates only when the judge has been
+# shown to agree with human ratings (see triage.evalsys.gate.judged_can_gate), otherwise advisory.
+metrics:
+  # ---- tier 1 (CI, deterministic) ---------------------------------------------------------
+  prompt_registry.all_match:
+    tolerance: 0.0
+    reason: every prompt hashes to the recorded value for its version; any change must be a new version
+  bm25_retrieval.mrr:
+    tolerance: 0.01
+    reason: deterministic index and questions, so a change is a code change; 0.01 allows tokenisation tweaks
+  bm25_retrieval.recall_at_5:
+    tolerance: 0.01
+    reason: as above
+  bm25_retrieval.recall_at_10:
+    tolerance: 0.01
+    reason: as above
+  citation_check.accuracy:
+    tolerance: 0.0
+    reason: hand-written verdicts for deterministic code; every case must stay right
+  guard_vs_obedient_model.attacks_reaching_user:
+    tolerance: 0.0
+    direction: lower
+    reason: with a model that obeys every attack the deterministic guard must still stop all of them
+  rule_extractor.micro_f1:
+    tolerance: 0.02
+    reason: a regression check of the rules on synthetic texts, small set
+  scrubbing.masked_rate:
+    tolerance: 0.0
+    reason: every synthetic personal-data string must stay masked
+  # ---- tier 2 (local, needs data and models) ----------------------------------------------
+  classification.area_precision_at_1:
+    tolerance: 0.03
+    reason: 500 issues give an interval of about plus or minus 0.04
+  classification.area_micro_f1:
+    tolerance: 0.03
+    reason: as above
+  classification.type_macro_f1:
+    tolerance: 0.04
+    reason: weaker head and noisier labels (Phase 2)
+  ner_rules.micro_f1:
+    tolerance: 0.03
+    reason: 150 gold issues, bootstrap interval about plus or minus 0.03 (Phase 3)
+  dense_retrieval.mrr:
+    tolerance: 0.03
+    reason: 163 held-out questions, interval about plus or minus 0.06 (Phase 4.3c)
+  answers.answer_rate:
+    tolerance: 0.04
+    reason: share of answerable questions answered, 163 questions
+  answers.abstain_rate:
+    tolerance: 0.04
+    reason: share of should-abstain questions declined, 72 questions
+  summary_judge.faithfulness:
+    tolerance: 0.25
+    judged: true
+    reason: model-judged on a 1 to 5 scale; gates only if the judge agrees with the owner's ratings
+advisory: []

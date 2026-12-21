@@ -1,0 +1,7 @@
+{
+ "note": "Metric values of the last release. Updated in the same pull request as any change that is meant to move a metric, so the change is visible in the diff. Suites are added in Phase 5.3 and 5.4.",
+ "released_with": "5.2",
+ "metrics": {
+  "prompt_registry.all_match": 1.0
+ }
+}
