@@ -19,7 +19,10 @@ from triage.rag import answer as ans
 READ_TOOLS = frozenset({"search_docs", "find_duplicates", "summarize_thread"})
 # Shadow mode: read-only tools only. There is no write tool in any mode in this step; a future
 # test-repo mode would be a new entry here, never a change to "shadow".
-MODES: dict[str, frozenset[str]] = {"shadow": READ_TOOLS}
+# The MCP server (4.8) adds the label and field tools; "shadow" is unchanged because the frozen 4.6
+# agent evaluation ran with it.
+MCP_TOOLS = READ_TOOLS | {"predict_labels", "extract_fields"}
+MODES: dict[str, frozenset[str]] = {"shadow": READ_TOOLS, "mcp": MCP_TOOLS}
 
 MAX_CALLS = 4
 MAX_TOKENS = 12000
