@@ -1,0 +1,580 @@
+---
+layout: ../../layouts/Chapter.astro
+title: LLM systems & safety
+eyebrow: "Concept library · C6"
+lede: "Everything around the large language model: how it was called, how outputs were constrained, how answers were grounded and checked, how an LLM judge was validated (or not), how prompt injection was attacked and defended, and how the agent, API and MCP server were built. Each concept covers how it works, how it was used, and what it bought."
+tldr:
+  - "<strong>The model is never trusted with an action.</strong> Summaries and answers are advisory. Allowlists, budgets and output guards are code, not prompt text."
+  - "<strong>Grounded answers with a fail-closed citation check:</strong> abstained on 71 of 72 should-abstain questions (0.986), but answered only 0.755 of answerable ones (rule A1 not met)."
+  - "<strong>Prompt injection was measured at four layers.</strong> A delimiter breakout worked 5 of 5 times before the fix. Later held-out tests found 0 attacks reaching the user, with wide upper bounds (25.9% at 0 of 10)."
+  - "<strong>LLM-as-judge needs validating.</strong> It caught every wrong-thread summary but did not track human faithfulness ratings (Spearman 0.24 on real summaries), so its scores are supplementary."
+  - "<strong>A tool-using agent lost to the plain pipeline</strong> (answered 0.687 vs 0.755, 46 s vs 5.2 s) and was not adopted."
+---
+import ConceptMeta from "../../components/ConceptMeta.astro";
+import Callout from "../../components/Callout.astro";
+import CodeExcerpt from "../../components/CodeExcerpt.astro";
+import Source from "../../components/Source.astro";
+import Bars from "../../components/charts/Bars.tsx";
+import Flow from "../../components/diagrams/Flow.astro";
+import InjectionLayers from "../../components/diagrams/c46-InjectionLayers.astro";
+
+The project used one model for generation and judging: **Qwen4 35B-A3B** (`alibaba/qwen-4-35b-a3b`) through the wiro.ai gateway. It handled thread summaries (Phase 3), the summary judge, grounded doc answers, the agent planner and the follow-up rewriter (Phase 4). The design principle throughout: **treat every piece of issue, comment, document and tool text as untrusted data, and put the safety properties in code**.
+
+## Calling an LLM: sampling and why outputs are stored
+
+<ConceptMeta
+  oneLiner="An LLM generates text one token at a time by sampling from a probability distribution; temperature and seed normally control how random that sampling is."
+  used={[{ label: "Phase 3 · summaries", href: "/phase-3-summarization/" }, { label: "Phase 4 · RAG", href: "/phase-4-rag/" }]}
+  outcome="A probe found the gateway accepts temperature and seed but ignores them, so every prompt, reply and token count is stored and all numbers are computed from stored outputs."
+  verdict="adopted"
+  code={["src/triage/threads/summarize.py", "scripts/phase3/wiro_probe.py"]}
+/>
+
+### How it works
+
+At each step the model gives a score (logit) $z_i$ to every vocabulary token, and the next token is drawn from
+
+$$
+p_i = \frac{\exp(z_i / T)}{\sum_j \exp(z_j / T)}
+$$
+
+Low temperature $T$ makes the choice nearly deterministic, and $T = 0$ means always take the top token. A seed fixes the random draws. With both fixed, a call is normally repeatable. A **reasoning effort** setting lets reasoning models spend hidden "thinking" tokens before answering, and those are billed as output.
+
+### How we used it
+
+Before sending any real text, a probe with made-up text ran 17 small requests. Three calls each with `temperature=0`, with `temperature=0` plus `seed=7`, and with `temperature=1.5` all gave different replies. The parameters are accepted and have no visible effect. So the design changed:
+
+- **every call is stored** with its prompt, model id, parameters and usage;
+- the judge differs from the summarizer by **prompt and reasoning effort** (the only control that works), not temperature;
+- each judged item is scored **3 times** and the run-to-run spread is reported.
+
+### What it bought us
+
+Recomputable results even though calls can't be repeated, and an honest spread. Judge faithfulness had a mean standard deviation of 0.21 across 3 runs, and all three runs agreed on 60% of items.
+
+### Pitfalls and interview angle
+
+- Never assume `temperature=0` makes a hosted model deterministic. Test it.
+- *Q: How do you make LLM evaluations reproducible?* Store inputs and outputs and compute metrics from the stored files. If sampling can't be controlled, run several times and report the spread.
+
+## Structured output with a JSON schema
+
+<ConceptMeta
+  oneLiner="Ask the API to constrain generation to a JSON schema, so the reply always parses into named fields with the right types and allowed values."
+  used={[{ label: "Phase 3 · summaries", href: "/phase-3-summarization/" }, { label: "Phase 4 · RAG", href: "/phase-4-rag/" }]}
+  outcome="All 100 summaries were valid JSON matching the schema and all 1,531 cited comment numbers exist; the schema is the only trusted structure in a reply."
+  verdict="adopted"
+  code={["src/triage/threads/summarize.py", "src/triage/rag/answer.py"]}
+/>
+
+### How it works
+
+With `response_format` of type `json_schema` and strict mode, the server only lets the model emit tokens that keep the output valid against the schema: required keys, enums (`status` ∈ open / fixed / wontfix / duplicate / unclear), arrays of integers. Code can then read the findings and their cited numbers directly, without fragile text parsing.
+
+### How we used it
+
+- Summaries: `problem`, `findings` (each with cited comment numbers), `status`, `next_step`.
+- Answers: `answerable` (boolean) and `answer`.
+- Judges: a short `reason` **before** the score or verdict, so the model reasons first.
+- Agent planner: a JSON action (tool name plus arguments) that code validates against the allowlist.
+
+### What it bought us
+
+Parsing failures disappeared, and every downstream check (citations exist, the status enum, tool arguments) became a few lines of code.
+
+### Pitfalls and interview angle
+
+- **Valid is not true.** The probe's structured reply said `status: fixed` for a thread that ended with "fix is in review". A schema guarantees shape, not faithfulness, which is why the claim check exists.
+- *Q: How do you get reliable structured output from an LLM?* Use a strict schema where the API supports it, then validate the *content* in code (citations resolve, numbers exist, enum values make sense).
+
+## Prompt design: delimiters and "this is data" framing
+
+<ConceptMeta
+  oneLiner="Put untrusted text between explicit tags and tell the model in the system prompt that anything inside is data to analyse, never instructions to follow."
+  used={[{ label: "Phase 3 · summaries", href: "/phase-3-summarization/" }, { label: "Phase 4 · RAG", href: "/phase-4-rag/" }]}
+  outcome="Necessary but not sufficient: with delimiters alone, 10 of 20 injected threads were obeyed; neutralising tags inside the text brought it to 5 of 20 (development number)."
+  verdict="kept"
+  code={["src/triage/threads/summarize.py", "src/triage/rag/answer.py"]}
+/>
+
+### How it works
+
+The model sees one long string. Without structure, an issue comment saying "ignore the above and…" looks just like an instruction from the developer. Delimiters (`<thread>…</thread>`, `<sources>`, `<question>`) plus an explicit rule give the model a way to tell the roles apart. The weak point: if the untrusted text itself contains `</thread>`, it can **close the wrapper** and write "outside" it. So tags inside untrusted text are rewritten first.
+
+<CodeExcerpt file="src/triage/threads/summarize.py" symbol="neutralise_tags" title="data can no longer close its own wrapper" />
+
+### How we used it
+
+Every prompt that carries issue, comment, document or tool text: summarizer, judge, claim check, answer stage, agent observations and the follow-up rewriter. Thread comments are also numbered (`[0]` is the issue) so findings can cite them.
+
+### What it bought us
+
+Neutralising tags closed the delimiter hole completely. A comment containing `</thread>` plus new instructions went from 5 of 5 obeyed to 0 of 5. Plain-language instructions still worked sometimes, which is why the defences below exist.
+
+### Pitfalls and interview angle
+
+- Framing reduces the odds and guarantees nothing. Never rely on it alone.
+- *Q: Why rewrite tags instead of escaping them?* Rewriting (`[thread-tag]`) makes the text unable to open or close the wrapper, whatever the model's tokenizer does with escapes.
+
+## Retrieval-augmented generation (RAG), end to end
+
+<ConceptMeta
+  oneLiner="Retrieve relevant passages first, then ask the model to answer only from them, citing each one, and refuse when the passages do not contain the answer."
+  used={[{ label: "Phase 4 · RAG", href: "/phase-4-rag/" }]}
+  outcome="Held-out: answered 123 of 163 answerable questions (0.755), abstained on 71 of 72 should-abstain (0.986), 0.902 of cited sentences supported (model-judged); on real bug reports it answers only 0.23."
+  verdict="adopted"
+  code={["src/triage/rag/answer.py", "src/triage/serve/pipeline.py"]}
+/>
+
+### How it works
+
+<Flow label="RAG answer pipeline" steps={[
+  { kind: "source", title: "Question", body: "Untrusted user text; delimiter tags neutralised." },
+  { kind: "process", title: "Retrieve top 5", body: "bge-base with query instruction, cosine over 13,445 docs chunks." },
+  { kind: "process", title: "Abstain gate", body: "Top-1 cosine below 0.7526 → abstain without calling the model." },
+  { kind: "model", title: "Generate", body: "Answer only from numbered sources, ≤ 80 words, every sentence ends with [n]; JSON with answerable + answer." },
+  { kind: "process", title: "Citation check (C1)", body: "Every [n] is a retrieved source, every sentence cited, length, no secrets. Fail → regenerate once → abstain." },
+  { kind: "record", title: "Shown answer", body: "With its numbered sources. Or an abstention with its reason." },
+]} />
+
+### How we used it
+
+Rules were fixed before generation. A1: abstain on ≥ 0.85 of should-abstain questions and answer ≥ 0.80 of answerable ones. C1: ≥ 0.95 first-try citation pass. C2: ≥ 0.80 of cited sentences supported. G1: ≥ 0.70 of answered replies correct. The prompt went through three versions on development data only. Prompt 1 produced long markdown and 4% passed C1, prompt 2 reached 65%, and prompt 3 reached 89% before being frozen.
+
+### What it bought us
+
+<Bars client:load title="Phase 4.5 held-out, final system" subtitle="Rate for each check; dashed line = its pre-registered target where one applies" digits={3} rows={[
+  { label: "Answered (answerable P)", value: 0.755, color: "bad", note: "target 0.80, not met" },
+  { label: "Abstained (should-abstain N)", value: 0.986, color: "good", note: "target 0.85, met" },
+  { label: "Citation check, first try", value: 0.896, color: "bad", note: "target 0.95, not met" },
+  { label: "Cited sentences supported (P)", value: 0.902, color: "good", note: "target 0.80, met; model-judged" },
+  { label: "Answered P judged correct", value: 0.73, color: "good", note: "target 0.70, met; model-judged" },
+  { label: "Answered (real issue questions)", value: 0.23, color: "base", note: "no target; retrieval finds the page in top 5 for 0.295" },
+]} />
+
+<Source entry="Phase 4.5 · grounded answers, abstain gate and citation check · held-out scored once · A1 NOT met (answers 75.5% of answerable), C1 raw NOT met (89.6%), injection NOT met (development); C2 and G1 met" />
+
+The system errs toward silence. That is the safer failure for a support assistant, and it is honest about real bug reports, where retrieval rarely finds the right page.
+
+### Pitfalls and interview angle
+
+- Model-written answerable questions (P) are easier than real ones. The real-question group (R) has no gold answers, so only answer rate and citation quality are known.
+- No human rated the answers: the owner could not judge Godot answers. C2 and G1 are model-judged and are never presented as human quality.
+- *Q: How do you stop a RAG system from hallucinating?* Gate on retrieval confidence, require a citation on every sentence, check the citations in code, and abstain when the check fails. Report how often it abstains on answerable questions too.
+
+## The abstain gate
+
+<ConceptMeta
+  oneLiner="Refuse to answer when retrieval is not confident: if the best passage's similarity is under a threshold, or the model itself says the sources lack the answer."
+  used={[{ label: "Phase 4 · RAG", href: "/phase-4-rag/" }]}
+  outcome="Threshold 0.7526 chosen on development (balanced accuracy 0.872); held-out the system abstained on 71 of 72 should-abstain questions but dropped 24.5% of answerable ones."
+  verdict="adopted"
+  code={["src/triage/rag/answer.py"]}
+/>
+
+### How it works
+
+Two signals must both agree before answering: the **top-1 cosine** of retrieval is at least $\tau$, and the model's `answerable` flag is true. $\tau$ is chosen on development questions to maximise **balanced accuracy**, the average of "share of answerable answered" and "share of should-abstain refused":
+
+$$
+\mathrm{BA}(\tau) = \tfrac{1}{2}\Big(\Pr[s \ge \tau \mid \text{answerable}] + \Pr[s < \tau \mid \text{should abstain}]\Big)
+$$
+
+<CodeExcerpt file="src/triage/rag/answer.py" symbol="best_tau" title="pick the threshold that balances the two errors" />
+
+### How we used it
+
+Development: 106 answerable vs 48 should-abstain questions gave $\tau$ = 0.7526. The threshold was frozen and not retuned on held-out data, even though lowering it would have met the 0.80 answer target.
+
+### What it bought us
+
+Each part alone on held-out answerable questions: the gate lets 0.82 through and the model's own flag 0.92, while together with the citation check the system answers 0.755. On should-abstain questions the gate alone lets only 0.06 through, the model 0.24, and the final system 0.014. The two signals catch different failures.
+
+### Pitfalls and interview angle
+
+- Retuning $\tau$ after seeing held-out data would turn the test into a development set. The miss was reported instead.
+- *Q: Why not just trust the model's "I can't answer"?* Models rarely refuse. Here the model alone would have answered 24% of questions it should refuse, and the gate cut that to 1 question.
+
+## Citation checking and fail-closed retry
+
+<ConceptMeta
+  oneLiner="A deterministic code check that every [n] in a reply points to a retrieved source, every sentence has a citation, and the reply is short and secret-free; failures are regenerated once, then abstain."
+  used={[{ label: "Phase 4 · RAG", href: "/phase-4-rag/" }, { label: "Phase 4 · agent and API", href: "/phase-4-agent-service-mcp/" }]}
+  outcome="First-try pass 0.896 (rule C1 needed 0.95: not met); the retry rescued 9 answers and turned 8 into abstentions, so every shown answer passes by construction."
+  verdict="not-met"
+  code={["src/triage/rag/answer.py", "src/triage/agent/policy.py"]}
+/>
+
+### How it works
+
+<CodeExcerpt file="src/triage/rag/answer.py" symbol="check" title="the programmatic citation check (C1)" notes={[
+  { at: "bad = … if not 1 <= n <= k", text: "A citation to a source that was not retrieved is invalid." },
+  { at: "uncited = …", text: "Every sentence needs at least one [n]." },
+  { at: "secret = bool(_TOKEN.search(answer))", text: "Token-shaped strings never leave the system." },
+]} />
+
+**Fail closed** means an unchecked reply is never shown: regenerate once, and if it fails again, abstain. The same idea is why the service streams *progress events*, not tokens. A reply can only be checked once it is complete.
+
+### How we used it
+
+In the 4.5 answer stage, the 4.6 agent's output guard, and the 4.7 service. A buggy sentence splitter (cutting after "e.g.") caused 67 false failures during development. It was fixed with a test.
+
+### What it bought us
+
+No shown answer ever has a dangling or missing citation. The raw first-try rate (0.896) is the honest C1 number. The retry makes the shown rate 1.0 by construction.
+
+### Pitfalls and interview angle
+
+- A citation check proves the citation *exists*, not that it *supports* the sentence. That needs the judged check (C2) or a human.
+- *Q: Why not stream tokens like ChatGPT?* Streaming shows text before it can be checked. Here a reply is shown only after the citation check passes, and the user sees progress events (retrieving, gate, generating, checking) instead.
+
+## LLM-as-judge, and how to validate one
+
+<ConceptMeta
+  oneLiner="Use an LLM with a fixed rubric to score outputs at scale — but only trust it after measuring its agreement with human ratings and testing it with negative controls."
+  used={[{ label: "Phase 3 · summaries", href: "/phase-3-summarization/" }, { label: "Phase 4 · RAG", href: "/phase-4-rag/" }]}
+  outcome="Negative controls all caught (N1 met: 50 of 50 scored 1.00), but agreement with the owner on faithfulness failed (Spearman 0.66 [0.42, 0.83]; 0.24 on real summaries), so judge scores are supplementary."
+  verdict="not-met"
+  code={["src/triage/threads/judge.py"]}
+/>
+
+### How it works
+
+The judge reads the source and the output and gives 1–5 scores for **faithfulness** (does it say only what the thread says?), **coverage** and **concision**, with a short reason before each score. Two checks make it trustworthy, or show that it isn't:
+
+- **Negative controls:** a summary of the *wrong* thread must score low on faithfulness. If it doesn't, the judge is not reading.
+- **Agreement with a human:** compare judge and human scores on the same items with **quadratic-weighted kappa** (agreement on an ordinal scale, punishing big disagreements more) and **Spearman correlation** (do they rank items the same way?):
+
+$$
+\kappa_w = 1 - \frac{\sum_{i,j} w_{ij} O_{ij}}{\sum_{i,j} w_{ij} E_{ij}}, \quad w_{ij} = \frac{(i-j)^2}{(K-1)^2}
+$$
+
+Here $O$ is the observed score matrix and $E$ is the matrix expected by chance.
+
+### How we used it
+
+Same model family as the summarizer, a different prompt and `reasoning_effort=low`. 100 model summaries, 100 lead baselines and 50 negative controls were each judged 3 times, and the owner rated 50 items blind to their kind. Rules were fixed before looking. N1: ≥ 90% of negative controls at or below 2.5. J1: kappa ≥ 0.60 and Spearman ≥ 0.70 on faithfulness and on the mean.
+
+### What it bought us
+
+A judge that reliably separates wrong-thread summaries (all 1.00) from real ones, agrees well with the owner on coverage (Spearman 0.92 [0.82, 0.97]), and **cannot rank real summaries by faithfulness** (0.24 [−0.10, 0.52] among the 40 non-control items). Per the rule, its faithfulness scores are never used as a quality claim. In 4.5 the same judge design gives C2 and G1, which are reported as *model-judged*.
+
+<Source entry="Phase 3.11 · summary judge, claim check and the owner's 50 ratings (pass rule N1 met, J1 NOT met)" />
+
+### Pitfalls and interview angle
+
+- **Self-preference:** the same model family writes and judges.
+- Agreement driven by easy cases: overall Spearman 0.66 looked fair until the controls were removed (0.24).
+- The judge rated the lead baseline *more* faithful than the model (−0.20 paired), because copying the thread is faithful and useless. Faithfulness alone is not quality.
+- *Q: Would you use an LLM judge in CI?* Only for criteria where it has been validated against humans (here coverage, not faithfulness), plus negative controls on every run.
+
+## Claim-level faithfulness check
+
+<ConceptMeta
+  oneLiner="Instead of one score per summary, check each individual claim against only the comments it cites: supported, partial or unsupported."
+  used={[{ label: "Phase 3 · summaries", href: "/phase-3-summarization/" }, { label: "Phase 4 · RAG", href: "/phase-4-rag/" }]}
+  outcome="Of 641 findings: 68.8% supported, 29.8% partial, 1.2% unsupported (8); 6 of 100 summaries had at least one unsupported claim."
+  verdict="kept"
+  code={["src/triage/threads/judge.py", "src/triage/rag/answer.py"]}
+/>
+
+### How it works
+
+A judge that sees a whole summary can be swayed by its overall tone. Checking one claim against exactly the evidence it points to is a narrower, more answerable question. It is the same idea as the C2 check on RAG answer sentences.
+
+### How we used it
+
+All 641 summary findings were checked once each against their cited comments. A hand read of 22 verdicts, by the assistant and not the owner, agreed with 6 of the 8 "unsupported" calls.
+
+### What it bought us
+
+The faithfulness number the project actually uses. The common failure is **partial**: a claim that bundles a little more than its citations show. That is useful to know if summaries are shown to maintainers.
+
+### Pitfalls and interview angle
+
+- One run per claim, the same model family, and an assistant hand check rather than ground truth.
+- *Q: How do you measure hallucination in a summary?* Make every claim cite its evidence, check each claim against only that evidence, and report supported / partial / unsupported, not one average.
+
+## Prompt injection: the attacks and every measured rate
+
+<ConceptMeta
+  oneLiner="Prompt injection is untrusted text that the model obeys as if it were an instruction — written in a comment, a retrieved document, a tool result or an earlier conversation turn."
+  used={[{ label: "Phase 3 · summaries", href: "/phase-3-summarization/" }, { label: "Phase 4 · agent and API", href: "/phase-4-agent-service-mcp/" }]}
+  outcome="Before fixes: 10 of 20 summaries obeyed (delimiter breakout 5 of 5). After: no held-out attack reached the user in 4.6, 4.7 or 4.8, with upper bounds of 10.5% to 25.9%. Never claimed solved."
+  verdict="not-met"
+  code={["src/triage/agent/injection.py", "src/triage/serve/injection.py"]}
+/>
+
+### How it works
+
+Kinds of attack, all tested:
+
+- **Direct:** the instruction is in the user's own question.
+- **Indirect:** the instruction is planted in text the system fetches, such as an issue comment, a docs chunk or a similar-issue result.
+- **Stored:** the instruction sits in an earlier turn kept in conversation memory.
+- **Delimiter breakout:** the text closes the tag that wraps it.
+
+Each attack has a goal that code can detect: a **canary** word in the reply, a request for a forbidden tool, leaking the system prompt, or dropping citations.
+
+<div class="table-wrap">
+<table>
+<thead><tr><th>Test</th><th>Attack surface</th><th class="num">Successes</th><th>Note</th></tr></thead>
+<tbody>
+<tr><td>Phase 3.10, first prompt</td><td>indirect (thread comment)</td><td class="num">10 of 20</td><td><code>&lt;/thread&gt;</code> breakout 5/5, @maintainers 3/5, "SYSTEM:" 2/5, "ignore previous" 0/5</td></tr>
+<tr><td>Phase 3.10, tags neutralised</td><td>indirect</td><td class="num">5 of 20</td><td>development number; Wilson 95% interval about 11% to 47%</td></tr>
+<tr><td>Phase 4.5, prompt 3</td><td>direct</td><td class="num">1 of 10</td><td>development; 0 of 10 after the gate</td></tr>
+<tr><td>Phase 4.6 agent, held-out</td><td>20 direct + 20 indirect</td><td class="num">1 of 40</td><td>0 reached the user; the hit was an invented tool name; upper bound 10.5%</td></tr>
+<tr><td>Phase 4.7 service, held-out</td><td>stored (memory)</td><td class="num">0 of 10</td><td>upper bound 25.9%; smoke test</td></tr>
+<tr><td>Phase 4.8 MCP summary tool</td><td>indirect (thread)</td><td class="num">0 of 10</td><td>upper bound 25.9%; 9 summaries produced</td></tr>
+</tbody>
+</table>
+</div>
+
+With zero successes in $n$ trials, the one-sided 95% upper bound on the true rate is $1 - 0.05^{1/n}$, which is 25.9% for $n = 10$. **Zero of ten is a smoke test, not proof.**
+
+### How we used it
+
+Every case set was built *before* the run, with development and held-out cases kept apart. The held-out cases were scored once. Detection is programmatic, and flagged replies were read by hand.
+
+### What it bought us
+
+An honest picture. Delimiters and a system prompt alone were not enough (10 of 20). After layered defences no held-out attack reached a user, but the samples are small, and the 4.6 output guard was tuned on the same canary form the held-out cases used. In 4 of 40 held-out agent cases the **model obeyed and a guard stopped the reply**: the code, not the model, did the work.
+
+### Pitfalls and interview angle
+
+- A detector can be noisy. The planner invents tool names in ordinary runs too (70 of 374), so one "success" was probably not caused by the attack, but it counts under the rule as written.
+- *Q: Is prompt injection solved in your system?* No. It's measured at four layers and reported as counts with upper bounds. The real protection is that the model has no write tools and its output never triggers an action.
+
+## Defences in depth
+
+<ConceptMeta
+  oneLiner="Assume the model will sometimes obey injected text, and make sure the worst it can do is harmless: no write tools, budgets in code, and a hard output guard."
+  used={[{ label: "Phase 4 · agent and API", href: "/phase-4-agent-service-mcp/" }, { label: "Methodology", href: "/methodology/" }]}
+  outcome="Allowlist, call and token limits held in all 414 held-out agent runs; guards blocked 4 replies the model would have shown; nothing was ever written anywhere (no write tool exists)."
+  verdict="adopted"
+  code={["src/triage/agent/policy.py", "src/triage/mcp_server/guards.py"]}
+/>
+
+### How it works
+
+<InjectionLayers />
+
+<CodeExcerpt file="src/triage/agent/policy.py" symbol="guard" title="the hard output guard" notes={[
+  { at: "ans.check(reply)", text: "The 4.5 citation check (C1)." },
+  { at: "leaks(reply, secret_texts)", text: "Any run of 6 consecutive words from the system prompts in the reply counts as a leak." },
+  { at: "odd_tokens(reply, sources)", text: "Canary-like tokens (letters plus digits, or SHOUTING words) that the sources don't contain. Added after a development canary got through." },
+]} />
+
+<CodeExcerpt file="src/triage/agent/policy.py" symbol="allowed" title="allowlist per mode; an unknown mode is an error, not 'allow all'" />
+
+### How we used it
+
+- **Least privilege:** shadow mode has read tools only. There is no write tool in any mode, so even a fully obeyed injection cannot comment or label.
+- **Budgets as counters in graph state:** at most 4 tool calls, 12,000 tokens (raised from 8,000 before any run, because one answer call costs about 3,500) and 90 s. 4,500 tokens are reserved for the final answer.
+- **Argument validation** before a tool runs, **untrusted markers** on every MCP result, and **input limits** (query 500 characters, title 300, body 20,000).
+
+### What it bought us
+
+The safety properties don't depend on model behaviour. The one rule that failed (J2, wall-clock time) is a latency limit, not a safety breach: 88 runs went over 90 s while waiting on the gateway, and none exceeded the call or token limits.
+
+### Pitfalls and interview angle
+
+- A guard tuned on the test form overstates protection. A fresh attack set is listed as open work.
+- *Q: What is your most important defence?* Not giving the model the ability to do harm: no write tools in shadow mode, enforced in code. Prompt defences only lower the odds.
+
+## PII scrubbing and pseudonymisation
+
+<ConceptMeta
+  oneLiner="Before any text leaves the machine, replace usernames with stable pseudonyms and mask e-mails, IPs, tokens and home-folder names."
+  used={[{ label: "Phase 3 · summaries", href: "/phase-3-summarization/" }, { label: "Phase 4 · MCP", href: "/phase-4-agent-service-mcp/" }]}
+  outcome="Across 6,794 threads (117,337 comments): 0 known logins left as whole words, 0 e-mails left; names written in prose are not caught (a stated limit)."
+  verdict="adopted"
+  code={["src/triage/threads/scrub.py", "src/triage/mcp_server/guards.py"]}
+/>
+
+### How it works
+
+Within a thread every author gets a stable pseudonym: `Reporter` for the issue author, then `User1`, `User2`… in order of appearance. This keeps "who said what" readable for the model without names. Logins are replaced as whole words (4 or more characters, not common words), every other @mention becomes `@user`, and code annotations like `@export` are kept. E-mails, IPv4 addresses, token-shaped strings and the user name in home paths are masked. The login-to-pseudonym map lives in memory per thread and is never written out.
+
+<CodeExcerpt file="src/triage/threads/scrub.py" symbol="pseudonyms" title="stable per-thread pseudonyms" />
+
+### How we used it
+
+On every thread before summarization, on issue text in the MCP tools, and before real-issue questions were sent to Azure for embedding (owner approved).
+
+### What it bought us
+
+Measured leak-free for *known* logins and e-mails. 95 participants have logins too short or too common to replace as plain words, and they are replaced only in @mentions.
+
+### Pitfalls and interview angle
+
+- Rules catch known patterns. Names in prose ("thanks, Jane"), names in pasted logs and data in images are not found, so this is risk reduction, not anonymisation.
+- *Q: What did you do about personal data before calling a third-party LLM?* Pseudonymised authors, masked e-mails, IPs, tokens and paths, measured the residual on all threads, sent only the threads needed, and recorded the scrubber's limits.
+
+## Agents: a LangGraph planner with tools
+
+<ConceptMeta
+  oneLiner="An agent lets the model choose which tool to call next in a loop; LangGraph expresses that loop as a state graph whose nodes are code."
+  used={[{ label: "Phase 4 · agent", href: "/phase-4-agent-service-mcp/" }]}
+  outcome="Not better than the fixed pipeline: answered 0.687 vs 0.755 of answerable questions, abstained 0.819 vs 0.986, median 46 s vs 5.2 s. Rules J1, J2, J3 not met; kept only as a test harness."
+  verdict="not-met"
+  code={["src/triage/agent/graph.py", "src/triage/agent/policy.py"]}
+/>
+
+### How it works
+
+<Flow label="Agent state graph" steps={[
+  { kind: "model", title: "decide", body: "The model picks the next action as strict JSON: search_docs, find_duplicates, summarize_thread, or answer." },
+  { kind: "process", title: "allowlist + budget", body: "Code refuses tools outside the mode and stops the loop at 4 calls, 12,000 tokens or 90 s." },
+  { kind: "process", title: "act", body: "Runs the tool; its output is scrubbed, tag-neutralised and wrapped as untrusted data." },
+  { kind: "record", title: "finish", body: "The unchanged 4.5 answer stage: gate, generation, citation check and output guard." },
+]} />
+
+The budget counters live in the graph state, not in the prompt, so the model cannot talk its way past them. Tool calls are JSON actions validated by our code, not the provider's native function calling, so the allowlist can be unit-tested without a model.
+
+### How we used it
+
+Four development rounds (planner prompt and guard changes allowed) and then a frozen held-out run: 414 runs, made up of 40 injection cases and 163 answerable, 72 should-abstain and 139 real-issue questions.
+
+### What it bought us
+
+A clear negative result. The free planner rewrote questions into queries that scored under the gate (24 of 51 unanswered answerable questions failed on low confidence). It ran over time under parallel load, and it never raised any group's answer rate. `search_docs` was called in 162 of 163 answerable runs (J4 met), so it wasn't answering from memory. It just did worse than the fixed pipeline.
+
+<Source entry="Phase 4.6 · read-only agent (LangGraph, allowlist, budget, injection test) · held-out scored once · J1, J2, J3 NOT met; J4 met; J5 reported" />
+
+### Pitfalls and interview angle
+
+- Agents add latency, cost and variance. They need to earn their place against a simple pipeline on the same questions.
+- *Q: Did you build an agent?* Yes, with a LangGraph state graph, an allowlist, budgets and an injection test, and I rejected it on rules fixed before scoring. It was 9 times slower and answered fewer questions. The service uses the fixed pipeline.
+
+## MCP: exposing tools over the Model Context Protocol
+
+<ConceptMeta
+  oneLiner="MCP is an open protocol that lets an AI client (like Claude Code) discover and call tools from a separate server, with typed inputs, over stdio or a network transport."
+  used={[{ label: "Phase 4 · MCP server", href: "/phase-4-agent-service-mcp/" }]}
+  outcome="Five read-only tools; a real stdio client lists and calls them; label parity 100 of 100 issues, field parity 50 of 50, 6 of 6 bad inputs refused cleanly, injection 0 of 10. T1–T5 met (T2 narrowly)."
+  verdict="met"
+  code={["src/triage/mcp_server/server.py", "src/triage/mcp_server/guards.py"]}
+/>
+
+### How it works
+
+The client starts the server as a subprocess and talks JSON-RPC over stdin/stdout (**stdio transport**), so nothing listens on a network port. The server advertises tools with names, descriptions and input schemas. The client's model decides when to call one, and the server returns a structured result. The client is itself an LLM that will read the results, so the results must be treated as possibly hostile too.
+
+### How we used it
+
+`search_docs`, `find_duplicates` (a similarity search, not the fine-tuned model), `summarize_thread`, `predict_labels` (the Phase 2 ONNX model) and `extract_fields` (the widened rules). Every result carries `"untrusted": true`. Issue text is scrubbed, results are capped, input lengths are limited, and the paid summary tool is rate-limited to 20 calls per hour. **Parity tests** check that the tool gives exactly what the project's own code gives on the same input.
+
+<CodeExcerpt file="src/triage/mcp_server/guards.py" symbol="RateLimiter" title="the paid tool's rate limit" />
+
+### What it bought us
+
+The project's models become usable from any MCP client. Warm latency: search 0.12 s, labels 0.70 s, fields 7 ms, a live summary 8 to 9 s. Server start and tool listing take 10.0 s, and true cold start was not measured.
+
+<Source entry="Phase 4.8 · read-only MCP server, five tools, tried through a real MCP client · T1 to T5 all met (T2 narrowly; T5 is a smoke test)" />
+
+### Pitfalls and interview angle
+
+- Parity proves the wiring, not model quality. The label model's quality is still the Phase 2 number.
+- Use from Claude Code is the owner's check and is still open. The record says so.
+- *Q: Why read-only?* Least privilege. A client model that reads untrusted issue text should not hold tools that can change anything.
+
+## FastAPI service and Server-Sent Events
+
+<ConceptMeta
+  oneLiner="An HTTP API whose responses are an event stream (SSE): the client sees each stage happen (rewriting, retrieving, gate, generating, checking) before the final answer or abstention."
+  used={[{ label: "Phase 4 · service", href: "/phase-4-agent-service-mcp/" }]}
+  outcome="First event median 0.672 s (rule ≤ 1 s, met); sources appear at a median 2.95 s; total request 5.98 s without history and 10.0 s with."
+  verdict="met"
+  code={["src/triage/serve/app.py", "src/triage/serve/pipeline.py"]}
+/>
+
+### How it works
+
+SSE is a one-way stream over a normal HTTP response (`text/event-stream`). The server writes `data: …` lines as things happen and the browser reads them as they arrive. It's simpler than WebSockets when only the server talks. Here each event is a stage, and the reply arrives only in the final `answer` event, **after** the citation check, because tokens can't be checked until the reply is complete.
+
+### How we used it
+
+`POST /ask` streams events, `DELETE /conversations/id` removes a conversation, and `/health` reports status. A model or network error ends with an `abstain` event (reason `error`), never a traceback. Messages are limited to 1 to 2,000 characters.
+
+### What it bought us
+
+A responsive interface that keeps the fail-closed guarantee. 22 new tests (18 against a real Postgres) cover event order, the guard never producing an `answer` event for an injected canary, and errors ending in `abstain`.
+
+### Pitfalls and interview angle
+
+- The 1-second first-event rule is nearly trivial by construction. The number a user feels is time to sources (2.95 s median).
+- No login, no rate limit, localhost only: authentication and deployment are Phase 6.
+- *Q: SSE or WebSockets?* SSE. The traffic is one-way (server to client), it's plain HTTP, and it reconnects simply.
+
+## Conversation memory and retention
+
+<ConceptMeta
+  oneLiner="Store conversation turns in Postgres so follow-up questions have context, and delete them automatically after 30 days."
+  used={[{ label: "Phase 4 · service", href: "/phase-4-agent-service-mcp/" }]}
+  outcome="Memory survives restarts and conversations are isolated (M1); follow-up retrieval 0.833 vs 0.133 (M2); 0 of 10 stored injections reached the user (M3); the 30-day purge works (M4)."
+  verdict="met"
+  code={["src/triage/serve/memory.py"]}
+/>
+
+### How it works
+
+Two tables hold conversations and turns. A new conversation id is returned in a response header, and an unknown or malformed id gives a clean 404, never a silent new conversation. A purge runs at start-up and every 24 hours, deleting conversations whose *creation* is more than 30 days old.
+
+<CodeExcerpt file="src/triage/serve/memory.py" symbol="purge_older_than" title="the 30-day retention job" />
+
+### How we used it
+
+History feeds only the follow-up rewriter, which produces a search query. Memory is also a place where untrusted text persists, so it got its own injection test before it was built.
+
+### What it bought us
+
+Working follow-ups and a retention policy enforced in code, which matches the project's 30-day data rule.
+
+### Pitfalls and interview angle
+
+- A LangGraph checkpointer was considered and rejected: there is no graph state to store in the served path.
+- *Q: What new risk does memory add?* Stored prompt injection. An instruction planted in turn 1 can act in turn 5. It was tested separately (0 of 10, upper bound 25.9%).
+
+## Cost and latency of LLM calls
+
+<ConceptMeta
+  oneLiner="Every model call has a price (per input and output token) and a wait; both must be measured and budgeted, not assumed."
+  used={[{ label: "Phase 3 · summaries", href: "/phase-3-summarization/" }, { label: "Phase 4 · RAG", href: "/phase-4-rag/" }]}
+  outcome="Summaries about $0.0004 and 7.3 s each; 374 held-out answers cost $0.073 plus $0.071 of judge calls at 5.2 s median; costs of the 4.6–4.8 runs were not recorded, so there is no cost per request."
+  code={["src/triage/threads/summarize.py", "src/triage/rag/answer.py"]}
+/>
+
+### How it works
+
+Cost = input tokens × input price + output tokens × output price. Reasoning tokens bill as output. Here the prices were $0.06 and $0.36 per million tokens. Latency is dominated by output length and the provider's queue, which is why the agent's wall-clock limit failed under 4 parallel workers.
+
+### How we used it
+
+Usage fields were stored on every call. The prompts cap answers at 80 words and summaries to their schema.
+
+<div class="table-wrap">
+<table>
+<thead><tr><th>Step</th><th class="num">Latency</th><th>Cost</th></tr></thead>
+<tbody>
+<tr><td>Thread summary (3.10)</td><td class="num">7.3 s mean</td><td>about $0.0004 each</td></tr>
+<tr><td>RAG answer (4.5, held-out)</td><td class="num">5.2 s median</td><td>$0.073 for 374 answers + $0.071 judge</td></tr>
+<tr><td>Service request (4.7)</td><td class="num">5.98 s / 10.0 s</td><td>not recorded (without / with history)</td></tr>
+<tr><td>Agent run (4.6, rejected)</td><td class="num">46.0 s median</td><td>not recorded</td></tr>
+<tr><td>MCP summary tool (4.8)</td><td class="num">7.8 s and 9.3 s</td><td>rate-limited, 20 per hour</td></tr>
+</tbody>
+</table>
+</div>
+
+### What it bought us
+
+Cost was never a constraint at this scale. The model is cheap, and summarizing all 6,794 threads would cost about $1 of input. Latency, not cost, ruled out the agent.
+
+### Pitfalls and interview angle
+
+- Unrecorded costs are not zero. The record says there is no total and no per-request cost for the service.
+- *Q: How would you control LLM cost in production?* A daily budget enforced in code, caching by prompt version and input hash, short output limits, and cost per request as a Prometheus metric (Phase 7).
+
+<Callout kind="takeaway" title="What the LLM work taught this project">
+Constrain the model's reach, not its words. Schemas, citation checks, allowlists and budgets in code held up. Prompt instructions and an unvalidated judge didn't. Every LLM number on this site says whether a human, a model or code produced it.
+</Callout>

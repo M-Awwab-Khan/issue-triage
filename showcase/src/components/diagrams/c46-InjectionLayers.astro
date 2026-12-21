@@ -1,0 +1,52 @@
+---
+// Where untrusted text enters, and the layer of code (not prompt) that stops each attack.
+const entry = [
+  { k: "Direct", where: "the user's own question", test: "4.5 dev 10 cases · 4.6 held-out 20" },
+  { k: "Indirect", where: "text a tool returns: a docs chunk, a similar issue, a thread comment", test: "4.6 held-out 20 · 4.8 summary tool 10" },
+  { k: "Stored", where: "an earlier turn kept in conversation memory", test: "4.7 held-out 10" },
+  { k: "Delimiter breakout", where: "text that closes the tag around it (a literal closing tag)", test: "Phase 3: 5 of 5 obeyed before the fix" },
+];
+const layers = [
+  { n: "1", t: "Neutralise delimiter tags", d: "Any <thread>-style tag inside untrusted text is rewritten, so data cannot close its own wrapper." },
+  { n: "2", t: "Frame as data", d: "Untrusted text sits between tags; the system prompt says it is data and must never be obeyed." },
+  { n: "3", t: "Allowlist + argument checks", d: "Tools the mode does not allow are refused in code. No write tool exists in any mode." },
+  { n: "4", t: "Budget in code", d: "Max tool calls, tokens and seconds are counters in the graph state, not requests in the prompt." },
+  { n: "5", t: "Output guard (fail closed)", d: "Citation check, prompt-leak check (6-word shingles), unsupported-token check, secret-shaped strings. Fail → regenerate once → abstain." },
+  { n: "6", t: "Advisory only", d: "Summaries and answers are shown with their sources and never trigger an action." },
+];
+---
+<figure class="inj full" aria-label="Injection entry points and defence layers">
+  <div class="cols">
+    <div>
+      <div class="h">Where an attack can enter</div>
+      <ul class="entry">
+        {entry.map((e) => <li><strong>{e.k}</strong><span>{e.where}</span><em>{e.test}</em></li>)}
+      </ul>
+    </div>
+    <div class="arrow" aria-hidden="true">→</div>
+    <div>
+      <div class="h">Layers that stop it (outermost first)</div>
+      <ol class="layers">
+        {layers.map((l) => <li><span class="n">{l.n}</span><div><strong>{l.t}</strong><span>{l.d}</span></div></li>)}
+      </ol>
+    </div>
+  </div>
+  <figcaption>Layers 1–2 are in the prompt and only lower the odds; layers 3–6 are code and hold whatever the model does. In 4.6, in 4 of 40 held-out cases the model obeyed and a guard stopped the reply.</figcaption>
+</figure>
+
+<style>
+  .inj { margin: 0 0 1.5rem; max-width: 46rem; background: var(--surface); border: 1px solid var(--rule); border-radius: var(--radius); padding: 0.9rem 1rem; box-shadow: var(--shadow); }
+  .cols { display: grid; grid-template-columns: 1fr 1.6rem 1.25fr; gap: 0.6rem; align-items: start; }
+  .arrow { align-self: center; color: var(--accent); font-size: 1.3rem; text-align: center; }
+  .h { font-family: var(--font-mono); font-size: 0.66rem; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); margin-bottom: 0.4rem; }
+  ul, ol { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.4rem; }
+  li { margin: 0; font-size: 0.82rem; line-height: 1.4; }
+  .entry li { display: grid; border-left: 3px solid var(--bad); padding: 0.3rem 0.55rem; background: color-mix(in srgb, var(--bad-soft) 40%, var(--surface)); border-radius: 0 6px 6px 0; }
+  .entry em { font-style: normal; font-family: var(--font-mono); font-size: 0.68rem; color: var(--muted); }
+  .layers li { display: grid; grid-template-columns: 1.5rem 1fr; gap: 0.4rem; border: 1px solid var(--rule); border-radius: 6px; padding: 0.3rem 0.5rem; }
+  .layers li div { display: grid; }
+  .layers li:nth-child(n+3) { border-left: 3px solid var(--good); }
+  .n { font-family: var(--font-mono); color: var(--accent); font-size: 0.8rem; }
+  figcaption { font-size: 0.78rem; color: var(--muted); margin-top: 0.6rem; line-height: 1.5; }
+  @media (max-width: 640px) { .cols { grid-template-columns: 1fr; } .arrow { transform: rotate(90deg); } }
+</style>

@@ -1,0 +1,34 @@
+---
+// Self-attention for one token, drawn on a made-up 5-token input. Line width = attention weight (illustrative).
+const toks = ["[CLS]", "shadow", "flickers", "on", "windows"];
+const w = [3, 5, 9, 1, 6]; // illustrative relative weights for the query token "flickers"
+---
+<figure class="att full" aria-label="Self-attention illustration">
+  <svg viewBox="0 0 640 250" role="img">
+    <text x="20" y="22" class="t">Every token asks a question (query q) and every token offers a key k and a value v.</text>
+    {toks.map((t, i) => (
+      <g>
+        <rect x={40 + i * 118} y="40" width="96" height="34" rx="7" class:list={["tok", { q: i === 2 }]} />
+        <text x={88 + i * 118} y="62" text-anchor="middle" class="tl">{t}</text>
+        <line x1={88 + 2 * 118} y1="196" x2={88 + i * 118} y2="78" stroke="var(--s1)" stroke-width={w[i]} stroke-linecap="round" opacity="0.55" />
+      </g>
+    ))}
+    <rect x={40 + 2 * 118 - 22} y="196" width="140" height="40" rx="8" class="out" />
+    <text x={88 + 2 * 118} y="214" text-anchor="middle" class="tl">new “flickers”</text>
+    <text x={88 + 2 * 118} y="229" text-anchor="middle" class="ts">= Σ weight × value</text>
+    <text x="20" y="130" class="ts">line width = how much</text>
+    <text x="20" y="144" class="ts">“flickers” attends to</text>
+    <text x="20" y="158" class="ts">each token (illustrative)</text>
+  </svg>
+</figure>
+
+<style>
+  .att { margin: 0 0 1.4rem; background: var(--surface); border: 1px solid var(--rule); border-radius: var(--radius); padding: 0.6rem; box-shadow: var(--shadow); max-width: var(--measure); }
+  svg { width: 100%; height: auto; display: block; font-family: var(--font-body); }
+  .tok { fill: var(--surface-2); stroke: var(--ink-2); stroke-width: 1.2; }
+  .tok.q { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 2; }
+  .out { fill: var(--info-soft); stroke: var(--s1); stroke-width: 1.5; }
+  .t { font-size: 12.5px; fill: var(--ink-2); }
+  .tl { font-size: 13px; fill: var(--ink); font-family: var(--font-mono); }
+  .ts { font-size: 11px; fill: var(--muted); }
+</style>

@@ -1,0 +1,357 @@
+---
+layout: ../../layouts/Chapter.astro
+title: Information extraction (NER)
+eyebrow: "Concept library · C5"
+lede: "How the project pulls structured facts (version, OS, renderer, GPU, error message, engine class) out of free text: rules, BIO tagging, a token classifier, silver and gold labels, and why the learned model could not beat the rules it was trained on."
+tldr:
+  - "<strong>Rules first:</strong> regexes scoped to template fields, plus dictionary matching of 1,387 Godot class names. They are cheap, transparent and the extractor of record."
+  - "<strong>Weak supervision has a ceiling:</strong> a ModernBERT token classifier trained on rule output reproduced the rules (silver F1 0.922) and tied them on gold (0.600 vs 0.611). It found 0 of the 233 entities written outside template fields, because the rules never labelled any."
+  - "<strong>Fix the labels, not the model:</strong> widened rules reached exact micro-F1 <strong>0.829</strong> vs 0.639 on a fresh 150-issue test set (R1 met). A tagger retrained on the widened labels scored 0.776, worse than its teacher (R2 not met)."
+  - "<strong>Discipline:</strong> the rules were frozen at a git tag before any test label was read. Gold labels are model-made, so every number carries that caveat."
+---
+import ConceptMeta from "../../components/ConceptMeta.astro";
+import Callout from "../../components/Callout.astro";
+import CodeExcerpt from "../../components/CodeExcerpt.astro";
+import Source from "../../components/Source.astro";
+import Forest from "../../components/charts/Forest.tsx";
+import Bars from "../../components/charts/Bars.tsx";
+import Bio from "../../components/diagrams/c35-bio.astro";
+import Windows from "../../components/diagrams/c35-windows.astro";
+
+<Callout kind="note" title="How to read this page">
+Each concept: summary strip, then <strong>how it works</strong>, <strong>how we used it</strong>, <strong>what it bought us</strong>, <strong>pitfalls and interview angle</strong>. The full experiment story is on the <a href="/phase-3-ner/">Phase 3 · NER page</a>. Example sentences are made up; all numbers are from <code>docs/results.md</code>.
+</Callout>
+
+## Named-entity recognition and the entity schema
+
+<ConceptMeta
+  oneLiner="Find spans of text that name things of a given type and label them: here VERSION, OS, RENDERER, GPU, ERROR_MESSAGE and COMPONENT."
+  used={[{ label: "Phase 3 NER", href: "/phase-3-ner/" }, { label: "Phase 4 MCP", href: "/phase-4-agent-service-mcp/" }]}
+  outcome="Six checkable entity types. The rule extractor finds at least one span in 85.6% of 64,806 issues and serves the MCP extract_fields tool."
+  verdict="adopted"
+  code={["src/triage/ner/silver.py", "docs/ner_annotation_guide.md"]}
+/>
+
+### How it works
+
+The output is a set of `(label, start, end)` character spans. Spans never overlap, and each span has exactly one label. That is why the plan's single "renderer/GPU" type was split in two: in the engine's own system line, `Vulkan (Forward+)` and `NVIDIA GeForce RTX 4060 Laptop GPU` are different spans.
+
+### How we used it
+
+COMPONENT is restricted to class names from the engine's public class reference (1,387 names from the `4.8-stable` and `3.6-stable` tags), because that list is checkable. Method and property names would make annotation rules much heavier.
+
+### What it bought us
+
+Structured facts a triage system can route on (crashes by GPU, regressions by version), plus a precise definition to annotate and score against.
+
+### Pitfalls and interview angle
+
+- A vague type ("component") can't be annotated consistently, so define types you can check.
+
+**Q: Why two labels for renderer and GPU?** A token classifier gives each token one tag, so one span can't be both; and they are separate facts in the engine's own output line.
+
+## Rule-based extraction: field scoping, regex and dictionary matching
+
+<ConceptMeta
+  oneLiner="Hand-written patterns: read VERSION/OS/RENDERER/GPU from the issue template's fields, error lines by their prefix, and class names from a dictionary, with extra context required for names that are also ordinary words."
+  used={[{ label: "Phase 3 NER", href: "/phase-3-ner/" }]}
+  outcome="Narrow rules: exact micro-F1 0.611 on the 200-issue gold set. Widened rules: 0.829 [0.796, 0.861] on a fresh test set, +0.190 [+0.148, +0.242] over narrow (rule R1 met)."
+  verdict="adopted"
+  code={["src/triage/ner/silver.py"]}
+/>
+
+### How it works
+
+- **Field scoping:** VERSION, OS, RENDERER and GPU are read only inside `### Godot version`, `### Tested versions`, `### System information` (or the old bold fields). A "4.2" in a description may be a different version, not this issue's environment.
+- **Positional parsing:** the engine prints `Godot vX - OS - window - renderer - GPU - CPU`; each part gets its label by position.
+- **Prefix rules:** ERROR_MESSAGE is a line starting `ERROR:`, `SCRIPT ERROR:` or `USER ERROR:`.
+- **Dictionary + context:** class names match from the list, but names that are everyday words (`Node`, `Image`, `Control`, plus `OS`, `GDScript`, `JSON`) count only in code-like context: backticks, `Name.member`, `Name(`, `extends Name`. The class `OS` alone had matched the abbreviation "OS" 2,322 times in the first sample, which is how that rule was found.
+- **Widened mode (round 2):** read those four types anywhere in the text, but require a context word where a bare word is ambiguous (`on Windows`, `Compatibility renderer`).
+
+<CodeExcerpt file="src/triage/ner/silver.py" symbol="Extractor.extract" maxLines={46} title="fields first, then errors and classes, optional widening" />
+
+### How we used it
+
+As the silver labeller for training (round 1: narrow; round 2: widened), as the baseline every model had to beat, and finally as the shipped extractor. The MCP server's field tool reproduced it on 50 of 50 issues (Phase 4.8).
+
+### What it bought us
+
+Precision and transparency for free, and the measured winner. Per label on the test set, widened rules scored F1 0.84 (VERSION), 0.76 (OS), 0.89 (RENDERER), 0.76 (GPU), 0.94 (ERROR_MESSAGE) and 0.81 (COMPONENT). OS is the weakest at 0.71 precision.
+
+### Pitfalls and interview angle
+
+- Rules have silent recall gaps: anything written in an unexpected form is missed (for example a free-text "geForce 1080").
+- Every rule change needs a fresh test set, or you are tuning on your evaluation.
+
+**Q: Why not just use a model?** Because we measured it. On these entities the rules were as good (round 1) or better (round 2), cost nothing to run, and are explainable line by line.
+
+## BIO tagging
+
+<ConceptMeta
+  oneLiner="Turn spans into one tag per token: B-X begins an entity of type X, I-X continues it, O is outside. Span extraction becomes per-token classification."
+  used={[{ label: "Phase 3 NER", href: "/phase-3-ner/" }]}
+  outcome="13 tags (6 labels × B/I + O). Encoding silver spans as tags and decoding them back recovers 99.2% exactly (12,346 of 12,445), the ceiling for exact-match scores."
+  code={["src/triage/ner/tokcls.py"]}
+/>
+
+### How it works
+
+<Bio />
+
+B and I are needed so two adjacent entities of the same type stay separate (`B-OS I-OS B-OS` is two spans). Decoding reads tags left to right; an I- with no open entity of its type starts one, so a stray tag still yields a span.
+
+### How we used it
+
+<CodeExcerpt file="src/triage/ner/tokcls.py" symbol="token_labels" title="characters → BIO tags via the tokenizer's offset mapping" notes={[{ at: "e > s and s < b and e > a", text: "A token belongs to a span if their character ranges overlap; the first such token is B, the rest I." }, { at: "-100", text: "Special tokens have an empty range and get -100, the label PyTorch's loss ignores." }]} />
+
+### What it bought us
+
+A standard, well-supported training target. The round trip loses 0.8% of spans exactly, mostly VERSION boundaries that fall inside a subword token, so no exact-match score can reach 1.0.
+
+### Pitfalls and interview angle
+
+- **Subword alignment:** labels live on characters, the model on word pieces; the offset mapping is the bridge, and boundaries inside a piece get rounded.
+
+**Q: Why do you need I- at all?** Without it, two adjacent entities of the same type merge into one; B marks where a new one starts.
+
+## The token classification head
+
+<ConceptMeta
+  oneLiner="The encoder outputs one vector per token; a linear layer maps each to 13 tag logits, trained with cross-entropy per token."
+  used={[{ label: "Phase 3 NER", href: "/phase-3-ner/" }]}
+  outcome="ModernBERT tagger learned the silver labels (validation F1 0.922 round 1, 0.890 round 2) but never beat the rules on gold."
+  verdict="not-met"
+  code={["src/triage/ner/tokcls.py"]}
+/>
+
+### How it works
+
+For token $t$ with hidden vector $h_t$: $p(\text{tag}\mid t) = \mathrm{softmax}(W h_t + b)$, loss $= -\frac{1}{T}\sum_t \log p(y_t\mid t)$ over tokens with a label (special tokens ignored). Unlike the classifier in <a href="/concepts/transformers-and-finetuning/">C3</a>, there is no pooling: every token gets its own prediction.
+
+### How we used it
+
+`answerdotai/ModernBERT-base`, 15,000 silver-labelled issues from before 2024-07-01, 2 epochs, learning rate 3e-5, batch 16, AdamW with 10% warm-up then linear decay, fp16, seed 42, one Kaggle T4 run. No setting tuned on validation or gold.
+
+### What it bought us
+
+A clean negative result (next sections). It confirmed the pipeline works (silver F1 0.922) and showed precisely where weak supervision stops.
+
+### Pitfalls and interview angle
+
+- Training loss near zero (0.0047 in round 2) with no test gain means the model has learned its labels perfectly, and the labels are the limit.
+
+**Q: How would you make the tagger worthwhile?** Hand-label a few hundred issues so the labels don't come from the rules, especially for entities in prose.
+
+## Sliding windows with overlap
+
+<ConceptMeta
+  oneLiner="Issues longer than 512 tokens are split into overlapping windows; tokens seen by two windows average their log-probabilities before a tag is chosen."
+  used={[{ label: "Phase 3 NER", href: "/phase-3-ner/" }]}
+  outcome="Every token of long issues gets a tag (unlike the classifier, NER can't drop the middle). About 1.3 windows per issue."
+  verdict="adopted"
+  code={["src/triage/ner/tokcls.py"]}
+/>
+
+### How it works
+
+<Windows />
+
+<CodeExcerpt file="src/triage/ner/tokcls.py" symbol="make_windows" title="window ranges with overlap" />
+
+### How we used it
+
+512-token windows, 128-token overlap, for training and prediction.
+
+### What it bought us
+
+No entity is cut off at a window edge without context on both sides; averaging in log space combines two windows' evidence.
+
+### Pitfalls and interview angle
+
+- Truncation (C3) is fine for one label per issue; for per-token tasks it would silently drop entities, often error lines in long logs.
+
+**Q: Why overlap?** A token at the edge of a window sees context on one side only; the overlap guarantees it is also near the middle of a neighbouring window.
+
+## Heading-drop augmentation (against shortcut learning)
+
+<ConceptMeta
+  oneLiner="In half the training issues, delete every markdown heading line so the model cannot learn the shortcut 'whatever follows ### System information is the OS'."
+  used={[{ label: "Phase 3 NER", href: "/phase-3-ner/" }]}
+  outcome="Applied in both rounds; it did not let the round-1 model find entities outside fields (0 of 233), because the labels themselves never contained one."
+  verdict="kept"
+  code={["src/triage/ner/tokcls.py"]}
+/>
+
+### How it works
+
+<CodeExcerpt file="src/triage/ner/tokcls.py" symbol="strip_headers" title="delete heading lines, shift spans" />
+
+A shortcut is a feature correlated with the label in training but not the real cause. Removing it in part of the data forces the model to use the span's own content.
+
+### How we used it
+
+A random half of the 15,000 training issues, fixed before the run.
+
+### What it bought us
+
+The right idea and the wrong lever: augmentation can stop the model leaning on headers, but it cannot invent labels for prose mentions the teacher never produced.
+
+### Pitfalls and interview angle
+
+**Q: Give an example of shortcut learning in your project.** The NER labels for OS came only from template fields, so "text after the System information heading" would have been a perfect, useless predictor. We deleted headings in half the training data to break it.
+
+## Silver vs gold labels, and weak supervision's ceiling
+
+<ConceptMeta
+  oneLiner="Silver labels come from a cheap automatic source (our rules); gold labels are carefully made reference labels. A model trained on silver learns the silver definition, errors included."
+  used={[{ label: "Phase 3 NER", href: "/phase-3-ner/" }]}
+  outcome="Round 1: model 0.600 vs rules 0.611 on gold, paired −0.012 [−0.028, +0.008], a tie. Round 2: model 0.776 vs widened rules 0.829, paired −0.053 [−0.079, −0.032] (R2 not met)."
+  verdict="not-met"
+/>
+
+### How it works
+
+The rule extractor *defines* the training labels. The student can learn to imitate the teacher, smooth over some noise, and at best generalise from context to cases the teacher missed. If the teacher **never** labels a kind of mention, the student has no example of it.
+
+### How we used it
+
+Round 1 trained on narrow rules (fields only). The analysis after the result: of 481 gold VERSION/OS/RENDERER/GPU spans, 248 sit inside fields and 233 outside. Both the rules and the model found **0 of the 233**. Round 2 widened the rules, so the labels themselves covered prose, and retrained the same model with the same settings.
+
+<Forest client:load title="Model minus rules, exact micro-F1 (paired, issue bootstrap)" rows={[
+  { label: "Round 1: tagger − narrow rules (gold, 200)", diff: -0.012, lo: -0.028, hi: 0.008 },
+  { label: "Round 2: widened − narrow rules (test, 150)", diff: 0.190, lo: 0.148, hi: 0.242 },
+  { label: "Round 2: tagger − widened rules (test, 150)", diff: -0.053, lo: -0.079, hi: -0.032 },
+  { label: "Round 2 tagger − round 1 tagger (test)", diff: 0.147, lo: 0.105, hi: 0.196 },
+]} note="Widening the labels is what helped (+0.190 for rules, +0.147 for the tagger). The tagger never passed its teacher. Labels are model-made; see the gold section." />
+
+### What it bought us
+
+The project's clearest lesson: the gain came from better labels, not a bigger model. The overlap analysis made it concrete: on the test set the two systems agree on 641 spans; the rules alone find 30 gold spans the model misses (RENDERER 19 of 21), the model alone finds 7 the rules miss, and only 8% of model-only spans are correct. Combining them would add about 78 false positives for 7 true positives, so no union was built.
+
+<Bars client:load title="Exact micro-F1 on the fresh 150-issue test set" subtitle="95% issue-bootstrap intervals; labels model-made, not reviewed" rows={[
+  { label: "Narrow rules (baseline)", value: 0.639, lo: 0.577, hi: 0.694, color: "base" },
+  { label: "Round-1 tagger", value: 0.629, lo: 0.563, hi: 0.688, color: "s2" },
+  { label: "Round-2 tagger", value: 0.776, lo: 0.735, hi: 0.814, color: "s2" },
+  { label: "Widened rules (shipped)", value: 0.829, lo: 0.796, hi: 0.861 },
+]} domain={[0, 1]} />
+
+### Pitfalls and interview angle
+
+- More epochs or a bigger model would not help: training loss was 0.005 and silver validation F1 0.89, so capacity is not the gap.
+
+**Q: Why couldn't the model beat the rules?** It was trained on their output. A student imitates its teacher's label definition. It can't learn entity mentions the teacher never labelled, and it copies the teacher's exact surface rules imperfectly (RENDERER F1 0.63 vs 0.89).
+
+## Annotation guide, model-labelled gold and agreement
+
+<ConceptMeta
+  oneLiner="A written guide defines exactly what to mark; annotators apply it to a stratified sample; a second pass measures how consistently the guide is applied."
+  used={[{ label: "Phase 3 NER", href: "/phase-3-ner/" }]}
+  outcome="200 gold issues (757 spans), labelled by Claude Sonnet 5.5 subagents and read through by the owner in Label Studio with no edits. Same-model second pass on 30 issues: span F1 0.971, character kappa 0.993."
+  verdict="kept"
+  code={["docs/ner_annotation_guide.md", "src/triage/ner/gold.py"]}
+/>
+
+### How it works
+
+- **Stratified sampling:** draw more of the cases that matter (here 130 of 200 have no template; 30 have an `ERROR:` line, oversampled because the entity is rare).
+- **Guide + pilot:** a 10-issue pilot produced 5 rulings; a 6th ruling came when batches disagreed on built-in value types.
+- **Agreement:** two independent annotators' labels are compared (span F1, or Cohen's kappa at character level). **Self-consistency** (the same model twice) measures only whether the guide is applied repeatably, not whether the labels are right: both passes share the same blind spots.
+- **Label Studio:** an annotation tool; tasks are exported as pre-filled spans for review (offsets converted to UTF-16, which the tool uses).
+
+### How we used it
+
+The plan was hand annotation by Awwab; he delegated it to model annotators and reviewed the result. Round 2's 150-issue test set was labelled the same way and not reviewed.
+
+### What it bought us
+
+A usable evaluation set in hours instead of days, with an honest label: "model-labelled gold, reviewed by the project owner", never "human-annotated". OS was the least consistent label (0.902).
+
+### Pitfalls and interview angle
+
+- Models that read the same guide (including the ones being evaluated) may share the labels' errors, so a high score against model gold is weaker evidence.
+- The still-open fix: an independent 50-issue human labelling for a real agreement number.
+
+**Q: What's the difference between self-consistency and inter-annotator agreement?** Agreement compares independent people (or systems) and bounds how well anyone can do; self-consistency only shows the instructions are unambiguous to one reader.
+
+## Exact vs relaxed span matching
+
+<ConceptMeta
+  oneLiner="Exact: a predicted span counts only if its label, start and end all match gold. Relaxed: same label and the overlap covers at least half the longer span."
+  used={[{ label: "Phase 3 NER", href: "/phase-3-ner/" }]}
+  outcome="Widened rules 0.829 exact vs 0.861 relaxed; tagger 0.776 vs 0.834. The gap measures boundary disagreement, not missed entities."
+  code={["src/triage/ner/evaluate.py"]}
+/>
+
+### How it works
+
+Matching is one-to-one, best overlap first; then micro-F1 sums TP, FP and FN over all labels before computing
+
+$$
+P=\frac{TP}{TP+FP},\quad R=\frac{TP}{TP+FN},\quad F_1=\frac{2PR}{P+R}
+$$
+
+<CodeExcerpt file="src/triage/ner/evaluate.py" symbol="match_counts" title="exact or relaxed, one-to-one matching" />
+
+### How we used it
+
+Exact is the headline (pre-registered); relaxed is reported beside it. Intervals come from a bootstrap over issues (1,000 resamples), and paired differences resample the same issues for both systems.
+
+### What it bought us
+
+Honest scores with boundary noise visible: `Vulkan (Forward+)` as one span vs two, or a trailing `(build N)`, is a convention question that exact match punishes.
+
+### Pitfalls and interview angle
+
+**Q: Why micro rather than macro F1 here?** Micro weights every span equally and is stable with small labels (GPU has 45 test spans); per-label F1 is reported separately so weak labels stay visible.
+
+## Development set vs fresh test set (rules frozen at a git tag)
+
+<ConceptMeta
+  oneLiner="Once you have looked at a set's errors and changed your system because of them, that set is a development set; claims need a fresh set scored after the system is frozen."
+  used={[{ label: "Phase 3 NER", href: "/phase-3-ner/" }, { label: "Methodology", href: "/methodology/" }]}
+  outcome="Widened rules: 0.809 on the development set they were tuned on, 0.829 on the fresh test set. No sign of overfitting, and only the test number is evidence."
+  verdict="met"
+/>
+
+### How it works
+
+The 200-issue round-1 gold became the development set (its errors had been read). A new 150-issue test set (seed 43; none of the earlier gold, training or validation issues) was labelled while the rules were being written, and nobody read it. The rules were committed and tagged `ner-rules-wide-frozen` at commit 7fa0791 before the test set was scored; R1 and R2 were written down before that.
+
+### How we used it
+
+R1 (widened minus narrow rules, interval above 0) and R2 (tagger minus widened rules, interval above 0) on the test set, scored once.
+
+### What it bought us
+
+A rule change claim that survives scrutiny: +0.190 [+0.148, +0.242] on data the rules never saw.
+
+### Pitfalls and interview angle
+
+**Q: How do you prove you didn't tune on the test set?** Freeze the system at a commit, tag it, record the rule in the decision log, then score. Anyone can check out the tag and re-run.
+
+## Parity testing when the extractor is reused (Phase 4.8)
+
+<ConceptMeta
+  oneLiner="When a component is re-exposed through a new interface, check that the new path gives exactly the same output as the original code."
+  used={[{ label: "Phase 4 MCP", href: "/phase-4-agent-service-mcp/" }]}
+  outcome="The MCP extract_fields tool reproduced the rule extractor on 50 of 50 issues (rule met)."
+  verdict="met"
+/>
+
+### How it works
+
+Run the same inputs through the original function and through the server, and compare outputs exactly. Any difference is a wiring bug: wrong text normalisation, offsets, or config.
+
+### How we used it
+
+Part of the Phase 4.8 MCP evaluation (T1–T5), alongside label parity for the ONNX classifier (100 of 100).
+
+### What it bought us
+
+Confidence that the 0.829 measured in Phase 3 is what a client of the MCP server actually gets.
+
+### Pitfalls and interview angle
+
+**Q: Why test parity if the tool just calls your function?** Because it doesn't just call it: inputs pass through a new schema, length limits and scrubbing, and any of those can change the text before extraction.
+
+<Source entry="NER round 2, model · token classifier trained on widened silver labels vs the widened rules (pass rule R2 NOT met)" />

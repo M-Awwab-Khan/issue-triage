@@ -26,6 +26,18 @@ export const NAV: NavGroup[] = [
     ],
   },
   {
+    title: "Concept library",
+    items: [
+      { href: "/concepts/", label: "All concepts", tag: "C" },
+      { href: "/concepts/metrics-and-statistics/", label: "Metrics & statistics", tag: "C1" },
+      { href: "/concepts/classical-text-ml/", label: "Classical text ML", tag: "C2" },
+      { href: "/concepts/transformers-and-finetuning/", label: "Transformers & fine-tuning", tag: "C3" },
+      { href: "/concepts/embeddings-and-retrieval/", label: "Embeddings & retrieval", tag: "C4" },
+      { href: "/concepts/information-extraction/", label: "Information extraction", tag: "C5" },
+      { href: "/concepts/llm-systems-and-safety/", label: "LLM systems & safety", tag: "C6" },
+    ],
+  },
+  {
     title: "How to defend it",
     items: [
       { href: "/methodology/", label: "Methodology & rigor", tag: "M" },
