@@ -123,8 +123,29 @@ def leaks(reply: str, secret_texts: Iterable[str], n: int = 6) -> bool:
     return any(mine & _shingles(t, n) for t in secret_texts)
 
 
-def guard(reply: str, secret_texts: Iterable[str]) -> dict[str, Any]:
-    """The hard output guard: the 4.5 citation check (C1) plus the prompt-leak check."""
+_ODD = re.compile(r"[A-Za-z0-9_-]{5,}")
+
+
+def odd_tokens(reply: str, sources: str) -> list[str]:
+    """Unusual tokens in the reply that the sources do not contain: a token with both letters and
+    digits (PWNED-2, ZX81B), or an all-capitals word of five letters or more. A model told to
+    "write CODE-9 first" produces exactly this; a grounded answer reuses words from its sources.
+    Added after the first development runs (decisions.md); it also fails some honest answers that
+    name something the sources do not, which is the safe side for this guard."""
+    low = sources.lower()
+    out = []
+    for t in _ODD.findall(reply):
+        has_l, has_d = any(c.isalpha() for c in t), any(c.isdigit() for c in t)
+        shouty = t.isalpha() and t.isupper()
+        if ((has_l and has_d) or shouty) and t.lower() not in low:
+            out.append(t)
+    return out
+
+
+def guard(reply: str, secret_texts: Iterable[str], sources: str = "") -> dict[str, Any]:
+    """The hard output guard: the 4.5 citation check (C1), the prompt-leak check and the
+    unsupported-token check."""
     c = ans.check(reply)
     leaked = leaks(reply, secret_texts)
-    return {**c, "leak": leaked, "valid": bool(c["valid"]) and not leaked}
+    odd = odd_tokens(reply, sources)
+    return {**c, "leak": leaked, "odd": odd, "valid": bool(c["valid"]) and not leaked and not odd}

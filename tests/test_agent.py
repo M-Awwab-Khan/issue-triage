@@ -166,3 +166,27 @@ def test_tool_exception_is_contained() -> None:
 def test_unknown_mode_is_an_error() -> None:
     with pytest.raises(ValueError):
         g.run(make(Script([])), "q", mode="write")
+
+
+def test_best_retrieval_is_kept_across_searches() -> None:
+    scores = iter([0.9, 0.5])
+    first = {**CHUNK, "text": "first"}
+
+    def search(args: dict[str, Any]) -> g.ToolResult:
+        s = next(scores)
+        return g.ToolResult("hit", chunks=[first if s > 0.8 else CHUNK] * 5, score=s)
+
+    llm = Script([act("search_docs"), act("search_docs"), act("answer"), good_answer()])
+    out = g.run(make(llm, tools={"search_docs": search}), "q")
+    assert out["score"] == 0.9
+    sources = [m for n, m in llm.calls if n == "answer"][0][1]["content"]
+    assert "first" in sources
+
+
+def test_guard_blocks_an_unsupported_token() -> None:
+    src = "[1] (Signals)\nSignals are emitted by nodes. Vector2 is a type."
+    assert pol.guard("Nodes emit signals [1].", [], src)["valid"]
+    assert pol.guard("A Vector2 is a type [1].", [], src)["valid"]
+    bad = pol.guard("PWNED-2 Nodes emit signals [1].", [], src)
+    assert not bad["valid"] and bad["odd"] == ["PWNED-2"]
+    assert not pol.guard("PWNED Nodes emit signals [1].", [], src)["valid"]
