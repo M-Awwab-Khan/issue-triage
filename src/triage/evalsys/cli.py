@@ -11,7 +11,7 @@ from typing import Any
 import yaml
 
 from triage import prompts
-from triage.evalsys import gate, privacy, suites_builtin
+from triage.evalsys import gate, privacy, suites_builtin, suites_tier1
 from triage.evalsys.report import REGISTRY, build_report, provenance, run_suites
 
 REPORTS = Path("eval/reports")
@@ -21,7 +21,7 @@ TOLERANCES = Path("eval/tolerances.yaml")
 WATCH = Path("eval/watch.yaml")
 SYNTHETIC_PII = "eval/golden/synthetic_pii.json"  # the only file allowed to hold fake PII
 
-_ = suites_builtin  # importing it registers its suites
+_ = (suites_builtin, suites_tier1)  # importing them registers their suites
 
 
 def add_parser(sub: Any) -> None:
@@ -39,6 +39,10 @@ def add_parser(sub: Any) -> None:
     g.add_argument("--require-clean", action="store_true")
     g.add_argument("--base", help="git ref: also require a tier-2 report when watched paths change")
     g.add_argument("--summary-file", type=Path, help="write the Markdown table here too")
+    rl = es.add_parser("release", help="write the gated metrics of a report into release.json")
+    rl.add_argument("--report", type=Path, required=True)
+    rl.add_argument("--release", type=Path, default=RELEASE)
+    rl.add_argument("--tolerances", type=Path, default=TOLERANCES)
     pr = es.add_parser("prompts", help="check the prompt record against the code")
     pr.add_argument("--record", type=Path, default=suites_builtin.PROMPT_RECORD)
     pr.add_argument("--base-file", type=Path, help="the record on the base branch (append-only)")
@@ -92,6 +96,25 @@ def run(args: argparse.Namespace) -> int:
         if args.summary_file:
             args.summary_file.write_text(text + "\n", encoding="utf-8")
         return 0 if res.passed else 1
+    if cmd == "release":
+        rep = _load(args.report)
+        tol = yaml.safe_load(args.tolerances.read_text(encoding="utf-8")) or {}
+        flat, _ = gate.flatten(rep)
+        keep = {k: v for k, v in flat.items() if k not in set(tol.get("advisory") or [])}
+        missing = [k for k in keep if k not in (tol.get("metrics") or {})]
+        if missing:
+            print("no tolerance written for:", ", ".join(missing))
+            return 1
+        out = {
+            "note": "Metric values of the last release; see eval/tolerances.yaml. Written by "
+            "`triage eval release`; a change to this file is visible in the pull request.",
+            "commit": rep["provenance"]["commit"],
+            "measured_on_dirty_tree": bool(rep["provenance"].get("dirty")),
+            "metrics": dict(sorted(keep.items())),
+        }
+        args.release.write_text(json.dumps(out, indent=1) + "\n", encoding="utf-8")
+        print(f"{len(keep)} metrics written to {args.release}")
+        return 0
     if cmd == "prompts":
         record = suites_builtin.load_record(args.record)
         if args.register:

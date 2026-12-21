@@ -30,6 +30,9 @@ metrics:
   scrubbing.masked_rate:
     tolerance: 0.0
     reason: every synthetic personal-data string must stay masked
+  scrubbing.kept_rate:
+    tolerance: 0.0
+    reason: code that only looks like personal data (annotations, a version number) must not be mangled
   # ---- tier 2 (local, needs data and models) ----------------------------------------------
   classification.area_precision_at_1:
     tolerance: 0.03
@@ -56,4 +59,6 @@ metrics:
     tolerance: 0.25
     judged: true
     reason: model-judged on a 1 to 5 scale; gates only if the judge agrees with the owner's ratings
-advisory: []
+advisory:
+  - rule_extractor.precision  # shown for reading; the gated number is micro_f1
+  - rule_extractor.recall

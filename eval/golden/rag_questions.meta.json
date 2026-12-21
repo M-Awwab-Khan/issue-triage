@@ -1,0 +1,10 @@
+{
+ "n": 100,
+ "kinds": {
+  "manual": 67,
+  "class": 33
+ },
+ "docs_commit": "a272665d44635ec24da0d73835198b3273c58053",
+ "corpus_md5_lf": "f6f857f3c917ebd62a36fb9f932a1e0f",
+ "note": "regression set, not held-out; questions model-written from public docs passages"
+}
