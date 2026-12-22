@@ -66,7 +66,11 @@ def scrub(text: str, names: dict[str, str]) -> str:
 
     def mention(m: re.Match[str]) -> str:
         name = m.group(1)
-        if name.startswith(("User", "Reporter")) or ANNOTATION.fullmatch(name):
+        # a GitHub login has no underscore, but a code annotation can: "@warning_ignore" matches
+        # as "@warning", so test the whole identifier that follows the "@"
+        word = re.match(r"[A-Za-z0-9_]+", m.string[m.start(1) :])
+        whole = word.group(0) if word else name
+        if name.startswith(("User", "Reporter")) or ANNOTATION.fullmatch(whole):
             return m.group(0)
         return "@user"
 

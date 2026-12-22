@@ -321,7 +321,7 @@ Done when: CI blocks a pull request that lowers a tracked metric beyond toleranc
 Steps (small PRs; **design fixed 2026-12-21, decisions.md "Phase 5 design"**; the repository was made public that day so that branch protection is available):
 - 5.1 Design: two tiers (public and synthetic golden sets in CI, private suites run locally), a metric gate with written tolerances, versioned prompts, protection with required checks, rules E1 to E8. **Done.**
 - 5.2 Framework: report schema with provenance, suite registry, gate, `triage eval` commands, prompt registry. **Done 2026-12-21** (`src/triage/evalsys`, `src/triage/prompts.py`, `eval/`; E1, E2, E7, E8 checked by tests).
-- 5.3 Tier 1 golden sets and suites (BM25 retrieval, citation check, guard against an obedient model, rule extractor, scrubbing, prompt hashes) and the first `eval/release.json`.
+- 5.3 Tier 1 golden sets and suites (BM25 retrieval, citation check, guard against an obedient model, rule extractor, scrubbing, prompt hashes) and the first `eval/release.json`. **Done 2026-12-22:** six tier 1 suites in about 24 s; first baseline in `eval/release.json`; found and fixed a scrubber bug and measured a guard gap (11 of 40 obeyed attacks reach the user); see results.md.
 - 5.4 Tier 2 suites (classification, NER, dense retrieval, answers, live injection) and the judge agreement report.
 - 5.5 GitHub Actions workflow, branch protection (with the owner's confirmation) and the demonstration of a blocked pull request.
 

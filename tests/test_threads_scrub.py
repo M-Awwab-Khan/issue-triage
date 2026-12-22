@@ -53,3 +53,11 @@ def test_gdscript_annotations_are_not_mentions():
     out = s.scrub(text, {})
     assert "@export var" in out and "@onready var" in out and "@user" in out
     assert "someone" not in out
+
+
+def test_annotations_with_an_underscore_are_not_taken_for_a_login() -> None:
+    # "@warning_ignore" used to match as the mention "@warning" and come out as "@user_ignore"
+    text = '@warning_ignore("unused_variable") @static_unload @export_range(0, 1) @someone'
+    out = s.scrub(text, {})
+    assert "@warning_ignore" in out and "@static_unload" in out and "@export_range" in out
+    assert "@someone" not in out and "@user" in out
