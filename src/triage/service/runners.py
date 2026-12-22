@@ -20,7 +20,7 @@ import psycopg
 import redis
 from dotenv import load_dotenv
 
-from triage.service import obs, store, tracing
+from triage.service import logs, obs, store, tracing
 from triage.service.core import TriageEngine
 from triage.service.github_read import GitHubReader
 from triage.service.github_write import GitHubWriter
@@ -56,7 +56,7 @@ def make_hook() -> OnResult | None:
 
 def main(argv: list[str]) -> int:
     load_dotenv(".env")
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
+    logging.basicConfig(level=logging.INFO)
     if len(argv) != 1 or argv[0] not in ("worker", "poller"):
         print("usage: python -m triage.service.runners worker|poller", file=sys.stderr)
         return 2
@@ -68,6 +68,7 @@ def main(argv: list[str]) -> int:
     reader = GitHubReader(os.environ.get("GITHUB_TOKEN") or None, repo_tokens=own)
     if argv[0] == "poller":
         repos = [r.strip() for r in _env("WATCH_REPOS").split(",") if r.strip()]
+        logs.setup("triage-poller")
         tracing.setup("triage-poller")
         tracing.instrument_libraries()
         pm = obs.PollerMetrics(repos)
@@ -78,6 +79,7 @@ def main(argv: list[str]) -> int:
     url = _env("DATABASE_URL")
     with psycopg.connect(url) as conn:
         store.ensure_schema(conn)
+    logs.setup("triage-worker")
     tracing.setup("triage-worker")
     tracing.instrument_libraries()
     hook = make_hook()
