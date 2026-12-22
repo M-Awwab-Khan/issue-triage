@@ -1,8 +1,9 @@
-"""Phase 4.7: the FastAPI service (decisions.md, "Phase 4.7 design").
+"""The FastAPI service (decisions.md, "Phase 4.7 design" and "Phase 6 design").
 
     POST   /ask                      {message, conversation_id?}  -> text/event-stream (SSE)
+    POST   /triage                   {title, body}  -> model outputs for one issue (6.2)
     DELETE /conversations/{id}       remove a conversation and its turns
-    GET    /health
+    GET    /health  /ready  /metrics  liveness, readiness (503 when degraded), Prometheus
 
 The conversation id of a new conversation is returned in the `X-Conversation-Id` header, so the
 client has it before the first event. Single-user, localhost, no login (stated limit). Turn text is
@@ -24,11 +25,16 @@ import numpy as np
 import psycopg
 from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException, Response
-from fastapi.responses import StreamingResponse
+from fastapi.responses import JSONResponse, StreamingResponse
+from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 from pydantic import BaseModel, Field
 
 from triage.serve import memory
 from triage.serve.pipeline import Llm, Pipeline
+from triage.service import health as svc_health
+from triage.service import store as svc_store
+from triage.service.core import TriageEngine
+from triage.service.http import LimitsMiddleware, Metrics, Settings
 
 log = logging.getLogger("triage.serve")
 
@@ -41,6 +47,11 @@ class AskRequest(BaseModel):
     conversation_id: str | None = None
 
 
+class TriageRequest(BaseModel):
+    title: str = Field(min_length=1, max_length=300)
+    body: str = Field(default="", max_length=20_000)
+
+
 def sse(ev: dict[str, Any]) -> str:
     name = ev["event"]
     body = {k: v for k, v in ev.items() if k != "event"}
@@ -48,14 +59,18 @@ def sse(ev: dict[str, Any]) -> str:
 
 
 def create_app(
-    pipeline: Pipeline,
+    pipeline: Pipeline | None,
     connect: Callable[[], memory.Conn],
     purge_on_start: bool = True,
+    engine: TriageEngine | None = None,
+    settings: Settings | None = None,
+    checks: dict[str, svc_health.Check] | None = None,
 ) -> FastAPI:
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> Any:
         with connect() as c:
             memory.ensure_schema(c)
+            svc_store.ensure_schema(c)
         task = asyncio.create_task(purge_daily()) if purge_on_start else None
         yield
         if task:
@@ -63,6 +78,7 @@ def create_app(
 
     def purge_once() -> int:
         with connect() as c:
+            svc_store.purge_older_than(c)  # shadow results: 30 days
             return memory.purge_older_than(c)
 
     async def purge_daily() -> None:
@@ -75,12 +91,45 @@ def create_app(
 
     app = FastAPI(title="issue-triage", lifespan=lifespan)
 
+    metrics = Metrics()
+    app.state.metrics = metrics
+    app.add_middleware(LimitsMiddleware, settings=settings or Settings(), metrics=metrics)
+
     @app.get("/health")
-    def health() -> dict[str, str]:
-        return {"status": "ok"}
+    def health() -> dict[str, Any]:
+        status, results = svc_health.run_checks(checks or {})
+        return {"status": status, "checks": results}
+
+    @app.get("/ready")
+    def ready() -> JSONResponse:
+        status, results = svc_health.run_checks(checks or {})
+        code = 200 if status == "ok" else 503
+        return JSONResponse({"status": status, "checks": results}, status_code=code)
+
+    @app.get("/metrics")
+    def metrics_endpoint() -> Response:
+        return Response(generate_latest(metrics.registry), media_type=CONTENT_TYPE_LATEST)
+
+    @app.post("/triage")
+    def triage(req: TriageRequest) -> dict[str, Any]:
+        if engine is None:
+            raise HTTPException(status_code=503, detail="triage engine not configured")
+        try:
+            result = engine.run(req.title, req.body)
+        except Exception as e:  # never a traceback or issue text to the client
+            log.error("triage failed: %s", type(e).__name__)
+            metrics.jobs.labels("error").inc()
+            raise HTTPException(status_code=500, detail="triage failed") from None
+        metrics.jobs.labels("ok").inc()
+        log.info(
+            "triage chars=%d ms=%s", len(req.title) + len(req.body), result["timings_ms"]["total"]
+        )
+        return result
 
     @app.post("/ask")
     def ask(req: AskRequest) -> StreamingResponse:
+        if pipeline is None:
+            raise HTTPException(status_code=503, detail="answers are not configured")
         conn = connect()
         try:
             if req.conversation_id is None:
@@ -171,8 +220,22 @@ def wire() -> Pipeline:
 def default_app() -> FastAPI:
     """For `uvicorn --factory triage.serve.app:default_app --host 127.0.0.1`. Needs DATABASE_URL
     as well as what `wire` needs."""
-    pipeline = wire()
+    load_dotenv(".env")
     url = os.environ.get("DATABASE_URL", "")
     if not url:
         raise RuntimeError("DATABASE_URL must be set")
-    return create_app(pipeline, lambda: psycopg.connect(url))
+    # answers need a model key; triage does not, so a missing key only turns /ask off
+    pipeline = wire() if os.environ.get("WIRO_API_KEY") else None
+    if pipeline is None:
+        log.warning("WIRO_API_KEY is not set: /ask is disabled")
+
+    def connect() -> memory.Conn:
+        return psycopg.connect(url)
+
+    return create_app(
+        pipeline,
+        connect,
+        engine=TriageEngine.from_real(),
+        settings=Settings.from_env(),
+        checks=svc_health.default_checks(connect),
+    )

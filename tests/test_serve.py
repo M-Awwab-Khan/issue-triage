@@ -301,7 +301,7 @@ def test_http_delete(conn: memory.Conn, made: list[str]) -> None:
         cid = client.post("/ask", json={"message": "q"}).headers["x-conversation-id"]
         assert client.delete(f"/conversations/{cid}").status_code == 204
         assert client.delete(f"/conversations/{cid}").status_code == 404
-        assert client.get("/health").json() == {"status": "ok"}
+        assert client.get("/health").json() == {"status": "ok", "checks": {}}
     assert memory.exists(conn, cid) is False
 
 
