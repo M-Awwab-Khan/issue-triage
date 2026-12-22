@@ -110,7 +110,13 @@ def run(args: argparse.Namespace) -> int:
             detail = s.get("metrics") if s["status"] == "ok" else s.get("reason")
             print(f"{name:28s} {s['status']:8s} {detail}")
         print(f"report written to {out}")
-        bad = [n for n, s in report["suites"].items() if s["status"] != "ok"]
+        # a broken suite always fails the command; a skipped one fails it only for tier 1, where
+        # everything must run (tier 2 and 3 suites may need files that are not on this machine)
+        bad = [
+            n
+            for n, s in report["suites"].items()
+            if s["status"] == "error" or (cmd == "ci" and s["status"] != "ok")
+        ]
         return 1 if bad else 0
     if cmd == "gate":
         tol = yaml.safe_load(args.tolerances.read_text(encoding="utf-8")) or {}

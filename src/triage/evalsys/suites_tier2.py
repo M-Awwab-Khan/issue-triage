@@ -103,6 +103,17 @@ def classification() -> SuiteResult:
     )
 
 
+# ---- duplicates (tier 2): listed so that the gap is visible, never silently omitted ------------
+
+
+@REGISTRY.register("duplicates", tier=2)
+def duplicates() -> SuiteResult:
+    """Duplicate detection (Phase 3): the fine-tuned MiniLM first stage was trained on Kaggle and
+    its weights are not on this machine, so the suite cannot run here. It stays in the registry
+    so that every report says so (status "skipped") instead of leaving it out."""
+    raise Skip("the fine-tuned duplicate model (Phase 3) is not on this machine")
+
+
 # ---- ner_rules (tier 2) ------------------------------------------------------------------------
 
 
