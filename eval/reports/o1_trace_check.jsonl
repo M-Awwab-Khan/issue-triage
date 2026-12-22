@@ -1,0 +1,14 @@
+{"trace": "51cb810f", "issue": "37", "entry": "webhook.receive", "spans": 19, "services": ["triage-api", "triage-worker"], "missing": [], "canary_found": false}
+{"trace": "31d51894", "issue": "38", "entry": "webhook.receive", "spans": 19, "services": ["triage-api", "triage-worker"], "missing": [], "canary_found": false}
+{"trace": "f9d4f0de", "issue": "39", "entry": "webhook.receive", "spans": 19, "services": ["triage-api", "triage-worker"], "missing": [], "canary_found": false}
+{"trace": "9543af88", "issue": "40", "entry": "webhook.receive", "spans": 18, "services": ["triage-api", "triage-worker"], "missing": [], "canary_found": false}
+{"trace": "fb0f0a27", "issue": "41", "entry": "webhook.receive", "spans": 19, "services": ["triage-api", "triage-worker"], "missing": [], "canary_found": false}
+{"trace": "bfff5c6b", "issue": "42", "entry": "webhook.receive", "spans": 19, "services": ["triage-api", "triage-worker"], "missing": [], "canary_found": false}
+{"trace": "4a25c754", "issue": "43", "entry": "webhook.receive", "spans": 19, "services": ["triage-api", "triage-worker"], "missing": [], "canary_found": false}
+{"trace": "c0d72d2a", "issue": "44", "entry": "webhook.receive", "spans": 18, "services": ["triage-api", "triage-worker"], "missing": [], "canary_found": false}
+{"trace": "3f86758d", "issue": "45", "entry": "webhook.receive", "spans": 18, "services": ["triage-api", "triage-worker"], "missing": [], "canary_found": false}
+{"trace": "891d0c5d", "issue": "46", "entry": "webhook.receive", "spans": 18, "services": ["triage-api", "triage-worker"], "missing": [], "canary_found": false}
+{"trace": "7242b89f", "issue": "47", "entry": "webhook.receive", "spans": 19, "services": ["triage-api", "triage-worker"], "missing": [], "canary_found": false}
+{"trace": "9bbbfd41", "issue": "48", "entry": "webhook.receive", "spans": 19, "services": ["triage-api", "triage-worker"], "missing": [], "canary_found": false}
+{"trace": "a10d4e79", "issue": "49", "entry": "webhook.receive", "spans": 18, "services": ["triage-api", "triage-worker"], "missing": [], "canary_found": false}
+{"traces_from_real_issues": 13, "complete": 13, "incomplete": 0, "canary_matches": 0, "excluded_benchmark_jobs_without_entry_span": 110, "note": "Benchmark jobs (O3/O5) were put straight on the Redis stream, so they have no webhook span by construction; they are excluded here."}

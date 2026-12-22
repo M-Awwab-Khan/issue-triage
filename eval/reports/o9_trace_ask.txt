@@ -1,0 +1,22 @@
+trace 60e1e1f06af41c526690e294f5479684  spans=21  total=10049 ms
+POST /ask                          +     0.0 ms   10049.3 ms  [triage-api]  http.route=/ask http.method=POST http.status_code=200
+  POST /ask http receive           +     0.2 ms       0.0 ms  [triage-api]
+  SELECT                           +     8.9 ms       1.2 ms  [triage-api]
+  SELECT                           +    10.2 ms       0.8 ms  [triage-api]
+  INSERT                           +    11.0 ms       0.8 ms  [triage-api]
+  POST /ask http receive           +    13.5 ms   10035.9 ms  [triage-api]
+  POST /ask http send              +    13.6 ms       0.0 ms  [triage-api]  http.status_code=200
+  POST /ask http send              +    14.4 ms       0.0 ms  [triage-api]
+  llm.generate                     +    14.8 ms    3116.9 ms  [triage-api]  llm.provider=wiro llm.purpose=rewrite prompt.version=r1 llm.model=alibaba/qwen-4-35b-a3b llm.tokens.input=169 llm.tokens.output=115 llm.finish_reason=stop llm.cost_usd=5.154e-05 llm.cost_basis=computed from list prices
+    POST                           +    49.0 ms    3081.6 ms  [triage-api]  http.method=POST http.status_code=200
+  POST /ask http send              +  3132.0 ms       0.0 ms  [triage-api]
+  rag.retrieve                     +  3132.4 ms     151.3 ms  [triage-api]  rag.chunks=5 rag.top_score=0.7554
+  POST /ask http send              +  3284.4 ms       0.0 ms  [triage-api]
+  POST /ask http send              +  3284.9 ms       0.0 ms  [triage-api]
+  POST /ask http send              +  3285.4 ms       0.0 ms  [triage-api]
+  llm.generate                     +  3285.8 ms    6757.2 ms  [triage-api]  llm.provider=wiro llm.purpose=answer prompt.version=p3 llm.model=alibaba/qwen-4-35b-a3b llm.tokens.input=2389 llm.tokens.output=338 llm.finish_reason=stop llm.cost_usd=0.00026502 llm.cost_basis=computed from list prices
+    POST                           +  3319.9 ms    6722.0 ms  [triage-api]  http.method=POST http.status_code=200
+  INSERT                           + 10043.2 ms       0.9 ms  [triage-api]
+  POST /ask http send              + 10045.6 ms       0.0 ms  [triage-api]
+  POST /ask http send              + 10046.1 ms       0.0 ms  [triage-api]
+  POST /ask http send              + 10049.1 ms       0.0 ms  [triage-api]
