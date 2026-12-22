@@ -1,0 +1,25 @@
+# Nothing private or large goes into the build context (rule D3).
+.env
+.env.*
+!.env.example
+data/
+mlruns/
+mlartifacts/
+.git/
+.github/
+.venv/
+**/__pycache__/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.dvc/
+*.onnx
+*.parquet
+*.pem
+*.key
+notebooks/
+docs/
+tests/
+eval/
+scripts/
+deploy/

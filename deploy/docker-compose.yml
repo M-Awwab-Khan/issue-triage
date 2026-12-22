@@ -32,6 +32,82 @@ services:
       timeout: 3s
       retries: 10
 
+  # ---- Phase 6 application services -------------------------------------------------------------
+  # One image, three commands. It holds code only; the label model, docs index and issue index are
+  # mounted read-only from the host (data/interim), and secrets are passed one by one from the
+  # environment (compose reads ../.env for interpolation) rather than loading the whole file.
+  # Hardening: non-root user, read-only root filesystem, all capabilities dropped.
+  api:
+    image: ${IMAGE:-issue-triage}:${TAG:-local}
+    build:
+      context: ..
+    ports:
+      - "127.0.0.1:8000:8000" # behind the server's proxy in production
+    environment: &app-env
+      DATABASE_URL: postgresql://triage:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/triage
+      REDIS_URL: redis://redis:6379/0
+      WATCH_REPOS: ${WATCH_REPOS:-}
+      GITHUB_TOKEN: ${GITHUB_TOKEN:-}
+      GITHUB_OWNER: ${GITHUB_OWNER:-}
+      GITHUB_WRITE_REPOS: ${GITHUB_WRITE_REPOS:-}
+      GITHUB_WRITE_TOKEN: ${GITHUB_WRITE_TOKEN:-}
+      WEBHOOK_SECRET: ${WEBHOOK_SECRET:-}
+      WIRO_API_KEY: ${WIRO_API_KEY:-}
+      POLL_SECONDS: ${POLL_SECONDS:-15}
+      POLL_BACKFILL: ${POLL_BACKFILL:-0}
+    volumes: &app-volumes
+      - ../data/interim:/app/data/interim:ro
+      - hfcache:/home/app/.cache/huggingface
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    depends_on:
+      postgres: {condition: service_healthy}
+      redis: {condition: service_healthy}
+    restart: unless-stopped
+
+  worker:
+    image: ${IMAGE:-issue-triage}:${TAG:-local}
+    command: ["python", "-m", "triage.service.runners", "worker"]
+    environment: *app-env
+    volumes: *app-volumes
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      test: ["CMD", "python", "-m", "triage.service.heartbeat", "check", "120"]
+      interval: 30s
+      timeout: 5s
+      start_period: 120s
+      retries: 3
+    depends_on:
+      postgres: {condition: service_healthy}
+      redis: {condition: service_healthy}
+    restart: unless-stopped
+
+  poller:
+    image: ${IMAGE:-issue-triage}:${TAG:-local}
+    command: ["python", "-m", "triage.service.runners", "poller"]
+    environment: *app-env
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      test: ["CMD", "python", "-m", "triage.service.heartbeat", "check", "120"]
+      interval: 30s
+      timeout: 5s
+      start_period: 30s
+      retries: 3
+    depends_on:
+      redis: {condition: service_healthy}
+    restart: unless-stopped
+
   # Experiment tracking. SQLite backend + artifacts on a volume for Phase 1; moves to Postgres
   # when the stack is deployed (Phase 6). Artifacts are served through the server (HTTP), so
   # clients need no access to the volume.
@@ -53,6 +129,7 @@ services:
       retries: 10
 
 volumes:
+  hfcache:
   redisdata:
   pgdata:
   mlflowdata:
