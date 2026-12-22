@@ -346,7 +346,7 @@ Steps (small PRs; **design fixed 2026-12-22, decisions.md "Phase 6 design"**; ow
 - 6.4 The GitHub writer and the test-repository setup (labels and one comment); the owner creates the repository and the App or token. **Writer done 2026-12-22** (D2 met against a fake GitHub); the live check on the test repository waits for the repository and token (`docs/test-repo-setup.md`).
 - 6.5 Dockerfiles and the Docker Compose stack. **Done 2026-12-22** (D3 met locally; one image, about 3 GB).
 - 6.6 CI/CD: images to GHCR by commit, the deploy job (off until a server exists), rollback. **Built 2026-12-22** (D7 shown with the scripts on a local Docker host; the workflow's first runs are recorded in 6.7).
-- 6.7 End-to-end runs, latency on the test repository and on Godot, results.
+- 6.7 End-to-end runs, latency on the test repository and on Godot, results. **Test repository done 2026-12-22** (D5: median 16 s, p95 24 s, n = 12); the Godot watch run is still open.
 
 
 ### Phase 7: Observability
