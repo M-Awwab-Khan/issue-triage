@@ -81,3 +81,10 @@ After a reboot Docker starts the containers again (`restart: unless-stopped`); C
 - Always Free means no charge within the free allowance, but Oracle can reclaim idle Always Free instances (it watches CPU, network and memory use). A running poller keeps it busy.
 - One server, no backups of Postgres, no alerting (Phase 7). Logs stay on the machine.
 - The ARM CPU is not the laptop CPU: latencies measured here are the ones that count for the server, see `docs/results.md`.
+
+## What happened on the first real deploy (lessons)
+- The first CI push of the arm64 image failed with `unknown blob` at the last layer of `docker push`. Re-running only the failed job fixed it (`gh run rerun <id> --failed`). Registry errors like this are usually transient: retry once before changing anything.
+- The deploy was started with `gh workflow run release.yml --ref main` after setting `DEPLOY_ENABLED=true`, because the merge itself had happened while the variable was still off.
+- Check from outside the server, not only inside: `curl https://<name>/health` should answer, and `/triage` and `/metrics` should give 404.
+- Git Bash on Windows rewrites arguments that look like Unix paths (`/home/ubuntu/...` became `C:/Program Files/Git/home/...` when setting the `DEPLOY_PATH` variable). Run such commands with `MSYS_NO_PATHCONV=1`.
+- Test it live: `python scripts/phase6/d5_latency.py` creates issues in the test repository and times the answers (12 issues: median 5 s).
