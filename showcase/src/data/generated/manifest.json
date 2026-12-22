@@ -141,6 +141,22 @@
   "deploy_d6_server_latency": {
    "source": "eval/reports/d6_server_latency.json",
    "sha256": "9e040a5414478c580d1f03fc6debb80dbddca0dae72ff7f8e44d9732860a808b"
+  },
+  "obs_o1_server_run": {
+   "source": "eval/reports/o1_server_run.json",
+   "sha256": "553608fcc7c7fe0cb3cf9f64772efe268e4dfbdecd10ec784bf0a8b7afe127ab"
+  },
+  "obs_o3_o5_overhead": {
+   "source": "eval/reports/o3_o5_overhead.json",
+   "sha256": "5847d52bee9b1534eb23819a0bc50116a21b08c1ace53856bb295dbddee8cde8"
+  },
+  "obs_o4_server_run": {
+   "source": "eval/reports/o4_server_run.json",
+   "sha256": "86e59790d1e0a03c7be93c13630f3e3526c32dd815711b39428618cfb8f36265"
+  },
+  "obs_o9_logs_run": {
+   "source": "eval/reports/o9_logs_run.json",
+   "sha256": "7ec9a3a125e3e261ad25a7b434b0599ff466c151920accd087559c28a1216af4"
   }
  }
 }

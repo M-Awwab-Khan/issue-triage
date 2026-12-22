@@ -3,7 +3,7 @@ layout: ../layouts/Chapter.astro
 title: "Phase 6 · Serving and deployment"
 eyebrow: "Phase 6 · Dec 22"
 lede: "The models become a running service: a queue-based triage pipeline in Docker, read-only on Godot, writing only to a test repository the owner controls, built and deployed by CI to a small ARM server. A new issue on the test repository gets labels and a comment in about 5 seconds."
-status: "Done 2026-12-22 (two done-when items pending, stated below)"
+status: "Done 2026-12-22 (Godot live latency still pending, stated below)"
 files:
   - src/triage/service/
   - src/triage/serve/app.py
@@ -16,7 +16,7 @@ tldr:
   - "<strong>Writes are code, not configuration:</strong> one class, <code>GitHubWriter</code>, holds the only non-GET path to GitHub, and refuses any repository outside an allowlist or with a different owner. 15 tests try to write to <code>godotengine/godot</code> and all are refused with zero requests sent."
   - "<strong>Measured end to end:</strong> on the test repository, creation to labels and comment took a median <strong>16 s</strong> locally with the poller and <strong>5 s</strong> on the server with the webhook (rule: median ≤ 30 s, p95 ≤ 60 s; n = 12 each)."
   - "<strong>Shipped by CI:</strong> one non-root image built on a native arm64 runner, checked for secrets and data, pushed to GHCR tagged by commit, deployed over SSH with a pinned host key; a deploy that isn't healthy rolls itself back."
-  - "<strong>Not yet in the record:</strong> a deploy triggered by an ordinary push to <code>main</code> (the real deploy ran from a manual dispatch) and a live latency number on Godot (no new Godot issue had arrived when 6.8 was written)."
+  - "<strong>Done-when status:</strong> a deploy triggered by an ordinary push to <code>main</code> is now shown (the Phase 7.3 release: PR #119 merged, CI deployed). Still not in the record: a live latency number on Godot (no new Godot issue had been reported on)."
 ---
 import Callout from "../components/Callout.astro";
 import RuleCard from "../components/RuleCard.astro";
@@ -301,7 +301,7 @@ The first push of the arm64 image to GHCR failed with <code>unknown blob</code> 
 <tbody>
 <tr><td>The test repository gets labels and a comment</td><td><strong>Shown</strong>, locally (6.7) and on the server (6.8)</td></tr>
 <tr><td>A new issue is triaged within a minute</td><td><strong>Shown on the test repository</strong> (median 16 s locally, 5 s on the server). <strong>Not yet on Godot:</strong> the poller watches it every 30 s and receives 304 between changes, but no new Godot issue had arrived when 6.8 was written, so there is no Godot latency number yet.</td></tr>
-<tr><td>A push to <code>main</code> deploys</td><td><strong>Partly.</strong> The deploy job has run for real, but from a manual <code>workflow_dispatch</code> (the merge had happened while <code>DEPLOY_ENABLED</code> was still off). A deploy triggered by an ordinary push is to be recorded in a follow-up note once seen.</td></tr>
+<tr><td>A push to <code>main</code> deploys</td><td><strong>Yes, shown in Phase 7.</strong> The first real deploy (6.8) ran from a manual <code>workflow_dispatch</code> because the merge happened while <code>DEPLOY_ENABLED</code> was still off. The Phase 7.3 entry records the merge of release PR #119, a push to <code>main</code> (run 51111825243), deploying tag <code>8898564</code> to the server; later releases deployed the same way.</td></tr>
 </tbody>
 </table>
 </div>
@@ -369,7 +369,7 @@ It's a known cost, and the record states it rather than hiding it. The similar-i
 <details>
 <summary>What is still not done in Phase 6?</summary>
 
-Two done-when items aren't in the record yet. First, a deploy triggered by an ordinary push: the real deploy ran from a manual dispatch, because the merge happened while the deploy switch was still off. Second, a Godot latency number: the poller is running, but no new Godot issue had arrived when the entry was written. Beyond the plan, there are no backups or alerts yet (Phase 7), the credential is a fine-grained token rather than the target GitHub App, and the test-repository labels were never rated for correctness.
+When 6.8 was written, two done-when items were open. The push-triggered deploy has since been shown (Phase 7.3: release PR #119 merged, CI deployed). The Godot latency number is still open: the poller runs and the end-to-end series accumulates, but no number has been reported. Beyond the plan, there were no backups or alerts at the end of Phase 6 (alerts came in Phase 7; backups still don't exist), the credential is a fine-grained token rather than the target GitHub App, and the test-repository labels were never rated for correctness.
 
 </details>
 

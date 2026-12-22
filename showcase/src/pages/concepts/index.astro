@@ -13,6 +13,7 @@ const PAGES = [
   { href: "/concepts/information-extraction/", tag: "C5", title: "Information extraction", blurb: "Pulling version, OS, GPU, errors and class names out of free text, and why the rules won.", items: ["NER & entity schema", "rule-based extraction", "BIO tagging & token classification", "sliding windows", "silver vs gold labels", "weak supervision limits", "annotation & agreement"] },
   { href: "/concepts/llm-systems-and-safety/", tag: "C6", title: "LLM systems & safety", blurb: "Using an LLM inside a product without trusting it: structure, grounding, judging and defending.", items: ["structured output", "RAG with an abstain gate", "code-level citation checks", "LLM-as-judge & its validation", "prompt injection (direct, indirect, stored)", "defences & least privilege", "PII scrubbing", "agents, MCP, SSE, memory"] },
   { href: "/concepts/mlops-and-deployment/", tag: "C7", title: "MLOps, serving & deployment", blurb: "Keeping quality from slipping and running the system safely: eval gates, queues, webhooks, containers, deploys.", items: ["golden sets & eval tiers", "tolerance gates & branch protection", "prompt versioning", "containers & health checks", "queues, retries, dead-letter", "idempotency keys", "signed webhooks & ETag polling", "least-privilege writes", "health-gated deploy & rollback"] },
+  { href: "/concepts/observability/", tag: "C8", title: "Observability & monitoring", blurb: "Seeing what the running system does: one trace per issue, metrics with cost, logs, dashboards and alerts.", items: ["traces, metrics, logs", "OpenTelemetry & context propagation", "histograms & PromQL", "label cardinality", "logs with trace ids", "dashboards as code", "alert rules & testing", "measuring overhead", "privacy canaries"] },
 ];
 
 type Row = { tech: string; page: string; where: string; bought: string; v: VerdictKind };
@@ -49,6 +50,10 @@ const ROWS: Row[] = [
   { tech: "Write allowlist + owner check in code", page: "C7", where: "Phase 6", bought: "Writes to godotengine/godot raise before any request (15 tests); live labels matched the model on 12 of 12 test issues.", v: "adopted" },
   { tech: "Hardened container image", page: "C7", where: "Phase 6", bought: "Non-root, read-only, no secrets or models inside (D3); running it found two bugs the unit tests missed.", v: "adopted" },
   { tech: "Health-gated deploy with auto-rollback", page: "C7", where: "Phase 6", bought: "A bad image restored the previous tag automatically; the real CI deploy came up healthy on the arm64 server.", v: "adopted" },
+  { tech: "Distributed tracing (OpenTelemetry)", page: "C8", where: "Phase 7", bought: "13 of 13 issues have one trace from webhook to GitHub write; it showed 65% of a job is the GitHub write.", v: "adopted" },
+  { tech: "Tracing overhead budget", page: "C8", where: "Phase 7", bought: "Official run +9.2% against a 5% rule; repeats −4.8% and +4.9%. Not met: the noise is as large as the effect.", v: "not-met" },
+  { tech: "Alert rules + Alertmanager", page: "C8", where: "Phase 7", bought: "A stopped worker reached Alertmanager in 80 s; firing and resolved messages received on Discord.", v: "adopted" },
+  { tech: "Canary privacy checks on telemetry", page: "C8", where: "Phase 7", bought: "0 hits across 80 traces, 849 label values, 135 Loki lines and all container logs.", v: "adopted" },
 ];
 const tagHref = Object.fromEntries(PAGES.map((p) => [p.tag, p.href]));
 ---

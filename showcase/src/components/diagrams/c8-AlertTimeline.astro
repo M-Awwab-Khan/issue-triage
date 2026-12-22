@@ -1,0 +1,51 @@
+---
+// Why an alert takes time to fire: scrape and evaluation interval, the `for` duration, then
+// Alertmanager's group_wait. The measured value (80 s for ProcessDown) is from results.md 7.6.
+const W = 760, H = 210, x0 = 40, x1 = 720;
+const sec = (s: number) => x0 + (s / 180) * (x1 - x0); // a 3-minute axis
+const marks = [
+  { s: 0, label: "worker stopped", sub: "19:00:25 UTC", tone: "var(--bad)" },
+  { s: 80, label: "alert received", sub: "measured: 80 s", tone: "var(--good)" },
+  { s: 180, label: "O6 limit", sub: "3 minutes", tone: "var(--accent)" },
+];
+const ticks = [0, 30, 60, 90, 120, 150, 180];
+---
+<figure class="c8t" aria-label="Timeline of an alert from a stopped worker to a received notification">
+  <svg viewBox={`0 0 ${W} ${H}`} role="img">
+    <line x1={x0} x2={x1} y1="120" y2="120" stroke="var(--rule-strong)" stroke-width="1.5" />
+    {ticks.map((t) => (
+      <g>
+        <line x1={sec(t)} x2={sec(t)} y1="116" y2="124" stroke="var(--rule-strong)" />
+        <text x={sec(t)} y="142" text-anchor="middle" class="tk">{t} s</text>
+      </g>
+    ))}
+    <!-- phases -->
+    <rect x={sec(0)} y="92" width={sec(30) - sec(0)} height="16" rx="4" fill="var(--s-base)" opacity="0.55" />
+    <text x={(sec(0) + sec(30)) / 2} y="86" text-anchor="middle" class="ph">up to 30 s: evaluate</text>
+    <rect x={sec(30)} y="92" width={sec(90) - sec(30)} height="16" rx="4" fill="var(--s4)" opacity="0.7" />
+    <text x={(sec(30) + sec(90)) / 2} y="86" text-anchor="middle" class="ph">pending: for 1m</text>
+    <rect x={sec(90)} y="92" width={sec(100) - sec(90)} height="16" rx="4" fill="var(--s1)" />
+    <text x={sec(104)} y="86" class="ph">group_wait 10 s</text>
+    <text x={sec(100) + 6} y="104" class="ph small">← configured worst case; the rule allows about 2 min</text>
+    {marks.map((m, i) => (
+      <g>
+        <line x1={sec(m.s)} x2={sec(m.s)} y1="124" y2={160 + (i % 2) * 18} stroke={m.tone} stroke-width="1.5" stroke-dasharray={m.s === 180 ? "4 3" : undefined} />
+        <circle cx={sec(m.s)} cy="120" r="5" fill={m.tone} stroke="var(--surface)" stroke-width="2" />
+        <text x={sec(m.s)} y={174 + (i % 2) * 18} text-anchor={m.s === 180 ? "end" : m.s === 0 ? "start" : "middle"} class="lb">{m.label} · {m.sub}</text>
+      </g>
+    ))}
+    <text x={x0} y="30" class="ttl">ProcessDown: from a stopped worker to a message in Discord</text>
+    <text x={x0} y="50" class="sub2">The 80 s was measured live; the phase lengths show the configured rule (for 1m, 30 s evaluation, 10 s grouping).</text>
+  </svg>
+</figure>
+
+<style>
+  .c8t { margin: 0 0 1.4rem; background: var(--surface); border: 1px solid var(--rule); border-radius: var(--radius); padding: 0.6rem; box-shadow: var(--shadow); }
+  .c8t svg { width: 100%; height: auto; display: block; font-family: var(--font-body); }
+  .tk { font-size: 11px; fill: var(--muted); }
+  .ph { font-size: 11.5px; fill: var(--ink-2); }
+  .ph.small { font-size: 10.5px; fill: var(--muted); }
+  .lb { font-size: 11.5px; fill: var(--ink); }
+  .ttl { font-size: 14px; font-weight: 600; fill: var(--ink); font-family: var(--font-display); }
+  .sub2 { font-size: 11.5px; fill: var(--ink-2); }
+</style>

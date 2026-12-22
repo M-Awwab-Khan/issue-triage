@@ -61,6 +61,11 @@ SOURCES: dict[str, str] = {
     "eval_tier3_latest": "eval/reports/tier3_latest.json",
     "deploy_d5_latency": "eval/reports/d5_latency.json",
     "deploy_d6_server_latency": "eval/reports/d6_server_latency.json",
+    # Phase 7 (committed observability reports)
+    "obs_o1_server_run": "eval/reports/o1_server_run.json",
+    "obs_o3_o5_overhead": "eval/reports/o3_o5_overhead.json",
+    "obs_o4_server_run": "eval/reports/o4_server_run.json",
+    "obs_o9_logs_run": "eval/reports/o9_logs_run.json",
 }
 
 # Keys that would mean per-issue or personal content slipped into an aggregate.
