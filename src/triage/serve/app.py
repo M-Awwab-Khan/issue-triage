@@ -2,6 +2,7 @@
 
     POST   /ask                      {message, conversation_id?}  -> text/event-stream (SSE)
     POST   /triage                   {title, body}  -> model outputs for one issue (6.2)
+    POST   /webhook/github           signed GitHub delivery -> job on the queue (6.3)
     DELETE /conversations/{id}       remove a conversation and its turns
     GET    /health  /ready  /metrics  liveness, readiness (503 when degraded), Prometheus
 
@@ -23,6 +24,7 @@ from typing import Any
 
 import numpy as np
 import psycopg
+import redis
 from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException, Response
 from fastapi.responses import JSONResponse, StreamingResponse
@@ -35,6 +37,8 @@ from triage.service import health as svc_health
 from triage.service import store as svc_store
 from triage.service.core import TriageEngine
 from triage.service.http import LimitsMiddleware, Metrics, Settings
+from triage.service.queue import JobQueue
+from triage.service.webhook import make_router
 
 log = logging.getLogger("triage.serve")
 
@@ -65,6 +69,9 @@ def create_app(
     engine: TriageEngine | None = None,
     settings: Settings | None = None,
     checks: dict[str, svc_health.Check] | None = None,
+    queue: JobQueue | None = None,
+    webhook_secret: str | None = None,
+    watch_repos: frozenset[str] = frozenset(),
 ) -> FastAPI:
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> Any:
@@ -94,6 +101,8 @@ def create_app(
     metrics = Metrics()
     app.state.metrics = metrics
     app.add_middleware(LimitsMiddleware, settings=settings or Settings(), metrics=metrics)
+
+    app.include_router(make_router(queue, webhook_secret, watch_repos, metrics.webhooks))
 
     @app.get("/health")
     def health() -> dict[str, Any]:
@@ -232,10 +241,20 @@ def default_app() -> FastAPI:
     def connect() -> memory.Conn:
         return psycopg.connect(url)
 
+    checks = svc_health.default_checks(connect)
+    queue: JobQueue | None = None
+    if os.environ.get("REDIS_URL"):  # the webhook needs the queue; /triage and /ask do not
+        client = redis.Redis.from_url(os.environ["REDIS_URL"])
+        queue = JobQueue(client)
+        checks["redis"] = svc_health.redis_check(client)
+    watch = frozenset(r.strip() for r in os.environ.get("WATCH_REPOS", "").split(",") if r.strip())
     return create_app(
         pipeline,
         connect,
         engine=TriageEngine.from_real(),
         settings=Settings.from_env(),
-        checks=svc_health.default_checks(connect),
+        checks=checks,
+        queue=queue,
+        webhook_secret=os.environ.get("WEBHOOK_SECRET") or None,
+        watch_repos=watch,
     )

@@ -1,0 +1,90 @@
+"""Phase 6.3: the poller (decisions.md, rule D6).
+
+Every `interval` seconds, for each watched repository: one conditional GET of the newest issues.
+A 304 changes nothing and costs no primary rate limit. Issues newer than the repository's
+watermark are enqueued once; the watermark is the newest `created_at` already seen, so the first
+run does not triage the backlog (set `backfill` to take the newest N on purpose). Comments on old
+issues change their `updated_at` but not their `created_at`, so they are never re-enqueued.
+"""
+
+from __future__ import annotations
+
+import logging
+import time
+from collections.abc import Callable
+
+from triage.service.github_read import GitHubReader, RateLimited
+from triage.service.queue import JobQueue
+from triage.service.webhook import dedupe_key, new_issue_job
+
+log = logging.getLogger("triage.poller")
+
+
+class Poller:
+    def __init__(
+        self, reader: GitHubReader, queue: JobQueue, repos: list[str], backfill: int = 0
+    ) -> None:
+        self.reader, self.queue, self.repos, self.backfill = reader, queue, repos, backfill
+        self.etags: dict[str, str | None] = {}
+        self.blocked_until = 0.0
+
+    def _wm_key(self, repo: str) -> str:
+        return f"{self.queue.stream}:watermark:{repo}"
+
+    def poll_repo(self, repo: str) -> int:
+        issues, etag, changed = self.reader.list_new_issues(repo, self.etags.get(repo))
+        self.etags[repo] = etag
+        if not changed:
+            return 0
+        raw = self.queue.r.get(self._wm_key(repo))
+        first_run = raw is None
+        watermark = "" if raw is None else raw.decode() if isinstance(raw, bytes) else str(raw)
+        newest = max((i.created_at for i in issues), default=watermark)
+        if first_run:
+            ordered = sorted(issues, key=lambda i: i.created_at, reverse=True)
+            fresh = ordered[: self.backfill]
+        else:
+            fresh = [i for i in issues if i.created_at > watermark]
+        queued = 0
+        for issue in sorted(fresh, key=lambda i: i.created_at):
+            job = new_issue_job(
+                repo,
+                {
+                    "number": issue.number,
+                    "updated_at": issue.updated_at,
+                    "created_at": issue.created_at,
+                },
+                "poll",
+            )
+            if self.queue.enqueue(job, dedupe_key(repo, issue.number)):
+                queued += 1
+        if newest > watermark or first_run:
+            self.queue.r.set(self._wm_key(repo), max(newest, watermark))
+        return queued
+
+    def poll_once(self) -> dict[str, int]:
+        out: dict[str, int] = {}
+        for repo in self.repos:
+            if time.time() < self.blocked_until:
+                break
+            try:
+                out[repo] = self.poll_repo(repo)
+            except RateLimited as e:
+                self.blocked_until = time.time() + e.wait_s
+                log.warning("poll paused %.0fs: %s", e.wait_s, e)
+                break
+            except Exception as e:  # one bad repository must not stop the others
+                log.error("poll failed repo=%s: %s", repo, type(e).__name__)
+        return out
+
+    def run(
+        self,
+        interval_s: float,
+        stop: Callable[[], bool] = lambda: False,
+        sleep: Callable[[float], None] = time.sleep,
+    ) -> None:
+        while not stop():
+            queued = self.poll_once()
+            if any(queued.values()):
+                log.info("poll queued %s", queued)
+            sleep(interval_s)
