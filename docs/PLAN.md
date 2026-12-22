@@ -342,7 +342,7 @@ Done when: a push to `main` deploys; a new issue on the target repo is triaged i
 Steps (small PRs; **design fixed 2026-12-22, decisions.md "Phase 6 design"**; owner's choices: build for a server and deploy later, poll `godotengine/godot` read-only, write only to a test repository the owner creates):
 - 6.1 Design: queue-based service (Redis streams), shadow results without issue text, a writer that can only write to the owner's allowlisted repository, images without data or secrets, rules D1 to D8. **Done.**
 - 6.2 Triage core: result tables, `/triage`, `/health`, `/ready`, `/metrics`, request and rate limits. **Done 2026-12-22** (D4 met; the ONNX runner keeps torch because the similar-issue search needs it).
-- 6.3 Queue, worker, poller and the signed webhook handler.
+- 6.3 Queue, worker, poller and the signed webhook handler. **Done 2026-12-22** (D1 and D6 met with tests; D8 for jobs, rows and logs).
 - 6.4 The GitHub writer and the test-repository setup (labels and one comment); the owner creates the repository and the App or token.
 - 6.5 Dockerfiles and the Docker Compose stack.
 - 6.6 CI/CD: images to GHCR by commit, the deploy job (off until a server exists), rollback.

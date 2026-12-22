@@ -17,6 +17,21 @@ services:
       timeout: 3s
       retries: 10
 
+  # Job queue (Redis Streams, Phase 6). Localhost only; no data of value is kept in it: jobs hold
+  # a repository, an issue number and a timestamp, never issue text.
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "127.0.0.1:6379:6379"
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
   # Experiment tracking. SQLite backend + artifacts on a volume for Phase 1; moves to Postgres
   # when the stack is deployed (Phase 6). Artifacts are served through the server (HTTP), so
   # clients need no access to the volume.
@@ -38,5 +53,6 @@ services:
       retries: 10
 
 volumes:
+  redisdata:
   pgdata:
   mlflowdata:

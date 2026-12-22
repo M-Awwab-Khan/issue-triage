@@ -1,0 +1,56 @@
+"""Entry points: `python -m triage.service.runners worker|poller` (environment-only config).
+
+REDIS_URL, DATABASE_URL            required
+GITHUB_TOKEN                       read-only token (without one the rate limit is far lower)
+WATCH_REPOS                        comma-separated owner/name list (poller)
+POLL_SECONDS                       default 15
+POLL_BACKFILL                      newest issues to triage on a repository's first poll, default 0
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+import sys
+
+import psycopg
+import redis
+from dotenv import load_dotenv
+
+from triage.service import store
+from triage.service.core import TriageEngine
+from triage.service.github_read import GitHubReader
+from triage.service.poller import Poller
+from triage.service.queue import JobQueue
+from triage.service.worker import Worker
+
+
+def _env(name: str) -> str:
+    value = os.environ.get(name, "")
+    if not value:
+        raise RuntimeError(f"{name} must be set")
+    return value
+
+
+def main(argv: list[str]) -> int:
+    load_dotenv(".env")
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
+    if len(argv) != 1 or argv[0] not in ("worker", "poller"):
+        print("usage: python -m triage.service.runners worker|poller", file=sys.stderr)
+        return 2
+    queue = JobQueue(redis.Redis.from_url(_env("REDIS_URL")))
+    reader = GitHubReader(os.environ.get("GITHUB_TOKEN") or None)
+    if argv[0] == "poller":
+        repos = [r.strip() for r in _env("WATCH_REPOS").split(",") if r.strip()]
+        poller = Poller(reader, queue, repos, int(os.environ.get("POLL_BACKFILL", "0")))
+        poller.run(float(os.environ.get("POLL_SECONDS", "15")))
+        return 0
+    url = _env("DATABASE_URL")
+    with psycopg.connect(url) as conn:
+        store.ensure_schema(conn)
+    Worker(queue, reader, TriageEngine.from_real(), lambda: psycopg.connect(url)).run()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))

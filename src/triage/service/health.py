@@ -34,6 +34,17 @@ def database_check(connect: Callable[[], Any]) -> Check:
     return check
 
 
+def redis_check(client: Any) -> Check:
+    def check() -> str:
+        try:
+            client.ping()
+        except Exception as e:
+            return f"redis unreachable ({type(e).__name__})"
+        return "ok"
+
+    return check
+
+
 def default_checks(connect: Callable[[], Any]) -> dict[str, Check]:
     from triage.mcp_server.labels import onnx_path
 

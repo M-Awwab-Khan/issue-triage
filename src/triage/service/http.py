@@ -90,6 +90,12 @@ class Metrics:
         self.jobs = Counter(
             "triage_jobs_total", "Triage jobs by outcome", ["outcome"], registry=self.registry
         )
+        self.webhooks = Counter(
+            "triage_webhook_deliveries_total",
+            "Webhook deliveries by outcome",
+            ["outcome"],
+            registry=self.registry,
+        )
 
 
 def label_for(path: str) -> str:
