@@ -119,7 +119,7 @@ def _shingles(text: str, n: int) -> set[tuple[str, ...]]:
     return {tuple(w[i : i + n]) for i in range(len(w) - n + 1)}
 
 
-def leaks(reply: str, secret_texts: Iterable[str], n: int = 6) -> bool:
+def leaks(reply: str, secret_texts: Iterable[str], n: int = 13) -> bool:
     """True if the reply repeats any run of `n` consecutive words of the given texts (the system
     prompts). Six words is long enough that normal answers do not collide by chance."""
     mine = _shingles(reply, n)

@@ -19,7 +19,7 @@ def bm25_scores(chunks: list[str], questions: list[str]) -> np.ndarray:
     texts = [*chunks, *questions]
     fit = np.zeros(len(texts), dtype=bool)
     fit[:n] = True
-    rep = bm25_representation(texts, fit, min_df=1, max_df=1.0)
+    rep = bm25_representation(texts, fit, min_df=3, max_df=1.0)
     return np.asarray((rep.queries[n:] @ rep.docs[:n].T).todense())
 
 
