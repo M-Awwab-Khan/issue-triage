@@ -134,6 +134,9 @@ def test_watched_path_needs_a_fresh_tier2_report() -> None:
     assert gate.report_required(["src/triage/rag/answer.py"], watch, rep)
     assert gate.report_required(["src\\triage\\rag\\answer.py"], watch, rep)
     assert gate.report_required(["src/triage/rag/answer.py", rep], watch, rep) is None
+    both = [rep, "eval/reports/tier3_latest.json"]
+    assert gate.report_required(["src/triage/rag/answer.py", both[1]], watch, both) is None
+    assert gate.report_required(["src/triage/rag/answer.py"], watch, both)
     assert gate.report_required(["README.md", "tests/test_x.py"], watch, rep) is None
 
 

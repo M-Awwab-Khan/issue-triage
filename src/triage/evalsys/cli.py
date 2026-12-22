@@ -11,24 +11,28 @@ from typing import Any
 import yaml
 
 from triage import prompts
-from triage.evalsys import gate, privacy, suites_builtin, suites_tier1
+from triage.evalsys import gate, privacy, suites_builtin, suites_tier1, suites_tier2
 from triage.evalsys.report import REGISTRY, build_report, provenance, run_suites
 
 REPORTS = Path("eval/reports")
-TIER2_REPORT = "eval/reports/tier2_latest.json"
+TIER_REPORTS = ["eval/reports/tier2_latest.json", "eval/reports/tier3_latest.json"]
 RELEASE = Path("eval/release.json")
 TOLERANCES = Path("eval/tolerances.yaml")
 WATCH = Path("eval/watch.yaml")
 SYNTHETIC_PII = "eval/golden/synthetic_pii.json"  # the only file allowed to hold fake PII
 
-_ = (suites_builtin, suites_tier1)  # importing them registers their suites
+_ = (suites_builtin, suites_tier1, suites_tier2)  # importing them registers their suites
 
 
 def add_parser(sub: Any) -> None:
     ev = sub.add_parser("eval", help="evaluation suites, the metric gate and the prompt record")
     es = ev.add_subparsers(dest="eval_cmd", required=True)
     es.add_parser("list", help="list the registered suites")
-    for name, hlp in (("ci", "tier 1 suites (no private data)"), ("all", "tier 1 and tier 2")):
+    for name, hlp in (
+        ("ci", "tier 1 suites (no private data)"),
+        ("all", "tiers 1 and 2 (needs data and models)"),
+        ("live", "tiers 1 to 3 (also calls the model service: costs money)"),
+    ):
         p = es.add_parser(name, help=hlp)
         p.add_argument("--out", type=Path, default=None)
         p.add_argument("--only", action="append", help="run only this suite (repeatable)")
@@ -48,6 +52,22 @@ def add_parser(sub: Any) -> None:
     pr.add_argument("--base-file", type=Path, help="the record on the base branch (append-only)")
     pr.add_argument("--register", action="store_true", help="append the current versions")
     es.add_parser("privacy", help="scan eval files and workflows for personal data and secrets")
+
+
+def onnx_identity() -> dict[str, str]:
+    """The sha256 of the label model file, so a tier 2 report names the exact model it scored."""
+    import hashlib
+
+    from triage.mcp_server.labels import onnx_path
+
+    path = onnx_path()
+    if not path.exists():
+        return {}
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        for block in iter(lambda: f.read(1 << 20), b""):
+            h.update(block)
+    return {"label_model_onnx_sha256": h.hexdigest()}
 
 
 def _load(path: Path) -> dict[str, Any]:
@@ -71,10 +91,12 @@ def run(args: argparse.Namespace) -> int:
         for name, (tier, _fn) in REGISTRY.suites.items():
             print(f"tier {tier}  {name}")
         return 0
-    if cmd in ("ci", "all"):
-        tier = 1 if cmd == "ci" else 2
-        report = build_report(cmd, run_suites(REGISTRY, tier, args.only), provenance())
-        out = args.out or (REPORTS / ("ci_latest.json" if cmd == "ci" else "tier2_latest.json"))
+    if cmd in ("ci", "all", "live"):
+        tier = gate.REPORT_TIERS[cmd]
+        extra = onnx_identity() if tier >= 2 else {}
+        report = build_report(cmd, run_suites(REGISTRY, tier, args.only), provenance(extra))
+        names = {"ci": "ci_latest.json", "all": "tier2_latest.json", "live": "tier3_latest.json"}
+        out = args.out or (REPORTS / names[cmd])
         out.parent.mkdir(parents=True, exist_ok=True)
         out.write_text(json.dumps(report, indent=1, sort_keys=True), encoding="utf-8")
         for name, s in report["suites"].items():
@@ -88,7 +110,7 @@ def run(args: argparse.Namespace) -> int:
         res = gate.compare(_load(args.report), _load(args.release), tol, args.require_clean)
         if args.base and WATCH.exists():
             watch = yaml.safe_load(WATCH.read_text(encoding="utf-8")) or {}
-            why = gate.report_required(_changed(args.base), watch.get("paths") or [], TIER2_REPORT)
+            why = gate.report_required(_changed(args.base), watch.get("paths") or [], TIER_REPORTS)
             if why:
                 res.problems.append(why)
         text = gate.table(res)
@@ -105,12 +127,14 @@ def run(args: argparse.Namespace) -> int:
         if missing:
             print("no tolerance written for:", ", ".join(missing))
             return 1
+        old = _load(args.release) if args.release.exists() else {}
+        merged = {**(old.get("metrics") or {}), **keep}  # keep what this report did not run
         out = {
             "note": "Metric values of the last release; see eval/tolerances.yaml. Written by "
             "`triage eval release`; a change to this file is visible in the pull request.",
             "commit": rep["provenance"]["commit"],
             "measured_on_dirty_tree": bool(rep["provenance"].get("dirty")),
-            "metrics": dict(sorted(keep.items())),
+            "metrics": dict(sorted(merged.items())),
         }
         args.release.write_text(json.dumps(out, indent=1) + "\n", encoding="utf-8")
         print(f"{len(keep)} metrics written to {args.release}")

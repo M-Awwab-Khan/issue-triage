@@ -65,11 +65,19 @@ def judged_can_gate(agreement: dict[str, Any] | None) -> bool:
     )
 
 
+REPORT_TIERS = {"ci": 1, "all": 2, "live": 3}
+
+
+def report_tier(report: dict[str, Any]) -> int:
+    return REPORT_TIERS.get(str((report.get("meta") or {}).get("tier", "ci")), 1)
+
+
 def compare(
     candidate: dict[str, Any],
     release: dict[str, Any],
     tolerances: dict[str, Any],
     require_clean: bool = False,
+    max_tier: int | None = None,
 ) -> GateResult:
     res = GateResult()
     res.problems += provenance_problems(candidate, require_clean)
@@ -78,6 +86,7 @@ def compare(
     advisory = set(tolerances.get("advisory") or [])
     agreement = candidate.get("agreement") or {}
     base: dict[str, float] = release.get("metrics") or {}
+    limit = report_tier(candidate) if max_tier is None else max_tier
 
     def is_advisory(key: str) -> tuple[bool, str]:
         spec = specs.get(key) or {}
@@ -89,6 +98,12 @@ def compare(
 
     for key, rel in sorted(base.items()):
         spec = specs.get(key)
+        tier = int((spec or {}).get("tier", 1))
+        if tier > limit:  # a metric of a tier this report did not run
+            res.rows.append(
+                Row(key, rel, None, None, "n/a", f"tier {tier} metric, report is tier {limit}")
+            )
+            continue
         adv, why = is_advisory(key)
         got = cand.get(key)
         if spec is None and not adv:
@@ -131,13 +146,17 @@ def compare(
     return res
 
 
-def report_required(changed: list[str], watch: list[str], report_path: str) -> str | None:
-    """Tier 2 rule: a change under a watched path needs a refreshed tier-2 report in the same
-    pull request. Returns the reason if it is missing, else None."""
+def report_required(
+    changed: list[str], watch: list[str], report_path: str | list[str]
+) -> str | None:
+    """Tier 2 rule: a change under a watched path needs a refreshed tier 2 or tier 3 report in
+    the same pull request (either file counts). Returns the reason if it is missing."""
+    accepted = [report_path] if isinstance(report_path, str) else list(report_path)
     paths = [c.replace("\\", "/") for c in changed]
     hit = [c for c in paths if any(fnmatch.fnmatch(c, w) for w in watch)]
-    if hit and report_path not in paths:
-        return f"{hit[0]} changed (and {len(hit) - 1} more) but {report_path} was not updated"
+    if hit and not any(a in paths for a in accepted):
+        names = " or ".join(accepted)
+        return f"{hit[0]} changed (and {len(hit) - 1} more) but {names} was not updated"
     return None
 
 

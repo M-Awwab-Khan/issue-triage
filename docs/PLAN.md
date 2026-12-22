@@ -322,7 +322,7 @@ Steps (small PRs; **design fixed 2026-12-21, decisions.md "Phase 5 design"**; th
 - 5.1 Design: two tiers (public and synthetic golden sets in CI, private suites run locally), a metric gate with written tolerances, versioned prompts, protection with required checks, rules E1 to E8. **Done.**
 - 5.2 Framework: report schema with provenance, suite registry, gate, `triage eval` commands, prompt registry. **Done 2026-12-21** (`src/triage/evalsys`, `src/triage/prompts.py`, `eval/`; E1, E2, E7, E8 checked by tests).
 - 5.3 Tier 1 golden sets and suites (BM25 retrieval, citation check, guard against an obedient model, rule extractor, scrubbing, prompt hashes) and the first `eval/release.json`. **Done 2026-12-22:** six tier 1 suites in about 24 s; first baseline in `eval/release.json`; found and fixed a scrubber bug and measured a guard gap (11 of 40 obeyed attacks reach the user); see results.md.
-- 5.4 Tier 2 suites (classification, NER, dense retrieval, answers, live injection) and the judge agreement report.
+- 5.4 Tier 2 suites (classification, NER, dense retrieval, answers, live injection) and the judge agreement report. **Done 2026-12-22:** four tier 2 suites and two tier 3 (live) suites; full baseline of 18 gated metrics in `eval/release.json`; the NER, judge and answer numbers of earlier phases reproduced; judge agreement 0.24 so judged metrics stay advisory; see results.md.
 - 5.5 GitHub Actions workflow, branch protection (with the owner's confirmation) and the demonstration of a blocked pull request.
 
 ### Phase 6: Serving and deployment
