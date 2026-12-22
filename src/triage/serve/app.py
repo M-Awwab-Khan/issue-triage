@@ -263,5 +263,6 @@ def default_app() -> FastAPI:
     )
     if pipeline is not None:
         pipeline.llm = llm_obs.instrument(pipeline.llm, app.state.metrics.llm)
+        pipeline.search = llm_obs.traced_search(pipeline.search)
     tracing.instrument_app(app)
     return app

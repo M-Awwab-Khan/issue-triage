@@ -66,6 +66,21 @@ def cost_usd(
     return (tokens_in * row[0] + tokens_out * row[1]) / 1_000_000
 
 
+def traced_search(search: Any) -> Any:
+    """Wrap the pipeline's search function in a `rag.retrieve` span (query length, chunks, top
+    score; never the query text). Done here, around the callable, so the answer pipeline's own
+    code stays untouched: its behaviour is guarded by the eval gate (eval/watch.yaml)."""
+
+    def wrapped(query: str) -> Any:
+        with tracing.span("rag.retrieve", {"rag.query_chars": len(query)}) as sp:
+            chunks, score = search(query)
+            sp.set_attribute("rag.chunks", min(len(chunks), ans.K))
+            sp.set_attribute("rag.top_score", round(float(score), 4))
+            return chunks, score
+
+    return wrapped
+
+
 def instrument(
     llm: Any,
     metrics: LlmMetrics,

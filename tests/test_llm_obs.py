@@ -164,7 +164,7 @@ def test_llm_metric_label_names_stay_inside_the_allowlist() -> None:
 
 def test_the_pipeline_traces_retrieval_and_the_model_call_in_one_trace(exporter: Memory) -> None:
     llm, _, _ = make(reply())
-    pipe = Pipeline(llm, lambda q: ([], 0.0), tau=0.5)
+    pipe = Pipeline(llm, llm_obs.traced_search(lambda q: ([], 0.0)), tau=0.5)
     with tracing.span("request"):
         events = list(
             pipe.stream("and how do I do it?", [{"role": "user", "text": "about signals"}])
