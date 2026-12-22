@@ -36,14 +36,14 @@ apply_tag() {
 apply_monitoring() {
   # A changed bind-mounted config file does not make Compose recreate a container, so the services
   # are recreated when the checksum of the observability files differs from the last deploy's.
-  local sumfile="${DEPLOY_STATE_DIR:-.deploy}/observability.sha" now old=""
-  now="$(find observability -type f -print0 | sort -z | xargs -0 sha256sum | sha256sum | cut -d' ' -f1)"
+  local sumfile="$STATE_DIR/observability.sha" now old=""
+  now="$(find "$COMPOSE_DIR/observability" -type f -print0 | sort -z | xargs -0 sha256sum | sha256sum | cut -d' ' -f1)"
   [ -f "$sumfile" ] && old="$(cat "$sumfile")"
   if [ "$now" != "$old" ]; then
-    compose up -d --force-recreate loki tempo otel-collector prometheus grafana || return 1
+    compose up -d --force-recreate alertmanager loki tempo otel-collector prometheus grafana || return 1
     mkdir -p "$(dirname "$sumfile")" && printf '%s\n' "$now" >"$sumfile"
   else
-    compose up -d loki tempo otel-collector prometheus grafana || return 1
+    compose up -d alertmanager loki tempo otel-collector prometheus grafana || return 1
   fi
   compose kill -s HUP prometheus >/dev/null 2>&1 || true # pick up a changed scrape config
 }

@@ -146,6 +146,30 @@ services:
     depends_on: [tempo]
     restart: unless-stopped
 
+  alertmanager:
+    image: prom/alertmanager:v0.28.1
+    # the webhook URL (a secret) comes from the environment and is written to a file in memory;
+    # without it a dead address is used, so the service starts and the alert shows only in Grafana
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        if [ -z "$$ALERT_WEBHOOK_URL" ]; then echo "ALERT_WEBHOOK_URL not set: alerts are not delivered" >&2; ALERT_WEBHOOK_URL=http://127.0.0.1:9/unset; fi
+        printf '%s' "$$ALERT_WEBHOOK_URL" > /tmp/webhook_url
+        exec /bin/alertmanager --config.file=/etc/alertmanager.yml --storage.path=/alertmanager --web.listen-address=:9093
+    environment:
+      ALERT_WEBHOOK_URL: ${ALERT_WEBHOOK_URL:-}
+    ports:
+      - "127.0.0.1:9093:9093"
+    volumes:
+      - ./observability/alertmanager.yml:/etc/alertmanager.yml:ro
+      - alertdata:/alertmanager
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+
   loki:
     image: grafana/loki:3.5.0
     command: ["-config.file=/etc/loki.yml"]
@@ -220,3 +244,4 @@ volumes:
   grafanadata:
   tempodata:
   lokidata:
+  alertdata:
