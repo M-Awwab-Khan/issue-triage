@@ -12,6 +12,7 @@ const PAGES = [
   { href: "/concepts/embeddings-and-retrieval/", tag: "C4", title: "Embeddings & retrieval", blurb: "Finding the right earlier issue or docs passage: dense vs sparse, fine-tuning, reranking, fusion.", items: ["embeddings & bi-encoders", "contrastive learning (InfoNCE)", "hard negatives", "cross-encoder reranking", "HNSW & pgvector", "hybrid search & RRF", "chunking & query rewriting", "API vs local embeddings"] },
   { href: "/concepts/information-extraction/", tag: "C5", title: "Information extraction", blurb: "Pulling version, OS, GPU, errors and class names out of free text, and why the rules won.", items: ["NER & entity schema", "rule-based extraction", "BIO tagging & token classification", "sliding windows", "silver vs gold labels", "weak supervision limits", "annotation & agreement"] },
   { href: "/concepts/llm-systems-and-safety/", tag: "C6", title: "LLM systems & safety", blurb: "Using an LLM inside a product without trusting it: structure, grounding, judging and defending.", items: ["structured output", "RAG with an abstain gate", "code-level citation checks", "LLM-as-judge & its validation", "prompt injection (direct, indirect, stored)", "defences & least privilege", "PII scrubbing", "agents, MCP, SSE, memory"] },
+  { href: "/concepts/mlops-and-deployment/", tag: "C7", title: "MLOps, serving & deployment", blurb: "Keeping quality from slipping and running the system safely: eval gates, queues, webhooks, containers, deploys.", items: ["golden sets & eval tiers", "tolerance gates & branch protection", "prompt versioning", "containers & health checks", "queues, retries, dead-letter", "idempotency keys", "signed webhooks & ETag polling", "least-privilege writes", "health-gated deploy & rollback"] },
 ];
 
 type Row = { tech: string; page: string; where: string; bought: string; v: VerdictKind };
@@ -41,6 +42,13 @@ const ROWS: Row[] = [
   { tech: "Abstain gate + citation check (fail-closed)", page: "C6", where: "Phase 4.5", bought: "Declined 0.986 of unanswerable questions; answered 0.755 of answerable (target 0.80); every shown answer cited.", v: "adopted" },
   { tech: "LangGraph tool-using agent", page: "C6", where: "Phase 4.6", bought: "Worse than the fixed pipeline: answered 0.687 vs 0.755, median 46 s vs 5.2 s.", v: "dropped" },
   { tech: "MCP server (read-only)", page: "C6", where: "Phase 4.8", bought: "A real client calls all five tools; parity 100 of 100 labels and 50 of 50 fields with the project's code.", v: "adopted" },
+  { tech: "Golden sets + eval tiers", page: "C7", where: "Phase 5", bought: "Found a scrubber bug and the guard's gaps; reproduced four earlier numbers exactly through the new harness.", v: "adopted" },
+  { tech: "Tolerance gate + branch protection", page: "C7", where: "Phase 5", bought: "A deliberately worsened PR (BM25 MRR 0.5703 → 0.5407) was blocked; hiding it by editing the baseline also failed.", v: "adopted" },
+  { tech: "Redis Streams queue with dead-letter", page: "C7", where: "Phase 6", bought: "A killed worker's job was reclaimed and finished; a 50-job burst drained in 210 s with nothing dead-lettered.", v: "adopted" },
+  { tech: "Signed webhook (plus a poller)", page: "C7", where: "Phase 6", bought: "New issue to labels and comment: median 5 s on the server vs 16 s with polling alone; bad signatures get 401.", v: "adopted" },
+  { tech: "Write allowlist + owner check in code", page: "C7", where: "Phase 6", bought: "Writes to godotengine/godot raise before any request (15 tests); live labels matched the model on 12 of 12 test issues.", v: "adopted" },
+  { tech: "Hardened container image", page: "C7", where: "Phase 6", bought: "Non-root, read-only, no secrets or models inside (D3); running it found two bugs the unit tests missed.", v: "adopted" },
+  { tech: "Health-gated deploy with auto-rollback", page: "C7", where: "Phase 6", bought: "A bad image restored the previous tag automatically; the real CI deploy came up healthy on the arm64 server.", v: "adopted" },
 ];
 const tagHref = Object.fromEntries(PAGES.map((p) => [p.tag, p.href]));
 ---
@@ -77,7 +85,7 @@ const tagHref = Object.fromEntries(PAGES.map((p) => [p.tag, p.href]));
       </tbody>
     </table>
   </div>
-  <Callout kind="takeaway" title="The pattern across 25 techniques">
+  <Callout kind="takeaway" title={`The pattern across ${ROWS.length} techniques`}>
     The simple, measured choice usually won. Rules beat a tagger trained on them. A fixed pipeline beat a free agent. A small local embedding model matched a paid API on real questions. Zero-shot rerankers made results worse. The wins came from fitting a model to this data (fine-tuned ModernBERT, the contrastive bi-encoder), from careful engineering around the LLM (structured output, gates, citation checks), and from writing the rule down before looking.
   </Callout>
 </Base>

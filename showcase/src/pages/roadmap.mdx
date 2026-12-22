@@ -1,12 +1,12 @@
 ---
 layout: ../layouts/Chapter.astro
-title: Roadmap (Phases 5–9)
+title: Roadmap (Phases 7–9)
 eyebrow: What comes next · planned, not built
-lede: Phases 0–4 built and evaluated the models, the RAG answer pipeline, a service and an MCP server. Phases 5–9 turn them into a deployed, monitored system. Nothing below Phase 4 on this page exists yet. Each phase is listed with its goal, the skills it adds, its "done when" criteria, and what it inherits.
+lede: Phases 0–6 built and evaluated the models, the RAG answer pipeline, an evaluation system that gates every pull request, and a queue-based service deployed by CI to a server. Phases 7–9 add observability, live monitoring and retraining, and the write-up. Nothing in the Phase 7–9 sections exists yet. Each phase is listed with its goal, the skills it adds, its "done when" criteria, and what it inherits.
 tldr:
-  - "<strong>Phase 4 is done</strong> (see its two chapters); this page starts with what it hands over."
-  - "<strong>Phase 5</strong>: every golden set runs in CI, and a metric drop blocks the merge."
-  - "<strong>Phases 6–7</strong>: deploy with Docker Compose + GitHub Actions, add authentication, then trace every prediction end to end with OpenTelemetry, Prometheus, Grafana and Langfuse."
+  - "<strong>Phases 4, 5 and 6 are done</strong> (see their chapters); this page starts with what each hands over."
+  - "<strong>Two Phase 6 items are still open</strong>: a deploy started by an ordinary push to main, and a live latency number for new Godot issues."
+  - "<strong>Phase 7</strong>: trace every prediction end to end with OpenTelemetry, Prometheus, Grafana and Langfuse, add backups and alerts."
   - "<strong>Phase 8</strong>: live accuracy from maintainers' delayed labels, drift, issue-volume anomaly detection, a feedback UI and champion/challenger retraining."
   - "If time runs short, the minimum path that still tells the whole story is <strong>0 → 1 → 2 → 6 → 7</strong>, then 8."
 ---
@@ -14,7 +14,7 @@ import Callout from "../components/Callout.astro";
 import Verdict from "../components/Verdict.astro";
 
 <Callout kind="caveat" title="Planned, not built">
-Phases 5–9 below come from <code>docs/PLAN.md</code>. None of them is implemented, and no number in those sections is a result. The hand-over tables quote recorded results. The architecture diagram on the <a href="/architecture/">Architecture</a> page shades these parts as planned. Per the project rule, a line goes on a CV only once the thing is built.
+Phases 7–9 below come from <code>docs/PLAN.md</code>. None of them is implemented, and no number in those sections is a result. The hand-over tables quote recorded results. The architecture diagram on the <a href="/architecture/">Architecture</a> page shades these parts as planned. Per the project rule, a line goes on a CV only once the thing is built.
 </Callout>
 
 ## What Phase 3 handed over (for reference)
@@ -42,28 +42,18 @@ Phase 4 is done: see <a href="/phase-4-rag/">RAG answers</a> and <a href="/phase
 
 The LangGraph agent is **not** carried forward as the serving path. It stays as code and as an injection test harness.
 
-## Phase 5 · Evaluation as a system
+## What Phases 5 and 6 hand over
 
-**Goal:** quality is measured on every change, and a drop blocks the release.
+Phase 5 is closed ("Phase 5 CLOSED" in `results.md`); see <a href="/phase-5-evaluation/">Eval gates in CI</a>. Phase 6 runs on a server, deployed by CI (entries 6.2 to 6.8); see <a href="/phase-6-serving/">Serving &amp; deploy</a>. Phase 6 has no "CLOSED" roll-up yet, and two of its "done when" items are still open.
 
-- Golden sets versioned with DVC: classification test slice, duplicate pairs, NER gold, about 100 RAG questions, about 50 rated summarization threads, about 30 prompt-injection cases.
-- `triage eval all` runs every suite and writes a report. The LLM judge has a fixed rubric and model, **and its agreement with human ratings is measured**. Phase 3 already showed why that matters (J1 not met).
-- Prompts versioned with IDs, and every eval run records model and prompt versions.
-- CI runs a fast eval subset on every pull request and fails beyond a tolerance against the last release.
-
-*Adds:* agent evaluation and LLMOps tooling.
-*Done when:* CI blocks a pull request that lowers a tracked metric beyond tolerance (demonstrated once on purpose).
-
-## Phase 6 · Serving and deployment
-
-**Goal:** the system runs on a server, processes live issues, and redeploys from a git push.
-
-- FastAPI: `/triage`, `/agent` (SSE), `/health`, `/metrics`. The webhook only verifies (`X-Hub-Signature-256`) and enqueues, and Redis workers do the work.
-- A least-privilege GitHub App: read-only on the target repo (or polling with a token), write access only on the owned test repo.
-- Docker images per service, one Compose stack (API, worker, Postgres, Redis, MLflow, observability). GitHub Actions: lint → type check → tests → eval gate → build and push to GHCR → deploy over SSH. Pinned image tags for one-command rollback. Rate and request-size limits.
-
-*Adds:* deployment, CI/CD, containers.
-*Done when:* a push to `main` deploys, a new issue on the target repo is triaged in shadow mode within a minute, and the test repo gets labels and a comment.
+| Carried forward | Status | Open items |
+|---|---|---|
+| `triage eval` with three tiers, 13 suites, a release baseline of 18 gated metrics, and a CI gate behind branch protection | E5 met: a worsened pull request (#98) was blocked; editing the baseline to hide it also failed | The cost of a live (tier 3) run was not recorded; tier 2 and 3 reports are committed by the author and cannot be re-run by CI |
+| The LLM judge's metric kept advisory | Judge vs owner Spearman 0.24, below the rule | A human rating of a sample of RAG answers (still none) |
+| A queue-based service: `api`, `worker`, `poller`, Postgres, Redis, in one image and one Compose stack | D1 to D8 met; on the Oracle arm64 server, live webhook median 5 s, p95 6 s (n = 12) on the test repository | **A live latency number for new Godot issues**: the poller watches Godot read-only, but no new issue had arrived when 6.8 was written |
+| CI image build, GHCR push by commit, guarded deploy job, health-gated rollback | The deploy job ran for real from `workflow_dispatch` on `main`; all services healthy | **A deploy triggered by an ordinary push to `main`**, to be recorded once seen |
+| The writer: allowlist + owner check, labels and one comment on the test repository only | Labels matched the model on 12 of 12 test issues, one comment each | Labels not rated for correctness; a GitHub App instead of the fine-grained token |
+| — | — | No backups and no alerts (Phase 7); the image is 2.9 GB (trimming not done); one server, synthetic issues from one author |
 
 ## Phase 7 · Observability
 
@@ -95,21 +85,21 @@ README with the architecture, how to run it, a results table and screenshots. A 
 
 ## The skills map: built vs planned
 
-The project exists to close specific gaps from AI/ML job postings (PLAN.md §1). Status after Phase 4:
+The project exists to close specific gaps from AI/ML job postings (PLAN.md §1). Status after Phase 6:
 
 | Gap from the postings | Where | Status |
 |---|---|---|
 | Trained classification, NER, summarization models | Phases 1–3 | <Verdict v="kept" size="sm" /> classifier trained and evaluated; NER tagger trained (did not beat rules); summaries via an LLM API, evaluated |
 | Fine-tuning with defensible numbers (LoRA, before/after metrics) | Phase 2 | <Verdict v="kept" size="sm" /> full fine-tune vs LoRA r16 vs baseline, paired intervals |
 | Reranking in a RAG pipeline | Phases 3, 4 | <Verdict v="kept" size="sm" /> RAG pipeline built (retrieval, abstain gate, citations); duplicate reranking tested and <Verdict v="dropped" size="sm" />; hybrid fusion tested and not adopted |
-| Experiment tracking and LLMOps tools (MLflow, LangSmith/Langfuse, W&B) | Phases 1, 2, 5, 7 | MLflow tracking + registry built; Langfuse planned |
-| Monitoring beyond logs: dashboards, alerts, owned metrics | Phases 7, 8 | Planned |
+| Experiment tracking and LLMOps tools (MLflow, LangSmith/Langfuse, W&B) | Phases 1, 2, 5, 7 | <Verdict v="kept" size="sm" /> MLflow tracking + registry; versioned, hashed prompts and an eval harness with provenance (Phase 5); Langfuse planned |
+| Monitoring beyond logs: dashboards, alerts, owned metrics | Phases 7, 8 | `/metrics` (Prometheus format, bounded labels) and health checks exist; dashboards and alerts planned |
 | Anomaly detection | Phase 8 | Planned |
 | A real MCP server | Phase 4 | <Verdict v="kept" size="sm" /> read-only stdio server, five tools, tested from the official Python client (Claude Code check open) |
-| Agent evaluation and human feedback loops | Phases 4, 5, 8 | LangGraph agent evaluated against the pipeline on pre-registered rules and rejected (Phase 4); LLM-judge validation against human ratings done (Phase 3); CI gates and feedback UI planned |
+| Agent evaluation and human feedback loops | Phases 4, 5, 8 | LangGraph agent evaluated against the pipeline on pre-registered rules and rejected (Phase 4); LLM-judge validation against human ratings done (Phase 3) and enforced as a gating rule (Phase 5); <Verdict v="kept" size="sm" /> eval gates in CI; feedback UI planned |
 | Streaming, memory and guardrails in a named project | Phase 4 | <Verdict v="kept" size="sm" /> SSE progress events, Postgres conversation memory with retention, allowlist, budget and output guards, injection tests at four layers |
-| Deployment, CI/CD, containers | Phase 6 | Docker Compose used for MLflow and Postgres/pgvector; deployment and CI/CD planned |
+| Deployment, CI/CD, containers | Phases 5, 6 | <Verdict v="kept" size="sm" /> one non-root image checked in CI, Compose stack, GHCR images by commit, guarded SSH deploy with health-gated rollback, running on an arm64 server; a push-triggered deploy is <Verdict v="pending" size="sm" /> |
 
 <Callout kind="interview" title="How to talk about unfinished phases">
-"The models, the RAG pipeline, the service and the MCP server are built and evaluated. Deployment and monitoring are designed but not built: here's the plan and the criteria I'll judge it by." That's a stronger answer than vague claims, and it shows you know what "done" means for each part.
+"The models, the RAG pipeline, the evaluation gate and the deployed service are built and evaluated. Observability and live monitoring are designed but not built: here's the plan and the criteria I'll judge it by." That's a stronger answer than vague claims, and it shows you know what "done" means for each part.
 </Callout>

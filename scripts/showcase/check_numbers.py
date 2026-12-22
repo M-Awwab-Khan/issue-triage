@@ -29,6 +29,9 @@ RECORD = [
     ROOT / "docs" / "model-cards" / "issue-triage-modernbert.md",
     ROOT / "docs" / "ner_annotation_guide.md",
     ROOT / "docs" / "mcp.md",
+    ROOT / "docs" / "deploy.md",
+    ROOT / "docs" / "oracle-server.md",
+    ROOT / "docs" / "test-repo-setup.md",
     ROOT / "AGENTS.md",
 ]
 GENERATED = SITE / "data" / "generated"

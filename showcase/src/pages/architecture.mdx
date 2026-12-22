@@ -5,9 +5,10 @@ eyebrow: "01 · System design"
 lede: "What the finished system looks like, which parts exist today, and the offline research pipeline that produced every number on this site."
 wide: true
 tldr:
-  - "<strong>Two loops.</strong> An <em>online</em> loop (ingest → triage worker → store → API) that is partly built in Phase 4 (answer service, MCP server, memory), and an <em>offline</em> loop (data → train → evaluate → record) that is built and was used for every phase."
-  - "<strong>Every model in the triage worker exists and was measured</strong>: classifier (Phase 2), extractor, duplicate retriever and summarizer (Phase 3), and the cited answer stage (Phase 4). The answer service and an MCP server exposing the tools run locally; the webhook, queue and deployment are Phase 6."
+  - "<strong>Two loops.</strong> An <em>online</em> loop (ingest → triage worker → store → API) that runs on an arm64 server since Phase 6 (signed webhook and poller → Redis queue → worker → Postgres; deployed by CI), and an <em>offline</em> loop (data → train → evaluate → record) that is built and was used for every phase."
+  - "<strong>Every model in the triage worker exists and was measured</strong>: classifier (Phase 2), extractor, duplicate retriever and summarizer (Phase 3), and the cited answer stage (Phase 4). The worker runs the classifier, extractor and similar-issue search on every new issue; the answer service and the MCP server expose the rest."
   - "<strong>Shadow mode by design:</strong> the system reads <code>godotengine/godot</code> and stores predictions; maintainers label issues days later, which gives free delayed ground truth for live monitoring."
+  - "<strong>Quality gates:</strong> since Phase 5 a pull request that lowers a tracked metric beyond its tolerance cannot be merged (branch protection plus an eval gate in CI)."
   - "<strong>Reproducibility chain:</strong> git commit + DVC dataset hash + MLflow run ID for every number. GPU runs happen on Kaggle and are replayed into the local MLflow from a run record."
 ---
 import ArchSystem from "../components/diagrams/ArchSystem.astro";
@@ -95,7 +96,10 @@ The replay entry point, as it is in the repo:
 <tr><td>API</td><td>FastAPI + SSE events, Postgres conversation memory</td><td>in use (localhost)</td><td>Phase 4.7; auth, rate limits, deployment in Phase 6.</td></tr>
 <tr><td>MCP</td><td>official MCP Python SDK, stdio, five read-only tools</td><td>in use (local)</td><td>Phase 4.8; parity-tested against the project's own code.</td></tr>
 <tr><td>Agent</td><td>LangGraph state graph, allowlist, budget</td><td>tried, rejected</td><td>Phase 4.6: lower answer rate and 9 times slower than the fixed pipeline.</td></tr>
-<tr><td>Queue</td><td>Redis + arq/RQ</td><td>planned</td><td>Phase 6.</td></tr>
+<tr><td>Queue</td><td>Redis Streams, consumer group, dead-letter stream</td><td>in use</td><td>Phase 6: ack, reclaim, backoff; one job per (repo, issue).</td></tr>
+<tr><td>Containers</td><td>One multi-stage image, Docker Compose, non-root, read-only root FS</td><td>in use</td><td>Phase 6; image 2970 MB (torch), trimming not done.</td></tr>
+<tr><td>CI/CD</td><td>GitHub Actions: lint, tests, eval gate; release builds arm64, pushes to GHCR by commit, deploys over SSH</td><td>in use</td><td>Phases 5–6; branch protection on main.</td></tr>
+<tr><td>Hosting</td><td>Oracle Always Free Ampere A1 (arm64), Caddy for TLS</td><td>in use</td><td>Phase 6.8; only the webhook and /health are public.</td></tr>
 <tr><td>Observability</td><td>OpenTelemetry, Prometheus, Grafana, Tempo/Jaeger, Loki, Langfuse</td><td>planned</td><td>Phase 7.</td></tr>
 <tr><td>Drift / anomalies</td><td>Evidently; STL residual z-scores, Isolation Forest</td><td>planned</td><td>Phase 8.</td></tr>
 <tr><td>Quality gates</td><td>ruff, mypy, pytest (40+ test modules)</td><td>in use</td><td>Every PR passes lint, types and tests.</td></tr>
@@ -141,5 +145,5 @@ The replay entry point, as it is in the repo:
 </div>
 
 <Callout kind="caveat">
-Most of the online half is still a design. The answer service and MCP server run on localhost only, with no login and no deployment. Nothing on this site claims live traffic, live accuracy, dashboards or alerts yet. Those are Phases 6–8 on the <a href="/roadmap/">roadmap</a>.
+The online half now runs on one server: the triage service reads Godot in shadow mode and writes labels and a comment only on the owner's test repository. Nothing on this site claims live accuracy, dashboards, alerts, backups, drift monitoring or retraining. Those are Phases 7–8 on the <a href="/roadmap/">roadmap</a>.
 </Callout>

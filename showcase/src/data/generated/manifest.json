@@ -121,6 +121,26 @@
   "mcp_t5": {
    "source": "data/interim/mcp/results_t5.json",
    "sha256": "ccec3fe440a143ef42ce21a8d5290333c20a84af2c6e6f94a0b2861e50ecfeaf"
+  },
+  "eval_release": {
+   "source": "eval/release.json",
+   "sha256": "cd26d979c67914b4059179debf0ba43b544099c920fe1d7fa315acc9cb5fce12"
+  },
+  "eval_ci_latest": {
+   "source": "eval/reports/ci_latest.json",
+   "sha256": "1d9beee2139d1bc7cba9c25adddec5c3bfb23725b8493093ee238ee4111e3406"
+  },
+  "eval_tier3_latest": {
+   "source": "eval/reports/tier3_latest.json",
+   "sha256": "48a1b895702d7b146c14ef7c331eb5dc185b94c0ce046826ccc60f8df9ca6967"
+  },
+  "deploy_d5_latency": {
+   "source": "eval/reports/d5_latency.json",
+   "sha256": "9036d2f3a0ce69bd8f2092946d1b3f7e09c1877a59eb8bb0749ca16c6034ac97"
+  },
+  "deploy_d6_server_latency": {
+   "source": "eval/reports/d6_server_latency.json",
+   "sha256": "9e040a5414478c580d1f03fc6debb80dbddca0dae72ff7f8e44d9732860a808b"
   }
  }
 }

@@ -1,0 +1,77 @@
+---
+// Phase 6 deployed topology: what runs on the server, what is exposed, and which way data and writes flow.
+---
+<figure class="p6t full" aria-label="Deployed topology of the triage service">
+  <div class="wrap">
+    <svg viewBox="0 0 960 500" role="img" aria-label="GitHub, Caddy, api, Redis stream, worker, poller, Postgres and the write path">
+      <defs>
+        <marker id="p6a" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+          <path d="M0,0 L10,5 L0,10 z" fill="var(--ink-2)" />
+        </marker>
+        <marker id="p6w" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+          <path d="M0,0 L10,5 L0,10 z" fill="var(--accent)" />
+        </marker>
+      </defs>
+
+      <!-- outside world -->
+      <text x="20" y="22" class="zone">GitHub (internet)</text>
+      <g class="box ext"><rect x="20" y="34" width="250" height="70" rx="9" /><text x="34" y="60" class="t">godotengine/godot</text><text x="34" y="80" class="s">read-only · polled every 30 s</text><text x="34" y="96" class="s">never written to (shadow mode)</text></g>
+      <g class="box ext"><rect x="20" y="124" width="250" height="70" rx="9" /><text x="34" y="150" class="t">owner's test repository</text><text x="34" y="170" class="s">sends signed `issues` webhooks</text><text x="34" y="186" class="s">receives labels + one comment</text></g>
+
+      <!-- server zone -->
+      <rect x="320" y="10" width="620" height="480" rx="14" class="zonebox" />
+      <text x="336" y="32" class="zone">Oracle Always Free Ampere A1 · arm64 · Docker Compose</text>
+
+      <g class="box edge"><rect x="340" y="124" width="170" height="70" rx="9" /><text x="354" y="150" class="t">Caddy (TLS)</text><text x="354" y="170" class="s">forwards only</text><text x="354" y="186" class="s">/webhook/github, /health</text></g>
+      <g class="box"><rect x="560" y="124" width="170" height="70" rx="9" /><text x="574" y="150" class="t">api (FastAPI)</text><text x="574" y="170" class="s">verify HMAC → enqueue</text><text x="574" y="186" class="s">no model work here</text></g>
+      <g class="box"><rect x="560" y="236" width="170" height="78" rx="9" /><text x="574" y="262" class="t">Redis Stream</text><text x="574" y="282" class="s">consumer group, ack,</text><text x="574" y="298" class="s">reclaim, dead-letter</text></g>
+      <g class="box"><rect x="760" y="236" width="160" height="78" rx="9" /><text x="774" y="262" class="t">worker</text><text x="774" y="282" class="s">fetch text → triage</text><text x="774" y="298" class="s">→ store → (write)</text></g>
+      <g class="box"><rect x="340" y="236" width="170" height="78" rx="9" /><text x="354" y="262" class="t">poller</text><text x="354" y="282" class="s">conditional GET (ETag),</text><text x="354" y="298" class="s">304 = nothing new</text></g>
+      <g class="box"><rect x="760" y="360" width="160" height="78" rx="9" /><text x="774" y="386" class="t">Postgres</text><text x="774" y="406" class="s">model outputs only,</text><text x="774" y="422" class="s">purged after 30 days</text></g>
+      <g class="box guard"><rect x="560" y="360" width="170" height="78" rx="9" /><text x="574" y="386" class="t">GitHubWriter</text><text x="574" y="406" class="s">allowlist + owner check</text><text x="574" y="422" class="s">single send path</text></g>
+      <g class="box ro"><rect x="340" y="360" width="170" height="78" rx="9" /><text x="354" y="386" class="t">models (read-only)</text><text x="354" y="406" class="s">ONNX labels, indexes,</text><text x="354" y="422" class="s">mounted from the host</text></g>
+
+      <!-- flows -->
+      <line x1="270" y1="159" x2="338" y2="159" class="f" marker-end="url(#p6a)" />
+      <text x="276" y="150" class="fl">webhook</text>
+      <line x1="510" y1="159" x2="558" y2="159" class="f" marker-end="url(#p6a)" />
+      <line x1="645" y1="194" x2="645" y2="234" class="f" marker-end="url(#p6a)" />
+      <line x1="730" y1="275" x2="758" y2="275" class="f" marker-end="url(#p6a)" />
+      <line x1="510" y1="275" x2="558" y2="275" class="f" marker-end="url(#p6a)" />
+      <path d="M340,262 C300,262 300,80 272,72" class="f dash" marker-end="url(#p6a)" />
+      <text x="282" y="236" class="fl">GET</text>
+      <line x1="840" y1="314" x2="840" y2="358" class="f" marker-end="url(#p6a)" />
+      <path d="M800,314 C780,340 760,350 732,380" class="f w" marker-end="url(#p6w)" />
+      <path d="M560,410 C300,470 200,300 150,196" class="f w" marker-end="url(#p6w)" />
+      <text x="190" y="330" class="fl wl">labels + comment</text>
+      <text x="190" y="345" class="fl wl">(test repo only)</text>
+      <line x1="510" y1="400" x2="758" y2="300" class="f ro-l" />
+    </svg>
+  </div>
+  <figcaption class="small muted">
+    Grey arrows are reads and jobs; vermilion arrows are the only writes, and they pass through one guarded class.
+    <code>/triage</code>, <code>/ask</code> and <code>/metrics</code> have no login, so Caddy does not forward them: from outside they answer 404.
+  </figcaption>
+</figure>
+
+<style>
+  .p6t { margin: 1rem 0 1.8rem; max-width: 64rem; }
+  .wrap { overflow-x: auto; background: var(--surface); border: 1px solid var(--rule); border-radius: var(--radius); padding: 0.6rem; box-shadow: var(--shadow); }
+  svg { min-width: 680px; width: 100%; height: auto; display: block; font-family: var(--font-body); }
+  .zone { font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; fill: var(--muted); }
+  .zonebox { fill: none; stroke: var(--rule-strong); stroke-dasharray: 6 5; }
+  .box rect { fill: var(--surface-2); stroke: var(--ink); stroke-width: 1.4; }
+  .box.ext rect { fill: transparent; stroke: var(--ink-2); }
+  .box.edge rect { stroke: var(--s1); }
+  .box.guard rect { stroke: var(--accent); stroke-width: 2; }
+  .box.ro rect { stroke-dasharray: 4 3; }
+  .t { font-size: 13.5px; font-weight: 600; fill: var(--ink); }
+  .s { font-size: 11px; fill: var(--ink-2); font-family: var(--font-mono); }
+  .f { stroke: var(--ink-2); stroke-width: 1.5; fill: none; }
+  .f.dash { stroke-dasharray: 5 4; }
+  .f.w { stroke: var(--accent); stroke-width: 2; }
+  .f.ro-l { stroke: var(--rule-strong); stroke-dasharray: 3 4; }
+  .fl { font-size: 11px; fill: var(--muted); }
+  .fl.wl { fill: var(--accent); font-weight: 500; }
+  figcaption { margin-top: 0.5rem; }
+</style>

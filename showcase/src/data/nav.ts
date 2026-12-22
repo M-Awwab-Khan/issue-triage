@@ -23,6 +23,8 @@ export const NAV: NavGroup[] = [
       { href: "/phase-3-summarization/", label: "Phase 3 · Summaries", tag: "P3c", status: "done" },
       { href: "/phase-4-rag/", label: "Phase 4 · RAG answers", tag: "P4a", status: "done" },
       { href: "/phase-4-agent-service-mcp/", label: "Phase 4 · Agent, API, MCP", tag: "P4b", status: "done" },
+      { href: "/phase-5-evaluation/", label: "Phase 5 · Eval gates in CI", tag: "P5", status: "done" },
+      { href: "/phase-6-serving/", label: "Phase 6 · Serving & deploy", tag: "P6", status: "done" },
     ],
   },
   {
@@ -35,6 +37,7 @@ export const NAV: NavGroup[] = [
       { href: "/concepts/embeddings-and-retrieval/", label: "Embeddings & retrieval", tag: "C4" },
       { href: "/concepts/information-extraction/", label: "Information extraction", tag: "C5" },
       { href: "/concepts/llm-systems-and-safety/", label: "LLM systems & safety", tag: "C6" },
+      { href: "/concepts/mlops-and-deployment/", label: "MLOps, serving & deployment", tag: "C7" },
     ],
   },
   {
@@ -50,7 +53,7 @@ export const NAV: NavGroup[] = [
     items: [
       { href: "/decisions/", label: "Decision log", tag: "D" },
       { href: "/results/", label: "Results ledger", tag: "R" },
-      { href: "/roadmap/", label: "Roadmap (Phases 5–9)", tag: "→", status: "planned" },
+      { href: "/roadmap/", label: "Roadmap (Phases 7–9)", tag: "→", status: "planned" },
     ],
   },
 ];

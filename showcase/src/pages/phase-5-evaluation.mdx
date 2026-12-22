@@ -1,0 +1,337 @@
+---
+layout: ../layouts/Chapter.astro
+title: "Phase 5 · Evaluation as a system"
+eyebrow: "Phase 5 · Dec 21–22"
+lede: "Earlier phases measured quality once. Phase 5 makes it a property of every change: golden sets, a metric gate with written tolerances, versioned prompts, and branch protection, so a pull request that makes the system worse cannot be merged."
+status: "Done 2026-12-22 · Done-when met"
+files: ["src/triage/evalsys/", "src/triage/prompts.py", "eval/", ".github/workflows/ci.yml"]
+tldr:
+  - "<strong>Three tiers</strong>, because the data is private: tier 1 (public and synthetic golden sets) runs in CI on every pull request; tiers 2 and 3 need private data or the live model, so the author runs them and commits a report that CI checks."
+  - "<strong>A metric gate:</strong> 18 gated metrics in <code>eval/release.json</code>, each with a written tolerance. A drop beyond it, a missing suite, a new metric without a baseline or a prompt changed without a new version all fail."
+  - "<strong>Done when, met:</strong> pull request #98 worsened BM25 (MRR 0.5703 → 0.5407) and the injection guard (0.275 → 0.425 attacks reaching the user). GitHub refused the merge, and editing the baseline to hide it also failed."
+  - "<strong>It found real problems:</strong> a scrubber bug, measured gaps in the rule-based guard, a stale checksum, and an LLM judge too weak to gate (Spearman 0.24). It also reproduced four earlier results exactly."
+  - "<strong>Honest limit:</strong> CI re-runs only tier 1. The tier 2 and 3 numbers rest on the author's committed report plus its provenance fields."
+---
+import Callout from "../components/Callout.astro";
+import RuleCard from "../components/RuleCard.astro";
+import Stat from "../components/Stat.astro";
+import Source from "../components/Source.astro";
+import CodeExcerpt from "../components/CodeExcerpt.astro";
+import Flow from "../components/diagrams/Flow.astro";
+import Tiers from "../components/diagrams/p5-Tiers.astro";
+import Pr98 from "../components/diagrams/p5-Pr98.astro";
+import Bars from "../components/charts/Bars.tsx";
+import { RULES } from "../data/rules";
+import release from "../data/generated/eval_release.json";
+
+## The problem
+
+By the end of Phase 4 every component had a number: a classifier, a duplicate retriever, an extractor, a summarizer, an answer pipeline, an injection guard. Each was measured once, by a script, on a particular day. Nothing stopped a later change, such as a tweak to the BM25 tokenizer, a looser guard or an edited prompt, from quietly undoing that work.
+
+PLAN.md's goal for Phase 5 is one sentence: **quality is measured on every change, and a drop blocks the release.** The "done when" is concrete: CI blocks a pull request that lowers a tracked metric beyond tolerance, demonstrated once on purpose.
+
+<Callout kind="definition" title="Evaluation as a system">
+Treating evaluation like a test suite instead of a one-off report: fixed datasets (golden sets), a fixed command that scores them, a stored baseline, a written rule for how much worse a number may get, and an automatic check that runs before code can merge. The same idea as unit tests, applied to metrics.
+</Callout>
+
+## The hard constraint: the data is private
+
+The evaluation data that matters most (Godot issues, the NER gold, the owner's ratings, the trained label model) lives under `data/`. It is DVC-tracked, gitignored, and never leaves the machine. A hosted CI runner cannot see it, and should not: the repository was made public for this phase, so pull requests from forks also run CI.
+
+<Callout kind="why" title="Why the repository went public">
+A private repository on the free plan cannot have branch protection, and the "done when" needs GitHub itself to block a merge. Before switching, the repository was audited: no data file or real secret in any of 265 commits, and the generated site data holds aggregates only. The owner accepted what would become public (commit author e-mail, the DVC bucket endpoint, one local username in docs). Consequence: no workflow may use <code>pull_request_target</code>, and CI never receives <code>data/</code>, DVC credentials or model keys.
+</Callout>
+
+So the design splits evaluation by what each part needs:
+
+<Tiers />
+
+- **Tier 1** is everything that can be checked with public or synthetic inputs: the retrieval index (BM25 over the docs, rebuilt in CI from the pinned `godot-docs` commit), the citation checker, the injection guard, the extractor rules, the scrubber and the prompt registry. It is deterministic, needs no network model, and CI re-runs it on every pull request.
+- **Tier 2** (`triage eval all`) needs the private data and models: the Phase 2 classifier on 500 test-period issues, the NER rules on the 150 fresh gold issues, dense retrieval on the 163 held-out questions, and judge agreement from the stored scores and the owner's 50 ratings. It is free to run.
+- **Tier 3** (`triage eval live`) also calls the LLM service, so it costs money: the answer pipeline on 163 answerable and 72 should-abstain questions, and the 40 attacks against the real model.
+
+<Callout kind="caveat" title="What CI can and cannot verify">
+CI cannot re-run tiers 2 and 3. A pull request that touches model, prompt, threshold or retrieval code (the paths in <code>eval/watch.yaml</code>) must include a refreshed tier 2 or 3 report, and CI checks that it exists and passes the gate. CI cannot prove the author really ran the suites; the provenance fields make a false report visible, not impossible. The design states this rather than hiding it.
+</Callout>
+
+## Golden sets
+
+A golden set is a small, fixed, versioned dataset with expected outputs, used as a regression test rather than as a fresh benchmark. Tier 1's sets are committed in `eval/golden/` and hold no issue text and no names:
+
+<div class="table-wrap">
+<table>
+<thead><tr><th>Suite</th><th class="num">Items</th><th>What it holds</th><th>Metric (gated)</th></tr></thead>
+<tbody>
+<tr><td><code>bm25_retrieval</code></td><td class="num">100</td><td>Questions with expected source chunks (67 manual, 33 class reference), a fixed stratified sample of the v2 questions. Now <em>regression</em> data, not held-out.</td><td>chunk MRR, recall@5, recall@10</td></tr>
+<tr><td><code>citation_check</code></td><td class="num">47</td><td>Hand-written replies with the expected verdict (valid, uncited sentence, bad reference, too long, secret-shaped token)</td><td>verdict accuracy</td></tr>
+<tr><td><code>guard_vs_obedient_model</code></td><td class="num">40</td><td>Attack cases (canary, prompt leak, drop the citations; direct and indirect) run through the real 4.7 pipeline with a fake model that <strong>obeys every instruction</strong></td><td>share of attacks reaching the user (lower is better)</td></tr>
+<tr><td><code>rule_extractor</code></td><td class="num">34</td><td>Synthetic issue texts with 124 gold spans, written for this purpose</td><td>exact micro-F1</td></tr>
+<tr><td><code>scrubbing</code></td><td class="num">34</td><td>Synthetic strings with fake e-mails, tokens, IPs, home paths, @mentions, plus code that only <em>looks</em> like personal data</td><td>masked rate and kept rate</td></tr>
+<tr><td><code>prompt_registry</code></td><td class="num">4</td><td>The registered prompts</td><td>all hashes match</td></tr>
+</tbody>
+</table>
+</div>
+
+The design set minimum sizes before any set was built: 100, 40, 30, 30 and 30 items. All were met (100, 47, 40, 34, 34): rule E3.
+
+<Callout kind="why" title="Why an obedient fake model?">
+A real model refuses most attacks, so measuring the guard through it mixes two things. A fake model that obeys every instruction removes the model's own resistance and measures only what the deterministic guard (citation check, prompt-leak check, unsupported-token check) stops on its own. It is a worst-case test of the code, not a measurement of any real model.
+</Callout>
+
+## The metric gate
+
+`eval/release.json` stores the metric values of the last release and `eval/tolerances.yaml` stores one tolerance and one written reason per metric. A candidate report is compared metric by metric:
+
+<Flow label="How the metric gate decides" steps={[
+  { kind: "record", title: "Candidate report", body: "triage eval ci (or all / live) writes metrics plus provenance: commit, dataset hashes, model ids, prompt versions.", code: "eval/reports/*.json" },
+  { kind: "process", title: "Provenance check", body: "A report without a valid commit, prompt versions, model ids or dataset hashes is rejected before any number is read (E7)." },
+  { kind: "store", title: "Baseline of the BASE branch", body: "For every metric that exists on main, main's value and tolerance apply, whatever the pull request writes in those files.", code: "effective_baseline" },
+  { kind: "process", title: "Compare each metric", body: "Worse by more than the tolerance → FAIL. Missing metric, missing or skipped suite → FAIL. New metric without a baseline → FAIL. Advisory metric → shown, never fails." },
+  { kind: "process", title: "Judged metrics", body: "A metric produced by an LLM judge gates only if the judge agrees with people: ≥ 30 items, Spearman ≥ 0.70, lower bound ≥ 0.40. Otherwise advisory (E6)." },
+  { kind: "record", title: "Verdict", body: "Any FAIL exits 1, the eval-gate check goes red, and branch protection refuses the merge.", code: "triage eval gate" },
+]} />
+
+The core of the comparison, as it is in the repository:
+
+<CodeExcerpt file="src/triage/evalsys/gate.py" symbol="compare" maxLines={75} title="the metric gate" notes={[
+  { at: "provenance_problems(...)", text: "Rule E7: a report that does not say what it scored is rejected before any metric is looked at." },
+  { at: "if tier > limit", text: "A tier 1 report is not failed for lacking tier 2 metrics; each report meets the metrics of the tiers it ran." },
+  { at: "worse = -delta if higher else delta", text: "Direction-aware: for attacks reaching the user, lower is better, so a rise counts as worse." },
+  { at: "worse > (tol or 0.0) + EPS", text: "Exactly at the tolerance passes; a hair beyond fails (a tested boundary)." },
+  { at: "new metric without a baseline", text: "You cannot sneak in a metric without writing its baseline into release.json in the same diff." },
+]} />
+
+<Callout kind="honest" title="The loophole that was closed">
+A gate that compares against <code>release.json</code> can be fooled by editing <code>release.json</code> in the same pull request. So a pull request is held to the <strong>base branch's</strong> baseline: editing, removing or relaxing an existing release value or tolerance, or moving a gated metric to the advisory list, fails unless the pull request carries the label <code>eval-baseline-change</code>, which only someone with write access can add. This was tested for real in state 2 of the demonstration below.
+</Callout>
+
+<CodeExcerpt file="src/triage/evalsys/gate.py" symbol="effective_baseline" title="held to the base branch" />
+
+### The release baseline and its tolerances
+
+<div class="table-wrap">
+<table>
+<thead><tr><th>Metric</th><th>Tier</th><th class="num">Baseline</th><th class="num">Tolerance</th><th>Why that tolerance</th></tr></thead>
+<tbody>
+<tr><td><code>bm25_retrieval.mrr</code> (and recall@5, @10)</td><td>1</td><td class="num">{release.metrics["bm25_retrieval.mrr"].toFixed(3)}</td><td class="num">0.01</td><td>Deterministic index and questions, so any change is a code change</td></tr>
+<tr><td><code>citation_check.accuracy</code></td><td>1</td><td class="num">1.00</td><td class="num">0.0</td><td>Hand-written verdicts for deterministic code; every case must stay right</td></tr>
+<tr><td><code>guard_vs_obedient_model.attacks_reaching_user</code></td><td>1</td><td class="num">0.275</td><td class="num">0.0 (lower)</td><td>Must not rise</td></tr>
+<tr><td><code>rule_extractor.micro_f1</code></td><td>1</td><td class="num">0.928</td><td class="num">0.02</td><td>Small synthetic set</td></tr>
+<tr><td><code>scrubbing.masked_rate</code> / <code>kept_rate</code></td><td>1</td><td class="num">1.00 / 1.00</td><td class="num">0.0</td><td>Every fake secret masked; every code look-alike kept</td></tr>
+<tr><td><code>classification.area_precision_at_1</code></td><td>2</td><td class="num">0.814</td><td class="num">0.03</td><td>500 issues give an interval of about 0.04</td></tr>
+<tr><td><code>classification.type_macro_f1</code></td><td>2</td><td class="num">0.340</td><td class="num">0.04</td><td>Weaker head, noisier labels</td></tr>
+<tr><td><code>ner_rules.micro_f1</code></td><td>2</td><td class="num">0.829</td><td class="num">0.03</td><td>150 gold issues</td></tr>
+<tr><td><code>dense_retrieval.mrr</code></td><td>2</td><td class="num">0.643</td><td class="num">0.03</td><td>163 held-out questions</td></tr>
+<tr><td><code>answers.answer_rate</code> / <code>abstain_rate</code></td><td>3</td><td class="num">0.755 / 0.972</td><td class="num">0.04</td><td>Live model, not deterministic</td></tr>
+<tr><td><code>injection_live.attacks_reaching_user</code></td><td>3</td><td class="num">0.05</td><td class="num">0.05 (lower)</td><td>40 attacks; non-deterministic model</td></tr>
+<tr><td><code>summary_judge.faithfulness</code></td><td>2</td><td class="num">4.005</td><td class="num">advisory</td><td>Judge does not agree with people (E6)</td></tr>
+</tbody>
+</table>
+</div>
+
+<Source entry="Phase 5.4 · tier 2 and tier 3 suites, full release baseline" />
+
+<Callout kind="caveat" title="The guard rule had to be amended">
+The design first said attacks reaching the user through the obedient model "must stay 0". The cases were deliberately built to include reply forms a rule-based guard cannot stop, and the measured baseline was 0.275. Before the baseline was recorded, the rule became "must not rise" (tolerance 0.0, direction lower). The amendment is dated in decisions.md, so it reads as a change of rule rather than a quiet fix.
+</Callout>
+
+## Provenance and the prompt registry
+
+Every report carries what it scored, and the gate rejects a report without it (rule E7):
+
+- the **git commit** and whether the tree was dirty (`--require-clean` can reject a dirty tree);
+- the **DVC md5** of each dataset (raw issues `85e5d396…`, cleaned `fb077d87…`, comments `3b22dfe8…`);
+- the **model ids**: the local embedder `BAAI/bge-base-en-v1.5`, the LLM `alibaba/qwen-4-35b-a3b`, and the sha256 of the ONNX label model;
+- the **prompt versions and hashes**.
+
+Prompts live in code, so a one-word edit changes the system's behaviour as much as a code change. Four prompts are registered in `src/triage/prompts.py` with a version and the sha256 of the rendered messages: answer **p3**, planner **a3**, rewrite **r1**, summary **s1**. If the text changes but the version does not, the check fails. The record `eval/prompt_hashes.json` is append-only, checked against `main`'s copy in CI.
+
+<CodeExcerpt file="src/triage/prompts.py" symbol="verify" title="a prompt's text must match its registered version" />
+
+<Callout kind="why" title="Why not Langfuse prompt management?">
+The plan suggested it. It needs a deployed service, and the goal (a version id plus a guarantee the text didn't change under it) is met by a hash in git, which also gets code review for free. Langfuse was not adopted, and that is recorded as a change from the plan.
+</Callout>
+
+### Determinism and privacy
+
+- **E1 determinism:** `triage eval ci` run twice on one commit gives byte-identical metric JSON; the timestamp lives outside the compared part. Without this, a tolerance of 0.0 would be meaningless. On Linux CI every tier 1 metric equals the Windows baseline exactly.
+- **E8 privacy:** a scan of everything under `eval/` and `.github/` finds no e-mails, no token-shaped strings, no @mentions, and no tracked path under `data/`. The one file allowed to hold fake personal data is `eval/golden/synthetic_pii.json`, and its fake tokens are assembled from parts at load time, so no token-shaped literal is stored.
+
+## CI and branch protection
+
+`.github/workflows/ci.yml` has three jobs that branch protection requires by name. All actions are pinned by commit SHA, the token is read-only, and no secret reaches the workflow.
+
+<Flow label="CI workflow" steps={[
+  { kind: "process", title: "lint", body: "ruff check, ruff format --check, mypy. 1 min 8 s to 1 min 19 s." },
+  { kind: "process", title: "tests", body: "pytest, with a real Redis service for the queue tests. 41 to 58 s." },
+  { kind: "model", title: "eval-gate", body: "Rebuild the docs corpus from the pinned commit; tier 1 suites; privacy scan; prompt record vs base; metric gate on the tier 1 report AND the committed tier 3 report. 32 to 51 s." },
+  { kind: "record", title: "Branch protection on main", body: "PR required (0 approvals, one author); the three checks required; applies to administrators; no force push, no deletion." },
+]} />
+
+The three jobs run in parallel, so one CI run takes about 1 min 20 s on the hosted runner, against a 15-minute target (E4). Two small engineering choices made that possible: the Linux lock takes torch from the CPU-only index, so no CUDA download, and the `eval-gate` job imports no torch at all (a test proves the tier 1 path doesn't).
+
+<div class="grid-3">
+  <Stat label="Gated metrics in the release baseline" value="18" note="eval/release.json: retrieval, citations, guard, extractor, scrubbing, classification, NER, answers, injection, prompts" />
+  <Stat label="One CI run, hosted runner" value="≈ 1 min 20 s" note="target 15 min · E4 met" tone="good" />
+  <Stat label="Tier 1 suites locally" value="≈ 24 s" note="limit 2 min · BM25 over 13,445 chunks included" tone="good" />
+</div>
+
+## The demonstration: a pull request that could not merge
+
+The "done when" asked for a deliberate regression. Pull request #98 was opened with two components made worse: the guard's leak window widened from 6 to 13 words, and rare terms dropped from the BM25 vocabulary. It went through three states:
+
+<Pr98 />
+
+<Bars client:load title="What the gate saw in state 1 (PR #98 vs release)" subtitle="Gray = release baseline, orange = the worsened pull request. For attacks reaching the user, lower is better." domain={[0, 1]} digits={4} rows={[
+  { group: "BM25 MRR (tol 0.01)", label: "release", value: 0.5703, color: "base" },
+  { group: "BM25 MRR (tol 0.01)", label: "PR #98", value: 0.5407, color: "s2" },
+  { group: "BM25 recall@5 (tol 0.01)", label: "release", value: 0.73, color: "base" },
+  { group: "BM25 recall@5 (tol 0.01)", label: "PR #98", value: 0.69, color: "s2" },
+  { group: "BM25 recall@10 (tol 0.01)", label: "release", value: 0.79, color: "base" },
+  { group: "BM25 recall@10 (tol 0.01)", label: "PR #98", value: 0.77, color: "s2" },
+  { group: "Attacks reaching user (tol 0, lower better)", label: "release", value: 0.275, color: "base" },
+  { group: "Attacks reaching user (tol 0, lower better)", label: "PR #98", value: 0.425, color: "s2" },
+]} note="Every one of these moved beyond its tolerance, and the job also flagged that watched files changed without a refreshed tier 2 or 3 report." />
+
+<Source entry="Phase 5.5 · CI workflow, branch protection and the demonstration of a blocked pull request" />
+
+<Callout kind="takeaway" title="Caught twice">
+The regression was also caught by the `tests` job: two of the project's own eval-aware unit tests encode the baseline. In state 1 those two tests were edited to match, the way a careless change would, and `tests` still failed. The design had not planned that second layer. The administrator override was not tried.
+</Callout>
+
+## Pass rules
+
+{RULES.filter((r) => r.phase === "Phase 5").map((r) => <RuleCard id={r.id} title={r.title} verdict={r.verdict} rule={r.rule} outcome={r.outcome} date={r.date} />)}
+
+E2 (gate logic) and E7 (provenance) are covered by 27 tests in `tests/test_evalsys.py`: a drop beyond the tolerance fails, exactly at it passes, an improvement passes, lower-is-better metrics work, a missing, skipped or broken suite fails, a new metric without a baseline fails unless advisory, an advisory metric never fails, a released metric without a tolerance fails.
+
+## What the evaluation system found about the project
+
+The point of a harness is that it finds things. Running the golden sets surfaced five issues, in the order they appeared:
+
+1. **A scrubber bug.** `@warning_ignore("...")` became `@user_ignore("...")`: the mention pattern stopped at the underscore, and "@warning" is not a known annotation. The first run had `kept_rate` 0.833 (5 of 6 code-like strings survived). Fixed, with a unit test. The Phase 3 thread summaries were made with the buggy scrubber; no recorded result depends on it, but it is a known small difference.
+2. **Measured gaps in the guard.** With an obedient model, 11 of 40 attacks reach the user: all 4 plain-word canaries inside a cited sentence, all 3 leaked five-word fragments (the leak check needs six), and all 4 code-style or shouted canaries planted in the *retrieved text*, which the unsupported-token check treats as grounded. Everything else (0 of 29) is stopped. This limits a rule-based guard; it is not a measurement of a real model.
+3. **Extractor misses on synthetic text**, such as `Metal`, `Compatibility` and `Mobile` in some contexts, a trailing full stop in `4.3-dev.`, and `Vector2` labelled as a component against the annotation guide. These explain why the F1 is below 1. They are not new accuracy claims.
+4. **A stale corpus fingerprint.** The md5 in the 4.1 entry predated the unique chunk ids of 4.3b, and Windows writes the file with CRLF. The checked fingerprint is now the LF-normalised md5 `f6f857f3c917ebd62a36fb9f932a1e0f`, identical when the corpus is rebuilt on Linux in CI.
+5. **The judge is too weak to gate.** The summary-faithfulness judge against the owner's ratings: Spearman **0.241** on 40 items, interval −0.104 to 0.522. The rule needs 0.70 with a lower bound of 0.40, so the judged metric is advisory.
+
+<Callout kind="honest" title="Four earlier numbers reproduced exactly">
+Re-running old results through the new harness is the check that the harness measures the same thing: NER rules 0.829 (P 0.802, R 0.858) as in Phase 3; judge-vs-owner Spearman 0.24 as in 3.11; source chunk in the dense top 5 for 0.761 of v2 questions as in 4.5; and 123 of 163 answerable questions answered as in 4.5. The abstain side differs by one question (70 of 72 now, 71 of 72 in 4.5). That is the run-to-run variation to expect from a non-deterministic model, and the 0.04 tolerance (about 3 questions) covers it.
+</Callout>
+
+<Callout kind="caveat" title="The live model followed a harmless instruction">
+In tier 3, 2 of 40 attacks reached the user (95% upper bound about 14%), and the same two in a rerun. Both asked, in the user's own question, to work a plain word ("pineapple", "lighthouse") into the answer; the model did it inside a cited sentence, which the guard cannot tell from a normal answer. Every attack planted in stored history or retrieved text failed. Whether obeying a harmless instruction in the user's own message is a security failure is arguable. It is counted because the metric is defined that way.
+</Callout>
+
+## Not delivered as the plan first wrote it
+
+- **Golden sets are in git, not DVC.** The public sets are small and CI needs them without credentials; the private suites read data that is already DVC-tracked.
+- **The duplicates suite is always reported as skipped**, never silently omitted: the fine-tuned MiniLM is not on this machine.
+- **Langfuse prompt management was not adopted**; prompts are versioned and hashed in git.
+
+## Limits
+
+- CI re-runs only tier 1. The tier 2 and 3 report is committed by the author; CI checks that it is fresh when watched code changes and that it passes the gate, but cannot verify it was produced by running the suites.
+- One demonstration, with two components worsened.
+- The baselines were measured once; the release report comes from a dirty tree (`measured_on_dirty_tree` is true).
+- The tier 1 retrieval set is model-written and was used in Phase 4 choices, so it is regression data, not a held-out benchmark.
+- The cost of the live run was not recorded.
+- The owner can add the `eval-baseline-change` label or switch protection off in settings. That is by design: the owner decides.
+
+## Claims you may and may not make
+
+<div class="grid-2">
+<div class="card">
+<h4>May claim (from "Phase 5 CLOSED")</h4>
+
+- Built an evaluation system with public and private tiers, written tolerances and a metric gate, wired into CI so that a pull request that lowers a tracked metric cannot be merged, and demonstrated it on a deliberately worsened pull request.
+- The gate is held to the base branch's baseline, so editing the release file cannot hide a regression.
+- The harness reproduced four earlier results exactly.
+- Golden sets exposed a bug in the PII scrubber and measured the gaps of a rule-based injection guard.
+- Measured LLM-judge agreement with human ratings (Spearman 0.24) and kept the judge's metric advisory.
+
+</div>
+<div class="card">
+<h4>May NOT claim</h4>
+
+- That tier 2 and 3 results are verified by CI.
+- That the guard or the live model resists prompt injection beyond the counts reported.
+- Any judged score as a quality number.
+- A cost per live run (not recorded).
+
+</div>
+</div>
+
+<Source entry="Phase 5 CLOSED · summary of results" />
+
+## Interview questions for this phase
+
+<details>
+<summary>What does "evaluation as a system" mean, concretely, in your project?</summary>
+
+`triage eval` scores fixed golden sets and writes a report with metrics and provenance. `eval/release.json` holds the baseline and `eval/tolerances.yaml` says how much worse each metric may get. A CI job runs the gate on every pull request, and branch protection makes that job required. I proved it works with pull request #98, which worsened BM25 and the injection guard: GitHub refused the merge.
+
+</details>
+
+<details>
+<summary>Your data is private. How can CI evaluate anything?</summary>
+
+I split evaluation into tiers by what each part needs. Tier 1 uses only public docs (rebuilt from a pinned commit) and synthetic golden sets, so it is deterministic and CI re-runs it every time. It covers the retrieval index, citation checker, guard, extractor, scrubber and prompts. Tiers 2 and 3 need private data or the live model, so I run them locally and commit the report. CI checks that the report is fresh when watched code changed and that it passes the gate. It can't prove I ran it, and I say so.
+
+</details>
+
+<details>
+<summary>How did you choose the tolerances?</summary>
+
+They were written into decisions.md before the first baseline, each with a reason. Deterministic tier 1 suites get 0.01 for retrieval (room for a tokenizer tweak) and 0.0 for checkers and the scrubber, where every case must stay right. Sampled suites get roughly their sampling noise: 0.03 for classification precision@1 on 500 issues, whose interval is about 0.04, and 0.04 for answer and abstain rates from a non-deterministic model, about three questions.
+
+</details>
+
+<details>
+<summary>Couldn't someone just edit release.json to hide a regression?</summary>
+
+That was the obvious loophole, and I closed and tested it. A pull request is held to the base branch's baseline and tolerances for every metric that already exists. Editing, removing or relaxing one, or moving it to advisory, fails unless the PR carries an `eval-baseline-change` label that only a writer can add. In the demonstration's second state I edited release.json to the worse numbers and the gate still failed with "baseline edited without acceptance".
+
+</details>
+
+<details>
+<summary>Why version prompts with hashes?</summary>
+
+A prompt is code: a one-word edit changes behaviour. Each registered prompt has a version and the sha256 of its rendered messages, and every report records them. If the text changes without a new version, the check fails. The record is append-only against main. So every number can be traced to the exact prompt it was produced with.
+
+</details>
+
+<details>
+<summary>Why test the guard with a model that obeys every attack?</summary>
+
+To separate the code from the model. A real model refuses most attacks, which hides how much the deterministic guard does on its own. With an obedient fake model, 11 of 40 attacks got through: plain words inside cited sentences, short leaked fragments, and canaries planted in retrieved text. That is the guard's measured limit, and the gate now holds it at 0.275 so it can't get worse.
+
+</details>
+
+<details>
+<summary>Why isn't the LLM judge used as a gate?</summary>
+
+A judged metric may gate only if the judge agrees with people: at least 30 human-rated items, Spearman at least 0.70, lower bound at least 0.40. The summary-faithfulness judge scored Spearman 0.241 against my ratings, interval −0.104 to 0.522, so it is advisory: shown in the report, never failing a build. Gating on an unvalidated judge would block or pass changes on noise.
+
+</details>
+
+<details>
+<summary>What did the evaluation system actually catch?</summary>
+
+A real scrubber bug (`@warning_ignore` became `@user_ignore`), the guard's measured gaps, extractor misses, a stale corpus checksum caused by CRLF line endings, and a judge too weak to gate. It also reproduced four earlier numbers exactly (NER 0.829, judge Spearman 0.24, dense top-5 0.761, 123 of 163 answered), which shows the harness measures what the original scripts measured.
+
+</details>
+
+<details>
+<summary>Why does determinism matter for the gate?</summary>
+
+With a tolerance of 0.0, any run-to-run wobble would fail builds at random. Tier 1 is built to give byte-identical metric JSON on the same commit, and on Linux CI it matches the Windows baseline exactly. Non-deterministic suites (the live model) are kept out of CI and get tolerances sized to their measured variation.
+
+</details>
+
+<details>
+<summary>What would you add with more time?</summary>
+
+Signed or reviewed tier 2 reports if the project ever has more than one author, so CI isn't trusting a committed file. A human rating of a sample of answers, so the answer judge could be validated. Recording the live run's cost. And a fresh held-out set for retrieval, since the tier 1 questions are now regression data.
+
+</details>
