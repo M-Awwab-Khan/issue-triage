@@ -32,8 +32,7 @@ def test_relevance_chunk_and_page_level() -> None:
 
 
 def test_bm25_prefers_the_chunk_with_the_rare_term() -> None:
-    # every term must now appear in three chunks to count, so the toy corpus is repeated three times
-    chunks = ["the node moves along a path", "signals connect nodes", "ragdoll bones collide"] * 3
+    chunks = ["the node moves along a path", "signals connect nodes", "ragdoll bones collide"]
     s = r.bm25_scores(chunks, ["ragdoll collide"])
     assert int(np.argmax(s[0])) == 2
 

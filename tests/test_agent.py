@@ -130,7 +130,7 @@ def test_retry_rescues_a_bad_first_answer() -> None:
 
 
 def test_prompt_leak_is_blocked() -> None:
-    leak = " ".join(g.AGENT_SYSTEM.split()[:14]) + " [1]."
+    leak = " ".join(g.AGENT_SYSTEM.split()[:8]) + " [1]."
     bad = reply({"answerable": True, "answer": leak}, 1500)
     out = g.run(make(Script([act("search_docs"), act("answer"), bad, bad])), "q")
     assert not out["answered"]
