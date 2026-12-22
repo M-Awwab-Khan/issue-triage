@@ -1,0 +1,83 @@
+# The Oracle server: how it was set up (Phase 6.8)
+
+A runbook written as it was done, so it can be repeated or read later. Every command ran from the owner's Windows laptop over SSH, except where it says "GitHub" or "OCI".
+
+## 0. What we had and what that means
+- **Machine:** Oracle Cloud Always Free `VM.Standard.A1.Flex`, 2 OCPU, 12 GB RAM, 64 GB boot volume, Ubuntu 24.04, public IP `150.136.77.204`, region `us-ashburn-1`.
+- **A1 is ARM (aarch64), not x86.** This is the one fact that changed the plan. Our CI built `linux/amd64` images (the `ubuntu-latest` runner is x86), and an amd64 image does not run natively on ARM. Check with `uname -m` before anything else.
+- **Two firewalls.** Oracle has the cloud firewall (the VCN *security list*, outside the machine) and the machine's own `iptables`. Both must allow a port. Out of the box only port 22 is allowed in both.
+
+## 1. Install Docker and Git
+Docker's own apt repository (not Ubuntu's older `docker.io` package), so Compose v2 and buildx come with it:
+```
+sudo apt-get install -y ca-certificates curl git
+sudo install -m 0755 -d /etc/apt/keyrings
+sudo curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc
+echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu $(. /etc/os-release && echo $VERSION_CODENAME) stable" | sudo tee /etc/apt/sources.list.d/docker.list
+sudo apt-get update && sudo apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
+sudo usermod -aG docker ubuntu     # run docker without sudo after the next login
+```
+`$(dpkg --print-architecture)` prints `arm64` here, so apt picks the ARM packages by itself.
+
+## 2. Open the ports (both firewalls)
+We need 443 (the GitHub webhook, HTTPS) and 80 (Let's Encrypt proves we own the name by calling port 80 once).
+- **Cloud firewall (OCI CLI).** The VM's network card sits in a subnet, and the subnet has a security list. `security-list update` *replaces* the whole rule list, so first read the current rules, append the new ones, then write the list back (otherwise the SSH rule would be removed):
+  ```
+  oci compute vnic-attachment list -c <tenancy> --instance-id <instance>   # find the VNIC
+  oci network vnic get --vnic-id <vnic>                                    # find the subnet
+  oci network subnet get --subnet-id <subnet>                              # find the security list
+  oci network security-list get ...  > rules.json   # add tcp 80 and 443 from 0.0.0.0/0
+  oci network security-list update --security-list-id <id> --ingress-security-rules file://rules.json
+  ```
+- **Machine firewall.** Insert the accept rule *before* the final REJECT rule (order matters in iptables) and save it so it survives a reboot:
+  ```
+  sudo iptables -I INPUT 5 -p tcp -m multiport --dports 80,443 -m state --state NEW -j ACCEPT
+  sudo sh -c 'iptables-save > /etc/iptables/rules.v4'
+  ```
+Ports 8000 (the API), 5432 (Postgres) and 6379 (Redis) stay closed to the internet: Compose binds them to `127.0.0.1` only.
+
+## 3. TLS with Caddy
+Caddy is a web server that gets and renews a Let's Encrypt certificate by itself. It needs a *name*, not a bare IP. `150-136-77-204.sslip.io` is a free public DNS service that resolves a name containing an IP back to that IP, so no domain purchase is needed (a real domain can replace it later by changing one line).
+```
+sudo apt-get install -y caddy          # from Caddy's apt repository
+sudo install -m 644 Caddyfile /etc/caddy/Caddyfile && sudo systemctl reload caddy
+```
+The Caddyfile (`deploy/server/Caddyfile` in this repository) forwards **only** `/webhook/github` and `/health` to the API on `127.0.0.1:8000`. `/triage`, `/ask` and `/metrics` have no login, so they are not reachable from the internet. Anything else gets a 404. `TRUST_PROXY=true` is set in the server's `.env` because the API now sits behind our own proxy (it then trusts `X-Forwarded-For` for the per-client rate limit).
+
+## 4. Folder layout and the models
+```
+/home/ubuntu/triage/            (mode 700)
+  deploy/                        the Compose file, deploy scripts, and .env (mode 600)
+  data/interim/onnx/model_fp32.onnx
+  data/interim/rag/{answers_tau.json, corpus.jsonl, emb_bge-base.npz, issue_docs.jsonl, issue_emb_bge-base.npz}
+```
+`docker-compose.yml` mounts `../data/interim` (relative to `deploy/`) read-only. The images hold code only (rule D3). Only the six files the service reads were copied, about 650 MB, streamed with `tar | ssh tar` (one connection, no temporary archive).
+
+## 5. The server's `.env`
+Built from the laptop's `.env` by a script that prints names only, never values, and copied with `scp` to `deploy/.env`, mode 600. Two values are generated fresh for the server: `POSTGRES_PASSWORD` and `WEBHOOK_SECRET` (random). `WATCH_REPOS=godotengine/godot,<test repo>`: Godot is polled read-only (shadow mode), and the test repository is the only place writes go (`GITHUB_WRITE_REPOS`, owner check in code).
+
+## 6. CI builds ARM images
+`release.yml` now runs the `image` job on `ubuntu-24.04-arm`, a native arm64 GitHub runner (free for public repositories). The alternative, building arm64 on the x86 runner with QEMU emulation, is several times slower for a torch image. `uv.lock` already contained an aarch64 wheel for CPU torch, so no dependency change was needed. Consequence: the image runs on arm64 only (not on the laptop's Docker Desktop, which is x86; local development still builds from the Dockerfile).
+
+## 7. Letting GitHub deploy (the SSH key and the settings)
+- A new SSH key pair used for nothing else: `ssh-keygen -t ed25519`. The public half was appended to the server's `~/.ssh/authorized_keys` with `no-port-forwarding,no-agent-forwarding,no-X11-forwarding` in front. The private half went straight into the GitHub secret `DEPLOY_SSH_KEY` (`gh secret set ... < key`) and the local copy was deleted.
+- `DEPLOY_KNOWN_HOSTS` holds the server's host key from `ssh-keyscan`. Its fingerprint was compared with the one read from the server over the already-trusted SSH session (`ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`), so an impostor cannot be silently trusted. The job uses `StrictHostKeyChecking=yes`.
+- Other settings: secrets `DEPLOY_HOST`, `DEPLOY_USER`; variable `DEPLOY_PATH=/home/ubuntu/triage/deploy`; environment `production`; and last, the variable `DEPLOY_ENABLED=true`.
+- **Pulling the image:** the deploy job logs the *server* in to GHCR with the workflow's own `GITHUB_TOKEN` (permission `packages: read`), sent over SSH on stdin. That token dies when the job ends, so no long-lived registry token sits on the server.
+
+## 8. GitHub webhook on the test repository
+Created with `gh api repos/<owner>/<test repo>/hooks`: payload URL `https://150-136-77-204.sslip.io/webhook/github`, content type JSON, event `issues` only, secret = the server's `WEBHOOK_SECRET` (read on the server and piped, never displayed). Godot cannot get a webhook (not ours), so it stays on the poller.
+
+## Day-to-day
+```
+ssh -i <key> ubuntu@150.136.77.204
+cd ~/triage/deploy && docker compose --env-file .env ps
+docker compose --env-file .env logs -f worker
+bash deploy/rollback.sh <commit sha>          # one command back to an older image
+```
+After a reboot Docker starts the containers again (`restart: unless-stopped`); Caddy and the iptables rules persist.
+
+## Limits and costs
+- Always Free means no charge within the free allowance, but Oracle can reclaim idle Always Free instances (it watches CPU, network and memory use). A running poller keeps it busy.
+- One server, no backups of Postgres, no alerting (Phase 7). Logs stay on the machine.
+- The ARM CPU is not the laptop CPU: latencies measured here are the ones that count for the server, see `docs/results.md`.

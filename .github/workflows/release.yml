@@ -36,7 +36,10 @@ concurrency:
 
 jobs:
   image:
-    runs-on: ubuntu-latest
+    # The server is an Oracle Ampere A1 (arm64), so the image is built natively on a GitHub arm64
+    # runner (free for public repositories). No QEMU emulation: building torch layers under
+    # emulation takes far longer. The image therefore runs on arm64 hosts only (decisions.md 6.8).
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 45
     permissions:
       contents: read
@@ -90,6 +93,7 @@ jobs:
     environment: production
     permissions:
       contents: read
+      packages: read # lets the short-lived workflow token pull the image on the server
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -114,6 +118,8 @@ jobs:
           DIR: ${{ vars.DEPLOY_PATH }}
           IMAGE: ${{ needs.image.outputs.image }}
           TAG: ${{ needs.image.outputs.tag }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ACTOR: ${{ github.actor }}
         run: |
           umask 077
           install -d ~/.ssh
@@ -122,6 +128,11 @@ jobs:
           ssh_opts="-i $HOME/.ssh/deploy_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes"
           # shellcheck disable=SC2086
           scp $ssh_opts -r deploy/docker-compose.yml scripts/deploy "$USER_NAME@$HOST:$DIR/"
+          # Log the server in to GHCR with this job's own token (it expires when the job ends), so
+          # no long-lived registry token has to be kept on the server. Sent on stdin, never in argv.
+          # shellcheck disable=SC2086
+          printf '%s' "$GHCR_TOKEN" | ssh $ssh_opts "$USER_NAME@$HOST" \
+            "docker login ghcr.io -u '$ACTOR' --password-stdin"
           # shellcheck disable=SC2086
           ssh $ssh_opts "$USER_NAME@$HOST" \
             "cd '$DIR' && COMPOSE_DIR='$DIR' IMAGE='$IMAGE' bash deploy/deploy.sh '$TAG'"
