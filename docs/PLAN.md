@@ -381,7 +381,7 @@ Alerts and SLOs:
 - Issue-volume anomaly (Phase 8).
 - Route alerts to Discord, Slack or email.
 
-**Steps (design and rules O1 to O9 in decisions.md, 2026-12-22):** 7.1 design; 7.2 metrics, Prometheus and Grafana on the server; 7.3 tracing with context through the queue; 7.4 LLM tokens and cost; 7.5 logs with `trace_id` (Loki) and dashboards as JSON; 7.6 alerts, then results. Langfuse is not used (decision recorded). **7.2 code done 2026-12-22** (metrics in the worker, poller and API; Prometheus and Grafana in Compose; two dashboards); measured on the server after the deploy.
+**Steps (design and rules O1 to O9 in decisions.md, 2026-12-22):** 7.1 design; 7.2 metrics, Prometheus and Grafana on the server; 7.3 tracing with context through the queue; 7.4 LLM tokens and cost; 7.5 logs with `trace_id` (Loki) and dashboards as JSON; 7.6 alerts, then results. Langfuse is not used (decision recorded). **7.2 done 2026-12-22** (O7 met, O4 met except the LLM metrics of 7.4; deployed and measured on the server).
 
 Done when: one screenshot shows a single trace from webhook to LLM call with cost attached, dashboards are populated with live data, and one alert has fired and been received (trigger it on purpose).
 

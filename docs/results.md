@@ -14,6 +14,20 @@ Format:
 
 ---
 
+## 2026-12-22 · Phase 7.2 · metrics, Prometheus and Grafana on the server · O4 met except the LLM metrics (7.4), O7 met, O2 tested
+- What: the worker, the poller and the API expose Prometheus metrics; Prometheus (15 days) and Grafana run in the Compose stack on the Oracle server, bound to `127.0.0.1`, with two dashboards (service health and queue; model predictions and confidence) loaded from the repository. Deployed by CI from the merge of the release PR #115 (commit `1cd9846`, deploy job succeeded). Code: `src/triage/service/obs.py`; config: `deploy/observability/`.
+- **O7 exposure (port connect test from this PC to the server address, 4 s timeout):** open: 22, 80, 443. Timed out (filtered): 3000, 3100, 3200, 4317, 4318, 5432, 6379, 8000, 9090, 9101, 9102. Through the SSH tunnel (`-L 13000:127.0.0.1:3000`) the Grafana health endpoint answered (version 12.0.2, database ok), and an unauthenticated dashboard request got 401.
+- **O4 metrics (Prometheus on the server, after a live run of 12 synthetic issues on the test repository, the same script as 6.7 with 20 s spacing: median 6 s, p95 9 s, max 24 s, n = 12; report `eval/reports/o4_server_run.json`):**
+  - HTTP request duration histogram: present (250 requests counted, mostly the scrapes themselves).
+  - `triage_predictions_total`: 13 area labels and 12 type labels for 12 issues; `triage_confidence` count 12 (area); `triage_abstentions_total{target="area"}` present, value 0 (every issue got an area).
+  - `triage_queue_depth`: 3 series (stream, pending, dead), all 0 after the run. `triage_job_duration_seconds`: count 12. `triage_worker_jobs_total`: 12 ok. `triage_e2e_seconds`: count 12; median from the histogram 7.5 s (bucket estimate; the exact median from GitHub timestamps is the script's 6 s).
+  - `triage:ingest_lag_seconds`: 2 series (Godot and the test repository). Webhook deliveries counted by outcome.
+  - **Not yet present:** `llm_tokens_total` and `llm_cost_usd_total` (no series): they belong to 7.4, so O4 is **not fully met yet**. 180 series with the `triage_` prefix in all.
+- **O2 privacy:** a unit test fails if any series carries a label name outside a fixed allowlist, and a canary string in an issue title and body never appears in the worker, poller or API metrics (tests/test_obs.py, part of the 604 passing tests). Spans and logs are 7.3 and 7.5, so O2 is only half measured.
+- Memory on the server: Prometheus 25 MiB, Grafana 80 MiB (idle, a few hours of data); the machine shows 9.2 GiB available.
+- Limits: the live run is 12 synthetic issues from one author; the dashboards were shown to load and to be reachable, but I did not review every panel with real traffic; no Godot end-to-end number yet (the Godot series exists for ingest lag only, no new issue has been processed since 12:59 UTC); alerts do not exist yet (7.6).
+- Commit: the commit of this PR · MLflow: none.
+
 ## 2026-12-22 · Phase 6.8 · the service runs on the Oracle arm64 server, deployed by CI; live webhook median 5 s (n = 12); Godot watch running
 - What: the stack (`api`, `worker`, `poller`, Postgres, Redis; Caddy for TLS on the host) runs on an Oracle Always Free Ampere A1 machine (aarch64, 2 OCPU, 11 GiB usable RAM), set up as written in `docs/oracle-server.md`. The image was built by CI on a native arm64 runner and checked by `check_image.py` (rule D3, passed on arm64). The `deploy` job ran for real: a workflow run on `main` (run 51064753110, started with `workflow_dispatch`, not by a push) built the image, copied the Compose file and scripts over SSH with a pinned host key, logged the server in to GHCR with the job's own token and ran `deploy.sh`; the job succeeded and the server then showed `api`, `worker`, `poller`, `postgres`, `redis` all `healthy` on tag `0774b4c`, with `/health` reporting `ok` for database, label model, both indexes and Redis.
 - Exposure checked from outside: `https://150-136-77-204.sslip.io/health` answers; `/triage` and `/metrics` answer 404 (Caddy forwards only `/webhook/github` and `/health`).
