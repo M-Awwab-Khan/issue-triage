@@ -1,0 +1,127 @@
+# Phase 6.6: build the image, check it, push it to GHCR tagged by commit, and (only when switched
+# on) deploy it. Rule D7 in decisions.md.
+#
+# - On a pull request that touches the image: build and check, never push, no secrets, no deploy.
+# - On a push to main: build, check, push `ghcr.io/<owner>/issue-triage:<commit sha>`. There is no
+#   floating `latest`: every deployment names the commit it runs.
+# - The `deploy` job runs only when the repository VARIABLE `DEPLOY_ENABLED` is exactly `true` and
+#   the SSH secrets exist. Until a server exists it is skipped, and this file does NOT claim that a
+#   push to main deploys.
+name: Release
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - Dockerfile
+      - .dockerignore
+      - pyproject.toml
+      - uv.lock
+      - src/**
+      - configs/**
+      - deploy/**
+      - scripts/deploy/**
+      - scripts/phase6/**
+      - .github/workflows/release.yml
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false # never cancel a release half way
+
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      packages: write # only this job can push to GHCR
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+      image: ${{ steps.meta.outputs.image }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Name the image
+        id: meta
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          echo "image=$image" >> "$GITHUB_OUTPUT"
+          echo "tag=${GITHUB_SHA}" >> "$GITHUB_OUTPUT"
+
+      - name: Build (loaded locally, not pushed yet)
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          load: true
+          push: false
+          provenance: false
+          tags: ${{ steps.meta.outputs.image }}:${{ steps.meta.outputs.tag }}
+
+      - name: Check the image (rule D3)
+        run: python3 scripts/phase6/check_image.py "${{ steps.meta.outputs.image }}:${{ steps.meta.outputs.tag }}"
+
+      - name: Log in to GHCR
+        if: github.event_name != 'pull_request'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Push (main only), tagged by commit
+        if: github.event_name != 'pull_request'
+        run: docker push "${{ steps.meta.outputs.image }}:${{ steps.meta.outputs.tag }}"
+
+  deploy:
+    needs: image
+    # Off until a server exists: the variable must be exactly "true". A fork or a pull request
+    # never gets here.
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && vars.DEPLOY_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: production
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Check the deploy secrets exist
+        env:
+          HOST: ${{ secrets.DEPLOY_HOST }}
+          USER_NAME: ${{ secrets.DEPLOY_USER }}
+          KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          KNOWN: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+          DIR: ${{ vars.DEPLOY_PATH }}
+        run: |
+          for v in HOST USER_NAME KEY KNOWN DIR; do
+            if [ -z "${!v}" ]; then echo "missing deploy setting: $v" >&2; exit 1; fi
+          done
+
+      - name: Copy the Compose file and scripts, then deploy this commit
+        env:
+          HOST: ${{ secrets.DEPLOY_HOST }}
+          USER_NAME: ${{ secrets.DEPLOY_USER }}
+          KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          KNOWN: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+          DIR: ${{ vars.DEPLOY_PATH }}
+          IMAGE: ${{ needs.image.outputs.image }}
+          TAG: ${{ needs.image.outputs.tag }}
+        run: |
+          umask 077
+          install -d ~/.ssh
+          printf '%s\n' "$KEY" > ~/.ssh/deploy_key
+          printf '%s\n' "$KNOWN" > ~/.ssh/known_hosts # the host key is pinned: no trust-on-first-use
+          ssh_opts="-i $HOME/.ssh/deploy_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes"
+          # shellcheck disable=SC2086
+          scp $ssh_opts -r deploy/docker-compose.yml scripts/deploy "$USER_NAME@$HOST:$DIR/"
+          # shellcheck disable=SC2086
+          ssh $ssh_opts "$USER_NAME@$HOST" \
+            "cd '$DIR' && COMPOSE_DIR='$DIR' IMAGE='$IMAGE' bash deploy/deploy.sh '$TAG'"
