@@ -19,6 +19,7 @@ from typing import Any
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
+from triage.service import tracing
 from triage.service.queue import JobQueue
 
 log = logging.getLogger("triage.webhook")
@@ -92,9 +93,13 @@ def make_router(
         if repos and repo not in repos:
             count("ignored")
             return JSONResponse({"status": "ignored"})
-        queued = queue.enqueue(
-            new_issue_job(repo, issue, "webhook"), dedupe_key(repo, issue["number"])
-        )
+        with tracing.span(
+            "webhook.receive", {"issue.number": int(issue["number"]), "issue.repo": repo}
+        ) as sp:
+            queued = queue.enqueue(
+                new_issue_job(repo, issue, "webhook"), dedupe_key(repo, issue["number"])
+            )
+            sp.set_attribute("job.queued", queued)
         count("queued" if queued else "duplicate")
         log.info("webhook %s repo=%s issue=%s queued=%s", event, repo, issue["number"], queued)
         return JSONResponse({"status": "queued" if queued else "duplicate"}, status_code=202)

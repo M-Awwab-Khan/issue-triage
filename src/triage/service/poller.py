@@ -13,7 +13,7 @@ import logging
 import time
 from collections.abc import Callable
 
-from triage.service import heartbeat
+from triage.service import heartbeat, tracing
 from triage.service.github_read import GitHubReader, RateLimited
 from triage.service.obs import PollerMetrics
 from triage.service.queue import JobQueue
@@ -40,7 +40,8 @@ class Poller:
         return f"{self.queue.stream}:watermark:{repo}"
 
     def poll_repo(self, repo: str) -> int:
-        issues, etag, changed = self.reader.list_new_issues(repo, self.etags.get(repo))
+        with tracing.suppressed():  # one trace per poll would be noise
+            issues, etag, changed = self.reader.list_new_issues(repo, self.etags.get(repo))
         self.etags[repo] = etag
         if self.metrics is not None:
             self.metrics.last_poll.set_to_current_time()
@@ -68,7 +69,12 @@ class Poller:
                 },
                 "poll",
             )
-            if self.queue.enqueue(job, dedupe_key(repo, issue.number)):
+            with tracing.span(
+                "poller.enqueue", {"issue.number": issue.number, "issue.repo": repo}
+            ) as sp:
+                accepted = self.queue.enqueue(job, dedupe_key(repo, issue.number))
+                sp.set_attribute("job.queued", accepted)
+            if accepted:
                 queued += 1
                 if self.metrics is not None:
                     self.metrics.queued.labels(repo).inc()

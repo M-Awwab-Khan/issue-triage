@@ -53,6 +53,8 @@ services:
       GITHUB_WRITE_TOKEN: ${GITHUB_WRITE_TOKEN:-}
       WEBHOOK_SECRET: ${WEBHOOK_SECRET:-}
       TRUST_PROXY: ${TRUST_PROXY:-}
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+      TRACING: ${TRACING:-on} # off: no spans, no trace fields in jobs (rule O3 compares)
       WIRO_API_KEY: ${WIRO_API_KEY:-}
       POLL_SECONDS: ${POLL_SECONDS:-15}
       POLL_BACKFILL: ${POLL_BACKFILL:-0}
@@ -130,6 +132,31 @@ services:
     security_opt: ["no-new-privileges:true"]
     restart: unless-stopped
 
+  # Traces (Phase 7.3): the application sends OTLP to the collector, which forwards to Tempo.
+  # Nothing here is published to the internet; Tempo's query port is on 127.0.0.1 for the tunnel.
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:0.130.0
+    command: ["--config=/etc/otelcol/config.yml"]
+    volumes:
+      - ./observability/otel-collector.yml:/etc/otelcol/config.yml:ro
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    depends_on: [tempo]
+    restart: unless-stopped
+
+  tempo:
+    image: grafana/tempo:2.8.1
+    command: ["-config.file=/etc/tempo.yml"]
+    ports:
+      - "127.0.0.1:3200:3200"
+    volumes:
+      - ./observability/tempo.yml:/etc/tempo.yml:ro
+      - tempodata:/var/tempo
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+
   grafana:
     image: grafana/grafana:12.0.2
     environment:
@@ -146,7 +173,7 @@ services:
       - ./observability/grafana/datasources.yml:/etc/grafana/provisioning/datasources/datasources.yml:ro
       - ./observability/grafana/dashboards.yml:/etc/grafana/provisioning/dashboards/dashboards.yml:ro
       - ./observability/dashboards:/var/lib/grafana-dashboards:ro
-    depends_on: [prometheus]
+    depends_on: [prometheus, tempo]
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     restart: unless-stopped
@@ -178,3 +205,4 @@ volumes:
   mlflowdata:
   promdata:
   grafanadata:
+  tempodata:

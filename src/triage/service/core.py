@@ -15,9 +15,15 @@ import time
 from collections.abc import Callable
 from typing import Any
 
+from triage.service import tracing
+
 REPORT_VERSION = 1
 QUERY_CHARS = 2000  # title plus the start of the body is what the similar-issue search embeds
 TYPE_NOTE = "weak head (macro-F1 about 0.37 on the 2025 test period): a guess, never applied"
+
+# step name -> span name (decisions.md, Phase 7 design). `similar` is the embedding plus the
+# nearest-neighbour search in one call, so there is no separate dup.embed span.
+SPAN_NAMES = {"labels": "triage.classify", "fields": "triage.extract", "similar": "dup.search"}
 
 Labels = Callable[[str, str], dict[str, Any]]
 Fields = Callable[[str, str], list[dict[str, Any]]]
@@ -60,7 +66,13 @@ class TriageEngine:
 
         def timed(name: str, fn: Callable[[], Any]) -> Any:
             t = time.perf_counter()
-            out = fn()
+            attrs = (
+                {"model.version": str(self.models.get("label_model", ""))}
+                if name == "labels"
+                else {}
+            )
+            with tracing.span(SPAN_NAMES[name], attrs):
+                out = fn()
             timings[name] = round((time.perf_counter() - t) * 1000, 1)
             return out
 
