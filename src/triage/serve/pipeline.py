@@ -21,6 +21,7 @@ from typing import Any
 
 from triage.agent import policy
 from triage.rag import answer as ans
+from triage.service import tracing
 
 Llm = Callable[[list[dict[str, str]], dict[str, Any], str, int], dict[str, Any]]
 Search = Callable[[str], tuple[list[dict[str, Any]], float]]
@@ -101,8 +102,11 @@ class Pipeline:
             query, rewritten = parse_rewrite(rep.get("content"), message)
 
         yield {"event": "retrieving"}
-        chunks, score = self.search(query)
-        chunks = chunks[: ans.K]
+        with tracing.span("rag.retrieve", {"rag.query_chars": len(query)}) as sp:
+            chunks, score = self.search(query)
+            chunks = chunks[: ans.K]
+            sp.set_attribute("rag.chunks", len(chunks))
+            sp.set_attribute("rag.top_score", round(float(score), 4))
         sources = [" > ".join(c["headings"]) for c in chunks]
         yield {"event": "retrieved", "sources": sources, "score": round(score, 4)}
 

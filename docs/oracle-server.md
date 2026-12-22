@@ -97,6 +97,16 @@ After a reboot Docker starts the containers again (`restart: unless-stopped`); C
 - **Turning tracing off:** set `TRACING=off` in the server's `.env` and recreate the three services (`docker compose --env-file .env up -d api worker poller`). Used for the overhead measurement (rule O3).
 - **Deliberate choices:** Redis is not auto-instrumented (the worker waits on Redis once a second, which would create about 86,000 spans a day; the queue hop is traced by hand as above). The poller's list calls are suppressed (a trace for every poll, mostly "304 Not Modified", would bury the real ones). Exceptions are recorded as a type name only, because an exception message can contain the issue text. Spans leave through a bounded background queue with a 3-second export timeout, so a slow or dead collector can lose spans but cannot slow or fail a job (rule O5).
 
+## LLM tokens, cost and latency (Phase 7.4)
+- **Where:** `src/triage/service/llm_obs.py` wraps the answer pipeline's model function. Around every call it makes an `llm.generate` span (provider, model, prompt version, purpose, input and output tokens, computed cost, finish reason; never the messages or the reply) and updates Prometheus: `llm_tokens_total{provider,direction,purpose}`, `llm_cost_usd_total{provider,purpose}`, `llm_requests_total{...,outcome}`, `llm_request_duration_seconds` and `llm_unpriced_requests_total`. The answer pipeline also gets a `rag.retrieve` span (query length, chunks, top score).
+- **The cost is computed, not billed.** It is `input tokens x input price + output tokens x output price`, from `configs/llm_prices.json` (the wiro.ai list prices already recorded in `results.md`: $0.06 and $0.36 per million tokens). If the provider changes its prices the file must be edited; a model with no row adds no cost and is counted in `llm_unpriced_requests_total`, so a missing price shows up instead of looking like a free call. The `cost` field in the provider's reply is not used because it was sometimes empty.
+- **Which endpoint:** only `/ask` calls the model (the rewrite of a follow-up question, and the answer). `/triage` and the worker never do, so the queue path costs nothing per issue.
+- **Try it on the server** (`/ask` is not public, so run it on the machine itself; the question is a docs question, not issue text):
+  ```
+  curl -N -X POST http://127.0.0.1:8000/ask -H 'content-type: application/json' -d '{"message": "How do I connect a signal in GDScript?"}'
+  ```
+  then open the dashboard "Triage LLM: tokens, cost and latency" or query `llm_cost_usd_total` in Prometheus.
+
 ## Limits and costs
 - Always Free means no charge within the free allowance, but Oracle can reclaim idle Always Free instances (it watches CPU, network and memory use). A running poller keeps it busy.
 - One server, no backups of Postgres, no alerting (Phase 7). Logs stay on the machine.
