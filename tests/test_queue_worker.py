@@ -509,3 +509,27 @@ def test_the_reader_raises_rate_limited_with_the_wait() -> None:
     with pytest.raises(RateLimited):
         reader_with(lambda r: httpx.Response(503)).get_issue(REPO, 1)
     assert reader_with(lambda r: httpx.Response(404)).get_issue(REPO, 1) is None
+
+
+def test_a_repository_token_is_used_only_for_that_repository() -> None:
+    import httpx
+
+    from triage.service.github_read import GitHubReader
+
+    seen: dict[str, str | None] = {}
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        seen[req.url.path] = req.headers.get("authorization")
+        return httpx.Response(200, json=[])
+
+    r = GitHubReader(
+        "default",
+        client=httpx.Client(
+            transport=httpx.MockTransport(handler), headers={"Authorization": "Bearer default"}
+        ),
+        repo_tokens={"Owner/Test": "scoped"},
+    )
+    r.list_new_issues("owner/test")
+    r.list_new_issues("godotengine/godot")
+    assert seen["/repos/owner/test/issues"] == "Bearer scoped"
+    assert seen["/repos/godotengine/godot/issues"] == "Bearer default"
