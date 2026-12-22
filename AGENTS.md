@@ -14,6 +14,7 @@ An end-to-end ML system that triages GitHub issues (classification, NER, duplica
 - **Record every decision** that changes the plan in `docs/decisions.md` (date, decision, why, alternatives). If a decision changes PLAN.md, update PLAN.md too.
 - Prefer small, reviewable steps and explain trade-offs briefly when choosing between approaches.
 - **Always open pull requests**: prefer opening small PR, so Awwab can review and better understand what changed and what we accomplished in every PR.
+- **Branches:** day-to-day PRs target `dev`, not `main`. A PR from `dev` to `main` is opened only when something must be deployed (a push to `main` builds the image and deploys to the server). Merge `dev` into `main` with a merge commit, then merge `main` back into `dev` so they do not drift. CI runs on both branches.
 
 ## Hard rules
 
