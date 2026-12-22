@@ -7,6 +7,19 @@ datasources:
     url: http://prometheus:9090
     isDefault: true
     editable: false
+  - name: Loki
+    uid: loki
+    type: loki
+    access: proxy
+    url: http://loki:3100
+    editable: false
+    jsonData:
+      derivedFields:
+        # a trace_id=... in a log line becomes a link to that trace in Tempo
+        - name: trace_id
+          matcherRegex: 'trace_id=([0-9a-f]{32})'
+          url: '$${__value.raw}'
+          datasourceUid: tempo
   - name: Tempo
     uid: tempo
     type: tempo
@@ -18,3 +31,8 @@ datasources:
         enabled: true
       tracesToMetrics:
         datasourceUid: prometheus
+      tracesToLogsV2:
+        datasourceUid: loki
+        filterByTraceID: false
+        customQuery: true
+        query: '{service=~".+"} |= "$${__trace.traceId}"'

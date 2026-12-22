@@ -55,6 +55,7 @@ services:
       TRUST_PROXY: ${TRUST_PROXY:-}
       OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
       TRACING: ${TRACING:-on} # off: no spans, no trace fields in jobs (rule O3 compares)
+      LOKI_URL: http://loki:3100 # log lines with trace ids (ignored when TRACING=off)
       WIRO_API_KEY: ${WIRO_API_KEY:-}
       POLL_SECONDS: ${POLL_SECONDS:-15}
       POLL_BACKFILL: ${POLL_BACKFILL:-0}
@@ -145,6 +146,18 @@ services:
     depends_on: [tempo]
     restart: unless-stopped
 
+  loki:
+    image: grafana/loki:3.5.0
+    command: ["-config.file=/etc/loki.yml"]
+    ports:
+      - "127.0.0.1:3100:3100"
+    volumes:
+      - ./observability/loki.yml:/etc/loki.yml:ro
+      - lokidata:/loki
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+
   tempo:
     image: grafana/tempo:2.8.1
     command: ["-config.file=/etc/tempo.yml"]
@@ -173,7 +186,7 @@ services:
       - ./observability/grafana/datasources.yml:/etc/grafana/provisioning/datasources/datasources.yml:ro
       - ./observability/grafana/dashboards.yml:/etc/grafana/provisioning/dashboards/dashboards.yml:ro
       - ./observability/dashboards:/var/lib/grafana-dashboards:ro
-    depends_on: [prometheus, tempo]
+    depends_on: [prometheus, tempo, loki]
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     restart: unless-stopped
@@ -206,3 +219,4 @@ volumes:
   promdata:
   grafanadata:
   tempodata:
+  lokidata:

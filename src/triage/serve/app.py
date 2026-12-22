@@ -34,7 +34,7 @@ from pydantic import BaseModel, Field
 from triage.serve import memory
 from triage.serve.pipeline import Llm, Pipeline
 from triage.service import health as svc_health
-from triage.service import llm_obs, tracing
+from triage.service import llm_obs, logs, tracing
 from triage.service import store as svc_store
 from triage.service.core import TriageEngine
 from triage.service.http import LimitsMiddleware, Metrics, Settings
@@ -250,6 +250,7 @@ def default_app() -> FastAPI:
         queue = JobQueue(client)
         checks["redis"] = svc_health.redis_check(client)
     watch = frozenset(r.strip() for r in os.environ.get("WATCH_REPOS", "").split(",") if r.strip())
+    logs.setup("triage-api")
     tracing.setup("triage-api")
     app = create_app(
         pipeline,
