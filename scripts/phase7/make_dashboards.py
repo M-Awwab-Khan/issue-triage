@@ -1,0 +1,259 @@
+"""Phase 7.2: write the Grafana dashboards as JSON (committed in deploy/observability/dashboards).
+
+Grafana dashboards are JSON, which is long and unreadable to review by hand. The panels are listed
+here as (title, queries, unit) and expanded into JSON, so a change is a few lines in this file.
+Run:  python scripts/phase7/make_dashboards.py
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+OUT = Path("deploy/observability/dashboards")
+DS = {"type": "prometheus", "uid": "prometheus"}
+
+
+def panel(
+    pid: int,
+    title: str,
+    queries: list[tuple[str, str]],
+    x: int,
+    y: int,
+    w: int = 12,
+    h: int = 8,
+    unit: str = "short",
+    kind: str = "timeseries",
+    desc: str = "",
+) -> dict[str, Any]:
+    return {
+        "id": pid,
+        "type": kind,
+        "title": title,
+        "description": desc,
+        "datasource": DS,
+        "gridPos": {"x": x, "y": y, "w": w, "h": h},
+        "fieldConfig": {"defaults": {"unit": unit}, "overrides": []},
+        "targets": [
+            {"refId": chr(65 + i), "expr": expr, "legendFormat": legend, "datasource": DS}
+            for i, (expr, legend) in enumerate(queries)
+        ],
+    }
+
+
+def dashboard(uid: str, title: str, panels: list[dict[str, Any]]) -> dict[str, Any]:
+    return {
+        "uid": uid,
+        "title": title,
+        "schemaVersion": 39,
+        "version": 1,
+        "editable": False,
+        "refresh": "30s",
+        "time": {"from": "now-6h", "to": "now"},
+        "tags": ["issue-triage"],
+        "panels": panels,
+    }
+
+
+def q(p: float, metric: str, by: str = "", window: str = "6h") -> str:
+    group = f"le, {by}" if by else "le"
+    return f"histogram_quantile({p}, sum by ({group}) (rate({metric}_bucket[{window}])))"
+
+
+def service() -> dict[str, Any]:
+    ps = [
+        panel(
+            1,
+            "Targets up (1 = scraped)",
+            [("up", "{{job}}")],
+            0,
+            0,
+            8,
+            6,
+            kind="stat",
+            desc="One series per scraped process: api, worker, poller, prometheus.",
+        ),
+        panel(
+            2,
+            "Queue depth",
+            [("triage_queue_depth", "{{state}}")],
+            8,
+            0,
+            8,
+            6,
+            desc="stream = waiting or in flight, pending = delivered not acknowledged, dead = dead-lettered.",
+        ),
+        panel(
+            3,
+            "Seconds since the last job finished OK",
+            [("time() - triage_worker_last_success_timestamp_seconds", "worker")],
+            16,
+            0,
+            8,
+            6,
+            unit="s",
+            desc="Grows while no issue arrives; read together with the queue depth.",
+        ),
+        panel(
+            4,
+            "Jobs per outcome (last 6 h)",
+            [("sum by (outcome) (increase(triage_worker_jobs_total[1h]))", "{{outcome}} per hour")],
+            0,
+            6,
+            12,
+        ),
+        panel(
+            5,
+            "Job duration p50 / p95",
+            [
+                (q(0.5, "triage_job_duration_seconds"), "p50"),
+                (q(0.95, "triage_job_duration_seconds"), "p95"),
+            ],
+            12,
+            6,
+            12,
+            unit="s",
+            desc="Fetch, models, store and write back. The first job after a start includes loading the models.",
+        ),
+        panel(
+            6,
+            "Issue created to result stored, p50 / p95 by repository",
+            [
+                (q(0.5, "triage_e2e_seconds", "repo"), "p50 {{repo}}"),
+                (q(0.95, "triage_e2e_seconds", "repo"), "p95 {{repo}}"),
+            ],
+            0,
+            14,
+            12,
+            unit="s",
+            desc="Includes the poll interval and the queue wait. Rule D5: median 30 s, p95 60 s.",
+        ),
+        panel(
+            7,
+            "Age of the newest issue seen",
+            [("triage:ingest_lag_seconds", "{{repo}}")],
+            12,
+            14,
+            12,
+            unit="s",
+            desc="Large on a quiet repository; not an error by itself.",
+        ),
+        panel(
+            8,
+            "Polls per outcome (per minute)",
+            [("sum by (outcome) (rate(triage_polls_total[5m])) * 60", "{{outcome}}")],
+            0,
+            22,
+            12,
+        ),
+        panel(
+            9,
+            "API requests per minute by path and status",
+            [
+                (
+                    "sum by (path, status) (rate(triage_http_requests_total[5m])) * 60",
+                    "{{path}} {{status}}",
+                )
+            ],
+            12,
+            22,
+            12,
+        ),
+        panel(
+            10,
+            "API latency p95 by path",
+            [(q(0.95, "triage_http_request_seconds", "path", "15m"), "{{path}}")],
+            0,
+            30,
+            12,
+            unit="s",
+        ),
+        panel(
+            11,
+            "Webhook deliveries and refusals (last 6 h)",
+            [
+                (
+                    "sum by (outcome) (increase(triage_webhook_deliveries_total[1h]))",
+                    "webhook {{outcome}}",
+                ),
+                ("increase(triage_rate_limited_total[1h])", "rate limited"),
+                ("increase(triage_body_too_large_total[1h])", "body too large"),
+            ],
+            12,
+            30,
+            12,
+        ),
+    ]
+    return dashboard("triage-service", "Triage service: health and queue", ps)
+
+
+def model() -> dict[str, Any]:
+    ps = [
+        panel(
+            1,
+            "Suggested areas (last 6 h)",
+            [
+                (
+                    'sum by (label) (increase(triage_predictions_total{target="area"}[6h]))',
+                    "{{label}}",
+                )
+            ],
+            0,
+            0,
+            12,
+            kind="barchart",
+        ),
+        panel(
+            2,
+            "Predicted type (last 6 h)",
+            [
+                (
+                    'sum by (label) (increase(triage_predictions_total{target="type"}[6h]))',
+                    "{{label}}",
+                )
+            ],
+            12,
+            0,
+            12,
+            kind="barchart",
+            desc="The type head is weak (macro-F1 about 0.37): shown, never applied.",
+        ),
+        panel(
+            3,
+            "Confidence p50 / p10 / p90",
+            [
+                (q(0.5, "triage_confidence", "target"), "p50 {{target}}"),
+                (q(0.1, "triage_confidence", "target"), "p10 {{target}}"),
+                (q(0.9, "triage_confidence", "target"), "p90 {{target}}"),
+            ],
+            0,
+            8,
+            12,
+            desc="Top score per issue (area: highest area probability). A drift in this is Phase 8 material.",
+        ),
+        panel(
+            4,
+            "Issues with no suggested area (abstentions, last 6 h)",
+            [
+                ('increase(triage_abstentions_total{target="area"}[6h])', "abstained"),
+                ('sum(increase(triage_predictions_total{target="type"}[6h]))', "issues predicted"),
+            ],
+            12,
+            8,
+            12,
+        ),
+    ]
+    return dashboard("triage-model", "Triage model: predictions and confidence", ps)
+
+
+def main() -> int:
+    OUT.mkdir(parents=True, exist_ok=True)
+    for name, d in {"service.json": service(), "model.json": model()}.items():
+        (OUT / name).write_text(json.dumps(d, indent=2) + "\n", encoding="utf-8", newline="\n")
+        print("wrote", OUT / name)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

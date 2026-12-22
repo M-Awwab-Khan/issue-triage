@@ -12,6 +12,7 @@ prev="$(current_tag)"
 
 if apply_tag "$tag"; then
   record "$tag" "$prev"
+  apply_monitoring || echo "warning: monitoring did not start (the application is deployed)" >&2
   echo "deployed $tag (previous: ${prev:-none})"
   exit 0
 fi
