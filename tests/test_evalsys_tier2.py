@@ -136,3 +136,18 @@ def test_the_committed_live_report_passes_the_gate_against_the_release_file() ->
     assert res.passed, gate.table(res)
     assert not any(r.status == "n/a" for r in res.rows)  # a live report covers every tier
     assert report["provenance"]["models"]["label_model_onnx_sha256"]  # names the exact model
+
+
+def test_the_duplicates_gap_is_listed_as_skipped_and_does_not_fail_a_local_run(
+    tmp_path: Path,
+) -> None:
+    from triage.evalsys.report import REGISTRY
+
+    out = run_suites(REGISTRY, 2, only=["duplicates"])["duplicates"]
+    assert out["status"] == "skipped" and "not on this machine" in out["reason"]
+    target = tmp_path / "r.json"
+    assert main(["eval", "all", "--only", "duplicates", "--out", str(target)]) == 0
+    assert (
+        json.loads(target.read_text(encoding="utf-8"))["suites"]["duplicates"]["status"]
+        == "skipped"
+    )
