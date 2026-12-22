@@ -5,6 +5,8 @@ GITHUB_TOKEN                       read-only token (without one the rate limit i
 WATCH_REPOS                        comma-separated owner/name list (poller)
 POLL_SECONDS                       default 15
 POLL_BACKFILL                      newest issues to triage on a repository's first poll, default 0
+GITHUB_WRITE_REPOS, GITHUB_OWNER,  the worker writes (labels + one comment) only when all three are
+GITHUB_WRITE_TOKEN                 set, only to those repositories, which the owner must own
 """
 
 from __future__ import annotations
@@ -12,6 +14,7 @@ from __future__ import annotations
 import logging
 import os
 import sys
+from typing import Any
 
 import psycopg
 import redis
@@ -20,9 +23,10 @@ from dotenv import load_dotenv
 from triage.service import store
 from triage.service.core import TriageEngine
 from triage.service.github_read import GitHubReader
+from triage.service.github_write import GitHubWriter
 from triage.service.poller import Poller
 from triage.service.queue import JobQueue
-from triage.service.worker import Worker
+from triage.service.worker import OnResult, Worker
 
 
 def _env(name: str) -> str:
@@ -30,6 +34,24 @@ def _env(name: str) -> str:
     if not value:
         raise RuntimeError(f"{name} must be set")
     return value
+
+
+def make_hook() -> OnResult | None:
+    """The writer hook, or None (pure shadow mode) unless the owner configured writes. Results for
+    repositories outside the allowlist (Godot) are stored and never written back."""
+    names = os.environ.get("GITHUB_WRITE_REPOS", "").split(",")
+    repos = frozenset(r.strip() for r in names if r.strip())
+    owner, token = os.environ.get("GITHUB_OWNER", ""), os.environ.get("GITHUB_WRITE_TOKEN", "")
+    if not (repos and owner and token):
+        logging.getLogger("triage.worker").info("shadow mode: no GitHub writes configured")
+        return None
+    writer = GitHubWriter(owner, repos, token)
+
+    def hook(repo: str, number: int, result: dict[str, Any]) -> None:
+        if repo.lower() in writer.allowed:
+            writer.apply(repo, number, result)
+
+    return hook
 
 
 def main(argv: list[str]) -> int:
@@ -48,7 +70,10 @@ def main(argv: list[str]) -> int:
     url = _env("DATABASE_URL")
     with psycopg.connect(url) as conn:
         store.ensure_schema(conn)
-    Worker(queue, reader, TriageEngine.from_real(), lambda: psycopg.connect(url)).run()
+    hook = make_hook()
+    Worker(
+        queue, reader, TriageEngine.from_real(), lambda: psycopg.connect(url), on_result=hook
+    ).run()
     return 0
 
 
