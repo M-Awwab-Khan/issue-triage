@@ -1,6 +1,6 @@
 # Deploying the service (Phase 6.6)
 
-Status: the images are built and pushed to GHCR by CI, and the deploy job exists, but **no server runs it yet**. Until you set `DEPLOY_ENABLED` to `true` the deploy job is skipped, and nothing here claims that a push to `main` deploys.
+Status: the images are built (arm64) and pushed to GHCR by CI. The server is an Oracle Ampere A1 machine; how it was set up, step by step, is in [oracle-server.md](oracle-server.md). Whether a push to `main` deploys is stated in `docs/results.md`, not here. Until you set `DEPLOY_ENABLED` to `true` the deploy job is skipped, and nothing here claims that a push to `main` deploys.
 
 ## What CI does
 - Every pull request that touches the image (Dockerfile, dependencies, `src/`, `configs/`, `deploy/`, the deploy scripts) builds the image and runs `scripts/phase6/check_image.py` on it (rule D3). It pushes nothing and has no secrets.

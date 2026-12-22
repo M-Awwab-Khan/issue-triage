@@ -1,0 +1,11 @@
+# Caddy on the server (Phase 6.8). Terminates TLS (automatic Let's Encrypt certificate) and forwards ONLY
+# the webhook and the health check to the API on 127.0.0.1:8000. /triage, /ask, /metrics stay private.
+150-136-77-204.sslip.io {
+	@public path /webhook/github /health
+	handle @public {
+		reverse_proxy 127.0.0.1:8000
+	}
+	handle {
+		respond "not found" 404
+	}
+}
