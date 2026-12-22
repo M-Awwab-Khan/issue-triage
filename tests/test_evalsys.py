@@ -391,3 +391,26 @@ def test_gate_command_blocks_an_unaccepted_baseline_edit(tmp_path: Path) -> None
     assert (
         main([*args, "--accept-baseline-change"]) == 0
     )  # the label: the PR's own baseline applies
+
+
+def test_the_embedding_id_in_provenance_matches_the_model_table() -> None:
+    from triage.dedup.embed import MODELS
+    from triage.evalsys.report import LOCAL_EMBEDDING_ID
+
+    assert LOCAL_EMBEDDING_ID == MODELS["bge-base"].hf_id
+
+
+def test_the_tier1_path_does_not_import_torch() -> None:
+    """The CI gate job has no torch: provenance and the tier 1 suites must work without it."""
+    import subprocess
+    import sys
+
+    code = (
+        "import sys\n"
+        "from triage.evalsys.report import REGISTRY, provenance\n"
+        "from triage.evalsys import cli, suites_tier1, suites_tier2\n"
+        "provenance()\n"
+        "assert 'torch' not in sys.modules, 'torch was imported'\n"
+    )
+    r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)  # noqa: S603
+    assert r.returncode == 0, r.stderr[-500:]

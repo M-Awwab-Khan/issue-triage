@@ -121,12 +121,16 @@ def dvc_hashes(path: Path = Path("dvc.lock")) -> dict[str, str]:
     return dict(sorted(out.items()))
 
 
+# The local embedding model, written out so that the evaluation system does not import torch
+# (the CI gate job has no torch); a test checks it equals `dedup.embed.MODELS`.
+LOCAL_EMBEDDING_ID = "BAAI/bge-base-en-v1.5"
+
+
 def model_ids() -> dict[str, str]:
     """The model identifiers this project's evaluations depend on."""
-    from triage.dedup.embed import MODELS
     from triage.threads import summarize as sm
 
-    return {"llm": sm.MODEL, "embedding_local": MODELS["bge-base"].hf_id}
+    return {"llm": sm.MODEL, "embedding_local": LOCAL_EMBEDDING_ID}
 
 
 def provenance(extra_models: dict[str, str] | None = None) -> dict[str, Any]:
