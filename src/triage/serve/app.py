@@ -34,8 +34,8 @@ from pydantic import BaseModel, Field
 from triage.serve import memory
 from triage.serve.pipeline import Llm, Pipeline
 from triage.service import health as svc_health
+from triage.service import llm_obs, tracing
 from triage.service import store as svc_store
-from triage.service import tracing
 from triage.service.core import TriageEngine
 from triage.service.http import LimitsMiddleware, Metrics, Settings
 from triage.service.queue import JobQueue
@@ -261,5 +261,8 @@ def default_app() -> FastAPI:
         webhook_secret=os.environ.get("WEBHOOK_SECRET") or None,
         watch_repos=watch,
     )
+    if pipeline is not None:
+        pipeline.llm = llm_obs.instrument(pipeline.llm, app.state.metrics.llm)
+        pipeline.search = llm_obs.traced_search(pipeline.search)
     tracing.instrument_app(app)
     return app

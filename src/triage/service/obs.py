@@ -33,6 +33,7 @@ log = logging.getLogger("triage.obs")
 # The only label names any series of ours may carry (rule O2).
 SAFE_LABEL_KEYS = frozenset(
     {"target", "label", "model_version", "outcome", "repo", "source", "state", "path", "method"}
+    | {"provider", "direction", "purpose"}
     | {"status", "le", "quantile"}
 )
 
@@ -93,6 +94,73 @@ class PredictionMetrics:
             scores = typ.get("scores") or {}
             if scores:
                 self.confidence.labels("type").observe(float(max(scores.values())))
+
+
+class LlmMetrics:
+    """Tokens, computed cost and latency of model calls (Phase 7.4). Labels: provider, purpose
+    (rewrite, answer, other), direction (input, output), outcome (ok, error): all fixed sets."""
+
+    def __init__(self, registry: CollectorRegistry, providers: tuple[str, ...] = ("wiro",)) -> None:
+        self.tokens = Counter(
+            "llm_tokens_total",
+            "Tokens sent to and received from the model",
+            ["provider", "direction", "purpose"],
+            registry=registry,
+        )
+        self.cost = Counter(
+            "llm_cost_usd_total",
+            "Cost in US dollars COMPUTED from token counts and list prices (not an invoice)",
+            ["provider", "purpose"],
+            registry=registry,
+        )
+        self.requests = Counter(
+            "llm_requests_total",
+            "Model calls",
+            ["provider", "purpose", "outcome"],
+            registry=registry,
+        )
+        self.seconds = Histogram(
+            "llm_request_duration_seconds",
+            "Time of one model call, retries inside the client included",
+            ["provider", "purpose"],
+            buckets=(0.5, 1, 2, 3, 5, 8, 13, 21, 34, 60, 120),
+            registry=registry,
+        )
+        self.unpriced = Counter(
+            "llm_unpriced_requests_total",
+            "Calls whose model has no row in the price table (their cost is not counted)",
+            ["provider"],
+            registry=registry,
+        )
+        for p in providers:  # series at zero, so dashboards and rate() have something to read
+            self.unpriced.labels(p)
+            for purpose in ("rewrite", "answer"):
+                self.cost.labels(p, purpose)
+                self.seconds.labels(p, purpose)
+                for d in ("input", "output"):
+                    self.tokens.labels(p, d, purpose)
+                for o in ("ok", "error"):
+                    self.requests.labels(p, purpose, o)
+
+    def record(
+        self,
+        provider: str,
+        model: str,
+        purpose: str,
+        outcome: str,
+        seconds: float,
+        tokens_in: int,
+        tokens_out: int,
+        cost: float | None,
+    ) -> None:
+        self.requests.labels(provider, purpose, outcome).inc()
+        self.seconds.labels(provider, purpose).observe(seconds)
+        self.tokens.labels(provider, "input", purpose).inc(tokens_in)
+        self.tokens.labels(provider, "output", purpose).inc(tokens_out)
+        if cost is not None:
+            self.cost.labels(provider, purpose).inc(cost)
+        elif outcome == "ok":
+            self.unpriced.labels(provider).inc()
 
 
 class QueueCollector(Collector):
