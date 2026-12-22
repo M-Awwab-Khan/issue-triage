@@ -109,6 +109,48 @@ services:
       redis: {condition: service_healthy}
     restart: unless-stopped
 
+  # ---- Phase 7 observability (decisions.md, "Phase 7 design") -----------------------------------
+  # Prometheus scrapes the api, worker and poller by service name on the Compose network. Both
+  # tools listen on 127.0.0.1 only; reach Grafana from your own PC with an SSH tunnel
+  # (docs/oracle-server.md). Images are pinned to an exact version.
+  prometheus:
+    image: prom/prometheus:v3.5.0
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=15d
+    ports:
+      - "127.0.0.1:9090:9090"
+    volumes:
+      - ./observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./observability/rules.yml:/etc/prometheus/rules.yml:ro
+      - promdata:/prometheus
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+
+  grafana:
+    image: grafana/grafana:12.0.2
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?set GRAFANA_ADMIN_PASSWORD in .env}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+    ports:
+      - "127.0.0.1:3000:3000"
+    volumes:
+      - grafanadata:/var/lib/grafana
+      - ./observability/grafana/datasources.yml:/etc/grafana/provisioning/datasources/datasources.yml:ro
+      - ./observability/grafana/dashboards.yml:/etc/grafana/provisioning/dashboards/dashboards.yml:ro
+      - ./observability/dashboards:/var/lib/grafana-dashboards:ro
+    depends_on: [prometheus]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+
   # Experiment tracking. SQLite backend + artifacts on a volume for Phase 1; moves to Postgres
   # when the stack is deployed (Phase 6). Artifacts are served through the server (HTTP), so
   # clients need no access to the volume.
@@ -134,3 +176,5 @@ volumes:
   redisdata:
   pgdata:
   mlflowdata:
+  promdata:
+  grafanadata:

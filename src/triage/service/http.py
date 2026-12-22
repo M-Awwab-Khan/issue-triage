@@ -20,6 +20,8 @@ from typing import Any
 
 from prometheus_client import CollectorRegistry, Counter, Histogram
 
+from triage.service.obs import PredictionMetrics
+
 Scope = MutableMapping[str, Any]
 Receive = Callable[[], Awaitable[MutableMapping[str, Any]]]
 Send = Callable[[MutableMapping[str, Any]], Awaitable[None]]
@@ -90,6 +92,7 @@ class Metrics:
         self.jobs = Counter(
             "triage_jobs_total", "Triage jobs by outcome", ["outcome"], registry=self.registry
         )
+        self.prediction = PredictionMetrics(self.registry)
         self.webhooks = Counter(
             "triage_webhook_deliveries_total",
             "Webhook deliveries by outcome",

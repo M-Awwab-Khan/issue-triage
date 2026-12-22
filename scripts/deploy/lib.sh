@@ -31,6 +31,13 @@ apply_tag() {
   wait_healthy "$tag"
 }
 
+# Monitoring (Prometheus, Grafana) is started after the app and does not decide success: a
+# monitoring failure is reported, never a reason to roll the application back.
+apply_monitoring() {
+  compose up -d prometheus grafana || return 1
+  compose kill -s HUP prometheus >/dev/null 2>&1 || true # pick up a changed scrape config
+}
+
 wait_healthy() {
   local tag="$1" deadline=$((SECONDS + ${HEALTH_TIMEOUT:-300}))
   while [ "$SECONDS" -lt "$deadline" ]; do
