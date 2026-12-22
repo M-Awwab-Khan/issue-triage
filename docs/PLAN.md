@@ -347,6 +347,7 @@ Steps (small PRs; **design fixed 2026-12-22, decisions.md "Phase 6 design"**; ow
 - 6.5 Dockerfiles and the Docker Compose stack. **Done 2026-12-22** (D3 met locally; one image, about 3 GB).
 - 6.6 CI/CD: images to GHCR by commit, the deploy job (off until a server exists), rollback. **Built 2026-12-22** (D7 shown with the scripts on a local Docker host; the workflow's first runs are recorded in 6.7).
 - 6.7 End-to-end runs, latency on the test repository and on Godot, results. **Test repository done 2026-12-22** (D5: median 16 s, p95 24 s, n = 12); the Godot watch run is still open.
+- 6.8 Server: Oracle arm64 machine, TLS, deploy by CI, live webhook. **Done 2026-12-22** (median 5 s on the test repository, n = 12; Godot watch running, no number yet). Steps in `docs/oracle-server.md`.
 
 
 ### Phase 7: Observability
