@@ -35,6 +35,8 @@ class SuiteResult:
     n: int
     metrics: dict[str, float]
     notes: str = ""
+    # for a judged metric: {metric: {n_items, spearman, spearman_ci_low, spearman_ci_high}}
+    agreement: dict[str, dict[str, float]] = field(default_factory=dict)
 
 
 SuiteFn = Callable[[], SuiteResult]
@@ -84,6 +86,8 @@ def run_suites(registry: Registry, max_tier: int, only: list[str] | None = None)
                 "metrics": {k: round(float(v), 6) for k, v in sorted(res.metrics.items())},
                 "notes": res.notes,
             }
+            if res.agreement:
+                out[name]["agreement"] = res.agreement
     return out
 
 
@@ -140,11 +144,17 @@ def provenance(extra_models: dict[str, str] | None = None) -> dict[str, Any]:
 
 
 def build_report(tier: str, suites: dict[str, Any], prov: dict[str, Any]) -> dict[str, Any]:
+    agreement = {
+        f"{name}.{metric}": a
+        for name, s in suites.items()
+        for metric, a in (s.get("agreement") or {}).items()
+    }
     return {
         "schema": SCHEMA,
         "meta": {"created_at": datetime.now(UTC).isoformat(timespec="seconds"), "tier": tier},
         "provenance": prov,
         "suites": suites,
+        "agreement": agreement,
     }
 
 

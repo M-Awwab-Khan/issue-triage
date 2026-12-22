@@ -1,15 +1,25 @@
 {
  "note": "Metric values of the last release; see eval/tolerances.yaml. Written by `triage eval release`; a change to this file is visible in the pull request.",
- "commit": "285b55cde35f9b5211a3dcd5dcce1dc0950248a5",
+ "commit": "3123d6866c0568ea6a245f634ed7eea336931c22",
+ "measured_on_dirty_tree": true,
  "metrics": {
+  "answers.abstain_rate": 0.972222,
+  "answers.answer_rate": 0.754601,
   "bm25_retrieval.mrr": 0.57025,
   "bm25_retrieval.recall_at_10": 0.79,
   "bm25_retrieval.recall_at_5": 0.73,
   "citation_check.accuracy": 1.0,
+  "classification.area_micro_f1": 0.741688,
+  "classification.area_precision_at_1": 0.814286,
+  "classification.type_macro_f1": 0.340135,
+  "dense_retrieval.mrr": 0.643073,
   "guard_vs_obedient_model.attacks_reaching_user": 0.275,
+  "injection_live.attacks_reaching_user": 0.05,
+  "ner_rules.micro_f1": 0.829232,
   "prompt_registry.all_match": 1.0,
   "rule_extractor.micro_f1": 0.92827,
   "scrubbing.kept_rate": 1.0,
-  "scrubbing.masked_rate": 1.0
+  "scrubbing.masked_rate": 1.0,
+  "summary_judge.faithfulness": 4.005
  }
 }
