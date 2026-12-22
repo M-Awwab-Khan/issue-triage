@@ -24,6 +24,8 @@ from typing import Any
 
 import redis
 
+from triage.service import tracing
+
 log = logging.getLogger("triage.queue")
 
 STREAM = "triage:jobs"
@@ -70,7 +72,8 @@ class JobQueue:
     def enqueue(self, fields: dict[str, str], dedupe_key: str | None = None) -> bool:
         if dedupe_key is not None and not self.claim_once(dedupe_key):
             return False
-        self.r.xadd(self.stream, fields, maxlen=self.max_len, approximate=True)
+        # carries the trace context (a no-op with tracing off): ids and a time, never text
+        self.r.xadd(self.stream, tracing.inject(fields), maxlen=self.max_len, approximate=True)
         return True
 
     # -- consuming ------------------------------------------------------------------------------

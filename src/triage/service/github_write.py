@@ -23,6 +23,7 @@ from typing import Any
 
 import httpx
 
+from triage.service import tracing
 from triage.service.github_read import API, RateLimited
 
 log = logging.getLogger("triage.github_write")
@@ -155,8 +156,12 @@ class GitHubWriter:
         """Labels = exactly the model's suggested areas; one comment, created or updated."""
         self._check(repo)
         labels = apply_labels_for(result)
-        self.apply_labels(repo, number, labels)
-        action = self.upsert_comment(repo, number, render_comment(result))
+        with tracing.span(
+            "github.write", {"issue.number": number, "github.labels": len(labels)}
+        ) as sp:
+            self.apply_labels(repo, number, labels)
+            action = self.upsert_comment(repo, number, render_comment(result))
+            sp.set_attribute("github.comment", action)
         log.info("wrote repo=%s issue=%d labels=%d comment=%s", repo, number, len(labels), action)
         return {"labels": labels, "comment": action}
 

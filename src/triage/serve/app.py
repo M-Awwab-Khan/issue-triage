@@ -35,6 +35,7 @@ from triage.serve import memory
 from triage.serve.pipeline import Llm, Pipeline
 from triage.service import health as svc_health
 from triage.service import store as svc_store
+from triage.service import tracing
 from triage.service.core import TriageEngine
 from triage.service.http import LimitsMiddleware, Metrics, Settings
 from triage.service.queue import JobQueue
@@ -249,7 +250,8 @@ def default_app() -> FastAPI:
         queue = JobQueue(client)
         checks["redis"] = svc_health.redis_check(client)
     watch = frozenset(r.strip() for r in os.environ.get("WATCH_REPOS", "").split(",") if r.strip())
-    return create_app(
+    tracing.setup("triage-api")
+    app = create_app(
         pipeline,
         connect,
         engine=TriageEngine.from_real(),
@@ -259,3 +261,5 @@ def default_app() -> FastAPI:
         webhook_secret=os.environ.get("WEBHOOK_SECRET") or None,
         watch_repos=watch,
     )
+    tracing.instrument_app(app)
+    return app

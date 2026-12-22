@@ -13,7 +13,7 @@ import time
 from collections.abc import Callable
 from typing import Any
 
-from triage.service import heartbeat, store
+from triage.service import heartbeat, store, tracing
 from triage.service.core import TriageEngine
 from triage.service.github_read import GitHubReader
 from triage.service.obs import WorkerMetrics
@@ -44,7 +44,8 @@ class Worker:
         f = job.fields
         repo, number, stamp = f["repo"], int(f["issue_number"]), f["source_stamp"]
         t0 = time.perf_counter()
-        issue = self.reader.get_issue(repo, number)
+        with tracing.span("ingest.fetch", {"issue.number": number}):
+            issue = self.reader.get_issue(repo, number)
         if issue is None or issue.state != "open":
             return "skipped"
         fetch_ms = (time.perf_counter() - t0) * 1000
@@ -77,8 +78,19 @@ class Worker:
         if job is None:
             return None
         started = time.perf_counter()
+        ctx = tracing.extract(job.fields)
+        if ctx is not None:
+            tracing.record_queue_wait(job.fields, ctx)
+        attrs = {
+            "issue.number": int(job.fields.get("issue_number", "0") or 0),
+            "issue.repo": job.fields.get("repo", ""),
+            "job.source": job.fields.get("source", ""),
+            "job.deliveries": job.deliveries,
+        }
         try:
-            outcome = self.handle(job)
+            with tracing.span("worker.job", attrs, context=ctx) as sp:
+                outcome = self.handle(job)
+                sp.set_attribute("job.outcome", outcome)
         except Exception as e:  # not acknowledged: the queue redelivers it after its backoff
             if self.metrics is not None:
                 self.metrics.job_done("error", time.perf_counter() - started)
