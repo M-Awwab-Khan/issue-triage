@@ -61,8 +61,8 @@ def q(p: float, metric: str, by: str = "", window: str = "6h") -> str:
     return f"histogram_quantile({p}, sum by ({group}) (rate({metric}_bucket[{window}])))"
 
 
-def service() -> dict[str, Any]:
-    ps = [
+def _service_panels() -> list[dict[str, Any]]:
+    return [
         panel(
             1,
             "Targets up (1 = scraped)",
@@ -185,7 +185,53 @@ def service() -> dict[str, Any]:
             12,
         ),
     ]
-    return dashboard("triage-service", "Triage service: health and queue", ps)
+
+
+def _relayout(panels: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Two columns, stat panels first row: keeps a split dashboard tidy without hand-set coordinates."""
+    y = 0
+    for i, p in enumerate(panels):
+        col = i % 2
+        p["gridPos"] = {"x": 12 * col, "y": y, "w": 12, "h": 8}
+        if col == 1:
+            y += 8
+    return panels
+
+
+def logs_panel(pid: int, title: str, expr: str, y: int) -> dict[str, Any]:
+    ds = {"type": "loki", "uid": "loki"}
+    return {
+        "id": pid,
+        "type": "logs",
+        "title": title,
+        "description": "Log lines carry trace_id=...; click it to open the trace in Tempo.",
+        "datasource": ds,
+        "gridPos": {"x": 0, "y": y, "w": 24, "h": 10},
+        "options": {"showTime": True, "wrapLogMessage": True, "sortOrder": "Descending"},
+        "targets": [{"refId": "A", "expr": expr, "datasource": ds}],
+    }
+
+
+def service() -> dict[str, Any]:
+    """Health of the processes and the HTTP surface (the queue and jobs are on the ingest board)."""
+    keep = {1, 9, 10, 11}
+    ps = _relayout([p for p in _service_panels() if p["id"] in keep])
+    y = 8 * ((len(ps) + 1) // 2)
+    ps.append(
+        logs_panel(20, "Warnings and errors (all services)", '{level=~"warning|error|critical"}', y)
+    )
+    return dashboard("triage-service", "Triage service: health and API", ps)
+
+
+def ingest() -> dict[str, Any]:
+    """The path from GitHub to a stored result: queue, jobs, latency, polls, and the worker log."""
+    keep = {2, 3, 4, 5, 6, 7, 8}
+    ps = _relayout([p for p in _service_panels() if p["id"] in keep])
+    y = 8 * ((len(ps) + 1) // 2)
+    ps.append(
+        logs_panel(21, "Worker and poller log", '{service=~"triage-worker|triage-poller"}', y)
+    )
+    return dashboard("triage-ingest", "Triage ingest: queue, jobs and latency", ps)
 
 
 def model() -> dict[str, Any]:
@@ -352,7 +398,12 @@ def llm() -> dict[str, Any]:
 
 def main() -> int:
     OUT.mkdir(parents=True, exist_ok=True)
-    for name, d in {"service.json": service(), "model.json": model(), "llm.json": llm()}.items():
+    for name, d in {
+        "service.json": service(),
+        "ingest.json": ingest(),
+        "model.json": model(),
+        "llm.json": llm(),
+    }.items():
         (OUT / name).write_text(json.dumps(d, indent=2) + "\n", encoding="utf-8", newline="\n")
         print("wrote", OUT / name)
     return 0

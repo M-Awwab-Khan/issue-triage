@@ -107,6 +107,11 @@ After a reboot Docker starts the containers again (`restart: unless-stopped`); C
   ```
   then open the dashboard "Triage LLM: tokens, cost and latency" or query `llm_cost_usd_total` in Prometheus.
 
+## Logs with trace ids: Loki (Phase 7.5)
+- **What:** every log line of the api, worker and poller carries `trace_id=<32 hex>` (a dash outside a span), also in `docker logs`. The same lines are pushed to Loki (`LOKI_URL=http://loki:3100`, 7 days of retention, port 3100 on 127.0.0.1 only) by `src/triage/service/logs.py`. If Loki is down the lines are dropped, not waited for.
+- **Find the logs of a trace:** in Grafana, Explore, choose Tempo, open the trace, click the logs button; or in Loki run `{service="triage-worker"} |= "<trace id>"`. From a log line, click the `trace_id` link to open the trace.
+- **Privacy:** the application logs ids, counts and outcomes only; exceptions are shipped by type name, never the message or traceback. The canary test of Phase 7 covers the log lines of every container.
+
 ## Limits and costs
 - Always Free means no charge within the free allowance, but Oracle can reclaim idle Always Free instances (it watches CPU, network and memory use). A running poller keeps it busy.
 - One server, no backups of Postgres, no alerting (Phase 7). Logs stay on the machine.

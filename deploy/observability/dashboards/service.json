@@ -1,6 +1,6 @@
 {
   "uid": "triage-service",
-  "title": "Triage service: health and queue",
+  "title": "Triage service: health and API",
   "schemaVersion": 39,
   "version": 1,
   "editable": false,
@@ -25,8 +25,8 @@
       "gridPos": {
         "x": 0,
         "y": 0,
-        "w": 8,
-        "h": 6
+        "w": 12,
+        "h": 8
       },
       "fieldConfig": {
         "defaults": {
@@ -47,255 +47,6 @@
       ]
     },
     {
-      "id": 2,
-      "type": "timeseries",
-      "title": "Queue depth",
-      "description": "stream = waiting or in flight, pending = delivered not acknowledged, dead = dead-lettered.",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "gridPos": {
-        "x": 8,
-        "y": 0,
-        "w": 8,
-        "h": 6
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "short"
-        },
-        "overrides": []
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "expr": "triage_queue_depth",
-          "legendFormat": "{{state}}",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          }
-        }
-      ]
-    },
-    {
-      "id": 3,
-      "type": "timeseries",
-      "title": "Seconds since the last job finished OK",
-      "description": "Grows while no issue arrives; read together with the queue depth.",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "gridPos": {
-        "x": 16,
-        "y": 0,
-        "w": 8,
-        "h": 6
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "s"
-        },
-        "overrides": []
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "expr": "time() - triage_worker_last_success_timestamp_seconds",
-          "legendFormat": "worker",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          }
-        }
-      ]
-    },
-    {
-      "id": 4,
-      "type": "timeseries",
-      "title": "Jobs per outcome (last 6 h)",
-      "description": "",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "gridPos": {
-        "x": 0,
-        "y": 6,
-        "w": 12,
-        "h": 8
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "short"
-        },
-        "overrides": []
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "expr": "sum by (outcome) (increase(triage_worker_jobs_total[1h]))",
-          "legendFormat": "{{outcome}} per hour",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          }
-        }
-      ]
-    },
-    {
-      "id": 5,
-      "type": "timeseries",
-      "title": "Job duration p50 / p95",
-      "description": "Fetch, models, store and write back. The first job after a start includes loading the models.",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "gridPos": {
-        "x": 12,
-        "y": 6,
-        "w": 12,
-        "h": 8
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "s"
-        },
-        "overrides": []
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "expr": "histogram_quantile(0.5, sum by (le) (rate(triage_job_duration_seconds_bucket[6h])))",
-          "legendFormat": "p50",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          }
-        },
-        {
-          "refId": "B",
-          "expr": "histogram_quantile(0.95, sum by (le) (rate(triage_job_duration_seconds_bucket[6h])))",
-          "legendFormat": "p95",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          }
-        }
-      ]
-    },
-    {
-      "id": 6,
-      "type": "timeseries",
-      "title": "Issue created to result stored, p50 / p95 by repository",
-      "description": "Includes the poll interval and the queue wait. Rule D5: median 30 s, p95 60 s.",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "gridPos": {
-        "x": 0,
-        "y": 14,
-        "w": 12,
-        "h": 8
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "s"
-        },
-        "overrides": []
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "expr": "histogram_quantile(0.5, sum by (le, repo) (rate(triage_e2e_seconds_bucket[6h])))",
-          "legendFormat": "p50 {{repo}}",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          }
-        },
-        {
-          "refId": "B",
-          "expr": "histogram_quantile(0.95, sum by (le, repo) (rate(triage_e2e_seconds_bucket[6h])))",
-          "legendFormat": "p95 {{repo}}",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          }
-        }
-      ]
-    },
-    {
-      "id": 7,
-      "type": "timeseries",
-      "title": "Age of the newest issue seen",
-      "description": "Large on a quiet repository; not an error by itself.",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "gridPos": {
-        "x": 12,
-        "y": 14,
-        "w": 12,
-        "h": 8
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "s"
-        },
-        "overrides": []
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "expr": "triage:ingest_lag_seconds",
-          "legendFormat": "{{repo}}",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          }
-        }
-      ]
-    },
-    {
-      "id": 8,
-      "type": "timeseries",
-      "title": "Polls per outcome (per minute)",
-      "description": "",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "gridPos": {
-        "x": 0,
-        "y": 22,
-        "w": 12,
-        "h": 8
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "short"
-        },
-        "overrides": []
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "expr": "sum by (outcome) (rate(triage_polls_total[5m])) * 60",
-          "legendFormat": "{{outcome}}",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          }
-        }
-      ]
-    },
-    {
       "id": 9,
       "type": "timeseries",
       "title": "API requests per minute by path and status",
@@ -306,7 +57,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 22,
+        "y": 0,
         "w": 12,
         "h": 8
       },
@@ -339,7 +90,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 30,
+        "y": 8,
         "w": 12,
         "h": 8
       },
@@ -372,7 +123,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 30,
+        "y": 8,
         "w": 12,
         "h": 8
       },
@@ -408,6 +159,37 @@
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
+          }
+        }
+      ]
+    },
+    {
+      "id": 20,
+      "type": "logs",
+      "title": "Warnings and errors (all services)",
+      "description": "Log lines carry trace_id=...; click it to open the trace in Tempo.",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 16,
+        "w": 24,
+        "h": 10
+      },
+      "options": {
+        "showTime": true,
+        "wrapLogMessage": true,
+        "sortOrder": "Descending"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "{level=~\"warning|error|critical\"}",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
           }
         }
       ]
