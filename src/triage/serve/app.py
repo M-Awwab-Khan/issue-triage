@@ -130,6 +130,7 @@ def create_app(
             metrics.jobs.labels("error").inc()
             raise HTTPException(status_code=500, detail="triage failed") from None
         metrics.jobs.labels("ok").inc()
+        metrics.prediction.record(result)
         log.info(
             "triage chars=%d ms=%s", len(req.title) + len(req.body), result["timings_ms"]["total"]
         )

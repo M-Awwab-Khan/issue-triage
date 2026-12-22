@@ -1,0 +1,8 @@
+# Recording rules (Phase 7.2); alert rules arrive in 7.6.
+groups:
+  - name: triage-recording
+    rules:
+      # How old the newest issue we have seen is. It grows on a quiet repository, so it is shown on
+      # a dashboard but is not an error by itself (an alert uses queue age and worker liveness).
+      - record: triage:ingest_lag_seconds
+        expr: time() - triage_newest_issue_timestamp_seconds

@@ -16,6 +16,7 @@ from typing import Any
 from triage.service import heartbeat, store
 from triage.service.core import TriageEngine
 from triage.service.github_read import GitHubReader
+from triage.service.obs import WorkerMetrics
 from triage.service.queue import Job, JobQueue
 
 log = logging.getLogger("triage.worker")
@@ -32,7 +33,9 @@ class Worker:
         connect: Callable[[], Any],
         consumer: str = "worker-1",
         on_result: OnResult | None = None,
+        metrics: WorkerMetrics | None = None,
     ) -> None:
+        self.metrics = metrics
         self.queue, self.reader, self.engine = queue, reader, engine
         self.connect, self.consumer, self.on_result = connect, consumer, on_result
 
@@ -56,6 +59,8 @@ class Worker:
             store.save_result(conn, repo, number, stamp, result)
         if self.on_result is not None:
             self.on_result(repo, number, result)
+        if self.metrics is not None:
+            self.metrics.stored(repo, f.get("created_at", ""), result)
         log.info(
             "job ok repo=%s issue=%d chars=%d fetch_ms=%.0f total_ms=%s deliveries=%d",
             repo,
@@ -71,9 +76,12 @@ class Worker:
         job = self.queue.next(self.consumer, block_ms)
         if job is None:
             return None
+        started = time.perf_counter()
         try:
             outcome = self.handle(job)
         except Exception as e:  # not acknowledged: the queue redelivers it after its backoff
+            if self.metrics is not None:
+                self.metrics.job_done("error", time.perf_counter() - started)
             log.error(
                 "job failed id=%s deliveries=%d: %s",
                 job.message_id,
@@ -82,6 +90,8 @@ class Worker:
             )
             return "error"
         self.queue.ack(job)
+        if self.metrics is not None:
+            self.metrics.job_done(outcome, time.perf_counter() - started)
         return outcome
 
     def run(self, stop: Callable[[], bool] = lambda: False) -> None:

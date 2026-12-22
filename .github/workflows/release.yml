@@ -127,7 +127,7 @@ jobs:
           printf '%s\n' "$KNOWN" > ~/.ssh/known_hosts # the host key is pinned: no trust-on-first-use
           ssh_opts="-i $HOME/.ssh/deploy_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes"
           # shellcheck disable=SC2086
-          scp $ssh_opts -r deploy/docker-compose.yml scripts/deploy "$USER_NAME@$HOST:$DIR/"
+          scp $ssh_opts -r deploy/docker-compose.yml deploy/observability scripts/deploy "$USER_NAME@$HOST:$DIR/"
           # Log the server in to GHCR with this job's own token (it expires when the job ends), so
           # no long-lived registry token has to be kept on the server. Sent on stdin, never in argv.
           # shellcheck disable=SC2086
