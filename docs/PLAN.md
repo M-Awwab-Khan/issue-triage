@@ -344,7 +344,7 @@ Steps (small PRs; **design fixed 2026-12-22, decisions.md "Phase 6 design"**; ow
 - 6.2 Triage core: result tables, `/triage`, `/health`, `/ready`, `/metrics`, request and rate limits. **Done 2026-12-22** (D4 met; the ONNX runner keeps torch because the similar-issue search needs it).
 - 6.3 Queue, worker, poller and the signed webhook handler. **Done 2026-12-22** (D1 and D6 met with tests; D8 for jobs, rows and logs).
 - 6.4 The GitHub writer and the test-repository setup (labels and one comment); the owner creates the repository and the App or token. **Writer done 2026-12-22** (D2 met against a fake GitHub); the live check on the test repository waits for the repository and token (`docs/test-repo-setup.md`).
-- 6.5 Dockerfiles and the Docker Compose stack.
+- 6.5 Dockerfiles and the Docker Compose stack. **Done 2026-12-22** (D3 met locally; one image, about 3 GB).
 - 6.6 CI/CD: images to GHCR by commit, the deploy job (off until a server exists), rollback.
 - 6.7 End-to-end runs, latency on the test repository and on Godot, results.
 

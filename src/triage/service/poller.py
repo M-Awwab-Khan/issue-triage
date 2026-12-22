@@ -13,6 +13,7 @@ import logging
 import time
 from collections.abc import Callable
 
+from triage.service import heartbeat
 from triage.service.github_read import GitHubReader, RateLimited
 from triage.service.queue import JobQueue
 from triage.service.webhook import dedupe_key, new_issue_job
@@ -84,6 +85,7 @@ class Poller:
         sleep: Callable[[float], None] = time.sleep,
     ) -> None:
         while not stop():
+            heartbeat.beat()
             queued = self.poll_once()
             if any(queued.values()):
                 log.info("poll queued %s", queued)

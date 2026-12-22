@@ -13,7 +13,7 @@ import time
 from collections.abc import Callable
 from typing import Any
 
-from triage.service import store
+from triage.service import heartbeat, store
 from triage.service.core import TriageEngine
 from triage.service.github_read import GitHubReader
 from triage.service.queue import Job, JobQueue
@@ -86,4 +86,5 @@ class Worker:
 
     def run(self, stop: Callable[[], bool] = lambda: False) -> None:
         while not stop():
+            heartbeat.beat()
             self.run_once()
