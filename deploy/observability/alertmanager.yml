@@ -1,0 +1,21 @@
+# Phase 7.6. Alertmanager receives alerts from Prometheus (rules.yml), groups them and posts to a
+# Discord channel. The webhook URL is a secret: it lives in the server's .env as ALERT_WEBHOOK_URL
+# and is written to /tmp/webhook_url by the container's start command, never into this file.
+# Messages carry the alert name, a one-line summary and numbers; the metrics hold no issue text
+# (rule O2), so neither can a message.
+route:
+  receiver: discord
+  group_by: [alertname]
+  group_wait: 10s # short on purpose: a queue that stopped should be reported within the minute
+  group_interval: 1m
+  repeat_interval: 4h
+
+receivers:
+  - name: discord
+    discord_configs:
+      - webhook_url_file: /tmp/webhook_url
+        send_resolved: true
+        title: '{{ if eq .Status "firing" }}FIRING{{ else }}RESOLVED{{ end }}: {{ .CommonLabels.alertname }}'
+        message: |-
+          {{ range .Alerts }}{{ .Annotations.summary }}
+          {{ end }}

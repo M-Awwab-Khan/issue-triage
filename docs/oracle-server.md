@@ -112,6 +112,12 @@ After a reboot Docker starts the containers again (`restart: unless-stopped`); C
 - **Find the logs of a trace:** in Grafana, Explore, choose Tempo, open the trace, click the logs button; or in Loki run `{service="triage-worker"} |= "<trace id>"`. From a log line, click the `trace_id` link to open the trace.
 - **Privacy:** the application logs ids, counts and outcomes only; exceptions are shipped by type name, never the message or traceback. The canary test of Phase 7 covers the log lines of every container.
 
+## Alerts: Prometheus rules, Alertmanager and Discord (Phase 7.6)
+- **Flow:** Prometheus evaluates `observability/rules.yml` every 30 s and sends firing alerts to Alertmanager (`127.0.0.1:9093`), which groups them and posts to the Discord channel webhook. A resolved alert is posted too.
+- **The webhook URL** is `ALERT_WEBHOOK_URL` in the server `.env` (mode 600). The Alertmanager container writes it to a file in memory at start; if it is empty the container logs `ALERT_WEBHOOK_URL not set` and alerts stay visible only in Prometheus and Grafana. After changing the value: `docker compose --env-file .env up -d --force-recreate alertmanager`. If the URL ever leaks, delete the webhook in Discord (channel, Integrations, Webhooks) and create a new one.
+- **Test the rules** (no server needed): `docker run --rm --entrypoint promtool -v "$PWD/deploy/observability:/t:ro" prom/prometheus:v3.5.0 test rules /t/rules_test.yml`.
+- **Fire one on purpose:** `docker compose --env-file .env stop worker`; within about 2 minutes `ProcessDown` arrives in Discord; `docker compose --env-file .env start worker` and the RESOLVED message follows.
+
 ## Limits and costs
 - Always Free means no charge within the free allowance, but Oracle can reclaim idle Always Free instances (it watches CPU, network and memory use). A running poller keeps it busy.
 - One server, no backups of Postgres, no alerting (Phase 7). Logs stay on the machine.
