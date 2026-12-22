@@ -44,6 +44,7 @@ class GitHubReader:
         client: httpx.Client | None = None,
         base_url: str = API,
         min_remaining: int = 20,
+        repo_tokens: dict[str, str] | None = None,
     ) -> None:
         headers = {"Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28"}
         if token:
@@ -51,9 +52,15 @@ class GitHubReader:
         self.client = client or httpx.Client(headers=headers, timeout=20.0)
         self.base_url = base_url.rstrip("/")
         self.min_remaining = min_remaining
+        # a token for one repository (a private test repository the default token cannot see)
+        self.repo_tokens = {k.lower(): v for k, v in (repo_tokens or {}).items()}
 
     def _get(self, path: str, params: dict[str, Any] | None, etag: str | None) -> httpx.Response:
         headers = {"If-None-Match": etag} if etag else {}
+        parts = path.split("/")
+        own = self.repo_tokens.get("/".join(parts[2:4]).lower()) if len(parts) > 3 else None
+        if own:
+            headers["Authorization"] = f"Bearer {own}"
         resp = self.client.get(f"{self.base_url}{path}", params=params, headers=headers)
         if resp.status_code in (403, 429):
             raise RateLimited(self._wait(resp))

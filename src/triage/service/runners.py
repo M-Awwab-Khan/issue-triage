@@ -61,7 +61,11 @@ def main(argv: list[str]) -> int:
         print("usage: python -m triage.service.runners worker|poller", file=sys.stderr)
         return 2
     queue = JobQueue(redis.Redis.from_url(_env("REDIS_URL")))
-    reader = GitHubReader(os.environ.get("GITHUB_TOKEN") or None)
+    # the write token is scoped to the test repository (Issues read and write), so it also reads it
+    write_repos = [r.strip() for r in os.environ.get("GITHUB_WRITE_REPOS", "").split(",")]
+    write_token = os.environ.get("GITHUB_WRITE_TOKEN", "")
+    own = {r: write_token for r in write_repos if r and write_token}
+    reader = GitHubReader(os.environ.get("GITHUB_TOKEN") or None, repo_tokens=own)
     if argv[0] == "poller":
         repos = [r.strip() for r in _env("WATCH_REPOS").split(",") if r.strip()]
         poller = Poller(reader, queue, repos, int(os.environ.get("POLL_BACKFILL", "0")))
