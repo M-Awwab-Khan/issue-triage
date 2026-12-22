@@ -1,0 +1,102 @@
+---
+import Base from "../../layouts/Base.astro";
+import Verdict from "../../components/Verdict.astro";
+import Callout from "../../components/Callout.astro";
+import { url } from "../../data/nav";
+import type { VerdictKind } from "../../lib/types";
+
+const PAGES = [
+  { href: "/concepts/metrics-and-statistics/", tag: "C1", title: "Metrics & statistics", blurb: "How every number on this site is computed, and how to tell a real improvement from noise.", items: ["accuracy vs macro/micro F1", "precision@1, recall@k, MRR", "entity-level exact/relaxed F1", "calibration, ECE, selective prediction", "bootstrap & paired intervals", "Wilson / zero-of-n upper bounds", "kappa & Spearman", "time splits & leakage"] },
+  { href: "/concepts/classical-text-ml/", tag: "C2", title: "Classical text ML", blurb: "The baselines every model had to beat, and the keyword search that kept winning on easy questions.", items: ["n-grams & TF-IDF", "logistic regression & class weights", "one-vs-rest multi-label", "LightGBM", "majority & keyword baselines", "BM25", "Postgres full-text search"] },
+  { href: "/concepts/transformers-and-finetuning/", tag: "C3", title: "Transformers & fine-tuning", blurb: "From self-attention to a quantized model on a CPU: the classifier's whole life cycle.", items: ["self-attention & encoders", "pooling & truncation", "multi-task heads & losses", "a hand-written training loop", "LoRA / PEFT", "temperature scaling", "ONNX & int8 quantization", "System One decision models"] },
+  { href: "/concepts/embeddings-and-retrieval/", tag: "C4", title: "Embeddings & retrieval", blurb: "Finding the right earlier issue or docs passage: dense vs sparse, fine-tuning, reranking, fusion.", items: ["embeddings & bi-encoders", "contrastive learning (InfoNCE)", "hard negatives", "cross-encoder reranking", "HNSW & pgvector", "hybrid search & RRF", "chunking & query rewriting", "API vs local embeddings"] },
+  { href: "/concepts/information-extraction/", tag: "C5", title: "Information extraction", blurb: "Pulling version, OS, GPU, errors and class names out of free text, and why the rules won.", items: ["NER & entity schema", "rule-based extraction", "BIO tagging & token classification", "sliding windows", "silver vs gold labels", "weak supervision limits", "annotation & agreement"] },
+  { href: "/concepts/llm-systems-and-safety/", tag: "C6", title: "LLM systems & safety", blurb: "Using an LLM inside a product without trusting it: structure, grounding, judging and defending.", items: ["structured output", "RAG with an abstain gate", "code-level citation checks", "LLM-as-judge & its validation", "prompt injection (direct, indirect, stored)", "defences & least privilege", "PII scrubbing", "agents, MCP, SSE, memory"] },
+  { href: "/concepts/mlops-and-deployment/", tag: "C7", title: "MLOps, serving & deployment", blurb: "Keeping quality from slipping and running the system safely: eval gates, queues, webhooks, containers, deploys.", items: ["golden sets & eval tiers", "tolerance gates & branch protection", "prompt versioning", "containers & health checks", "queues, retries, dead-letter", "idempotency keys", "signed webhooks & ETag polling", "least-privilege writes", "health-gated deploy & rollback"] },
+];
+
+type Row = { tech: string; page: string; where: string; bought: string; v: VerdictKind };
+const ROWS: Row[] = [
+  { tech: "TF-IDF + logistic regression (balanced)", page: "C2", where: "Phase 1", bought: "The bar to beat: area macro-F1 0.635 on the test period, against 0.408 for keyword rules on validation.", v: "kept" },
+  { tech: "Class weights", page: "C2", where: "Phase 1", bought: "Type macro-F1 +0.052 [+0.036, +0.067] at about 2.7 points of accuracy.", v: "adopted" },
+  { tech: "BM25", page: "C2", where: "Phase 3, 4", bought: "Duplicate MRR 0.299 (baseline); best on easy model-written docs questions (0.954), weakest on real issue questions (0.113).", v: "kept" },
+  { tech: "Fine-tuned ModernBERT, multi-head", page: "C3", where: "Phase 2", bought: "Area macro-F1 0.670 vs 0.635, paired +0.035 [+0.025, +0.045]; one forward pass for type, area and flags.", v: "adopted" },
+  { tech: "LoRA rank 16", page: "C3", where: "Phase 2", bought: "Adapters 6.9 MB vs 298 MB, but −0.016 [−0.025, −0.007] macro-F1 vs the full fine-tune and no time saved.", v: "dropped" },
+  { tech: "Class-weighted area loss / tuned thresholds", page: "C3", where: "Phase 2", bought: "Ties: at most +0.010 macro-F1 from thresholds, inside the noise.", v: "dropped" },
+  { tech: "Temperature scaling", page: "C3", where: "Phase 2", bought: "Type ECE 0.090 → 0.016 with no decision changed.", v: "adopted" },
+  { tech: "ONNX + dynamic int8", page: "C3", where: "Phase 2, 4.8", bought: "597 MB → 151 MB, about 1.6× faster; p95 868 ms at 4 threads (100 ms target missed).", v: "adopted" },
+  { tech: "System One decision model (d1-omni-600M)", page: "C3", where: "Phase 2", bought: "Area 0.591 after LoRA, below the logistic regression's 0.635; 22,080 ms p95 on CPU.", v: "dropped" },
+  { tech: "Bi-encoder embeddings (MiniLM)", page: "C4", where: "Phase 3", bought: "Duplicate MRR 0.416 vs BM25 0.299, paired +0.117 [0.084, 0.149].", v: "adopted" },
+  { tech: "Contrastive fine-tune (InfoNCE + hard negatives)", page: "C4", where: "Phase 3", bought: "MRR 0.416 → 0.496, +0.080 [0.058, 0.102]; holds on duplicate groups never seen in training.", v: "adopted" },
+  { tech: "Cross-encoder reranking", page: "C4", where: "Phase 3", bought: "Made it worse: MRR −0.080 and −0.165 (top 50), and 1,291 ms for 10 pairs.", v: "dropped" },
+  { tech: "HNSW / pgvector", page: "C4", where: "Phase 3, 4", bought: "At most 0.003 recall@10 lost vs exact search, single-digit ms; filtered queries need ef_search 200.", v: "kept" },
+  { tech: "Hybrid search with RRF", page: "C4", where: "Phase 4", bought: "Never beat its best part (rule H1 not met on any question set).", v: "dropped" },
+  { tech: "Paid API embeddings (Azure)", page: "C4", where: "Phase 4", bought: "0.201 vs 0.188 page MRR on real questions: not clearly better, and 1.48 s vs 290 ms.", v: "dropped" },
+  { tech: "Query rewriting for follow-ups", page: "C4", where: "Phase 4.7", bought: "Follow-up retrieval hit rate 0.133 → 0.833 (+0.700 [+0.533, +0.867]).", v: "adopted" },
+  { tech: "Widened rule extractor", page: "C5", where: "Phase 3, 4.8", bought: "Exact micro-F1 0.639 → 0.829 on a fresh, model-labelled test set.", v: "adopted" },
+  { tech: "Token classifier on silver labels", page: "C5", where: "Phase 3", bought: "Could not beat the rules it learned from: 0.776 vs 0.829.", v: "dropped" },
+  { tech: "Structured JSON output", page: "C6", where: "Phase 3, 4", bought: "100 of 100 summaries valid JSON; all 1,531 citations point to real comments.", v: "adopted" },
+  { tech: "PII scrubbing (pseudonyms)", page: "C6", where: "Phase 3, 4", bought: "0 known logins and 0 e-mails left across 117,337 comments (names in prose are not caught).", v: "adopted" },
+  { tech: "Delimiter neutralisation (injection)", page: "C6", where: "Phase 3", bought: "Injection obeyed 10 of 20 → 5 of 20; the close-tag attack 5 of 5 → 0 of 5 (development numbers).", v: "adopted" },
+  { tech: "LLM-as-judge", page: "C6", where: "Phase 3, 4", bought: "Caught all 50 wrong-thread summaries, but did not match the owner on faithfulness (Spearman 0.66 < 0.70).", v: "not-met" },
+  { tech: "Abstain gate + citation check (fail-closed)", page: "C6", where: "Phase 4.5", bought: "Declined 0.986 of unanswerable questions; answered 0.755 of answerable (target 0.80); every shown answer cited.", v: "adopted" },
+  { tech: "LangGraph tool-using agent", page: "C6", where: "Phase 4.6", bought: "Worse than the fixed pipeline: answered 0.687 vs 0.755, median 46 s vs 5.2 s.", v: "dropped" },
+  { tech: "MCP server (read-only)", page: "C6", where: "Phase 4.8", bought: "A real client calls all five tools; parity 100 of 100 labels and 50 of 50 fields with the project's code.", v: "adopted" },
+  { tech: "Golden sets + eval tiers", page: "C7", where: "Phase 5", bought: "Found a scrubber bug and the guard's gaps; reproduced four earlier numbers exactly through the new harness.", v: "adopted" },
+  { tech: "Tolerance gate + branch protection", page: "C7", where: "Phase 5", bought: "A deliberately worsened PR (BM25 MRR 0.5703 → 0.5407) was blocked; hiding it by editing the baseline also failed.", v: "adopted" },
+  { tech: "Redis Streams queue with dead-letter", page: "C7", where: "Phase 6", bought: "A killed worker's job was reclaimed and finished; a 50-job burst drained in 210 s with nothing dead-lettered.", v: "adopted" },
+  { tech: "Signed webhook (plus a poller)", page: "C7", where: "Phase 6", bought: "New issue to labels and comment: median 5 s on the server vs 16 s with polling alone; bad signatures get 401.", v: "adopted" },
+  { tech: "Write allowlist + owner check in code", page: "C7", where: "Phase 6", bought: "Writes to godotengine/godot raise before any request (15 tests); live labels matched the model on 12 of 12 test issues.", v: "adopted" },
+  { tech: "Hardened container image", page: "C7", where: "Phase 6", bought: "Non-root, read-only, no secrets or models inside (D3); running it found two bugs the unit tests missed.", v: "adopted" },
+  { tech: "Health-gated deploy with auto-rollback", page: "C7", where: "Phase 6", bought: "A bad image restored the previous tag automatically; the real CI deploy came up healthy on the arm64 server.", v: "adopted" },
+];
+const tagHref = Object.fromEntries(PAGES.map((p) => [p.tag, p.href]));
+---
+<Base title="Concept library" wide>
+  <div class="eyebrow">C · Concept library</div>
+  <h1>Every technique, explained</h1>
+  <p class="lede">Each technique used in the project gets the same treatment: <strong>how it works</strong> (intuition, formula, a small example), <strong>how we used it</strong> (settings and code), and <strong>what it bought us</strong>, as a measured number against a baseline, including the ones that didn't help.</p>
+
+  <div class="cards">
+    {PAGES.map((p) => (
+      <a class="ccard" href={url(p.href)}>
+        <span class="ctag mono">{p.tag}</span>
+        <span class="ctitle">{p.title}</span>
+        <span class="cblurb">{p.blurb}</span>
+        <span class="citems">{p.items.map((i) => <span>{i}</span>)}</span>
+      </a>
+    ))}
+  </div>
+
+  <h2 id="what-each-bought">What each technique bought us</h2>
+  <p>The whole project on one table: technique, where it appears, the measured effect, and whether it stayed in the system. Click the page tag for the full explanation.</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Technique</th><th>Where</th><th>What it bought (from results.md)</th><th>Kept?</th></tr></thead>
+      <tbody>
+        {ROWS.map((r) => (
+          <tr>
+            <td><a class="mono small" href={url(tagHref[r.page])}>{r.page}</a> {r.tech}</td>
+            <td class="small muted" style="white-space:nowrap">{r.where}</td>
+            <td class="small">{r.bought}</td>
+            <td><Verdict v={r.v} size="sm" /></td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  </div>
+  <Callout kind="takeaway" title={`The pattern across ${ROWS.length} techniques`}>
+    The simple, measured choice usually won. Rules beat a tagger trained on them. A fixed pipeline beat a free agent. A small local embedding model matched a paid API on real questions. Zero-shot rerankers made results worse. The wins came from fitting a model to this data (fine-tuned ModernBERT, the contrastive bi-encoder), from careful engineering around the LLM (structured output, gates, citation checks), and from writing the rule down before looking.
+  </Callout>
+</Base>
+
+<style>
+  .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(18rem, 1fr)); gap: 1rem; margin: 1.6rem 0 1rem; }
+  .ccard { display: flex; flex-direction: column; gap: 0.35rem; padding: 1rem 1.1rem; background: var(--surface); border: 1px solid var(--rule); border-radius: var(--radius); text-decoration: none; color: var(--ink); box-shadow: var(--shadow); transition: transform 0.15s, border-color 0.15s; }
+  .ccard:hover { transform: translateY(-2px); border-color: var(--accent); }
+  .ctag { font-size: 0.72rem; color: var(--accent); }
+  .ctitle { font-family: var(--font-display); font-size: 1.25rem; font-weight: 600; line-height: 1.2; }
+  .cblurb { font-size: 0.88rem; color: var(--ink-2); }
+  .citems { display: flex; flex-wrap: wrap; gap: 0.25rem; margin-top: 0.3rem; }
+  .citems span { font-size: 0.68rem; font-family: var(--font-mono); background: var(--surface-2); border: 1px solid var(--rule); border-radius: 4px; padding: 0.05rem 0.35rem; color: var(--ink-2); }
+</style>

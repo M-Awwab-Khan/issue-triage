@@ -1,0 +1,44 @@
+---
+// BIO tagging of a made-up sentence, with the word-piece split that a tokenizer would produce.
+const rows: [string, string, string][] = [
+  ["Crash", "O", ""],
+  ["in", "O", ""],
+  ["Anim", "B-COMPONENT", "c"],
+  ["##ation", "I-COMPONENT", "c"],
+  ["##Player", "I-COMPONENT", "c"],
+  ["on", "O", ""],
+  ["Godot", "O", ""],
+  ["4", "B-VERSION", "v"],
+  [".", "I-VERSION", "v"],
+  ["3", "I-VERSION", "v"],
+  ["/", "O", ""],
+  ["Ubuntu", "B-OS", "o"],
+];
+---
+<figure class="bio" aria-label="BIO tagging example">
+  <div class="cap">Made-up sentence: “Crash in AnimationPlayer on Godot 4.3 / Ubuntu” (word pieces are illustrative)</div>
+  <div class="toks">
+    {rows.map(([t, tag, k]) => (
+      <span class={`tk k-${k || "o"}`}>
+        <span class="w">{t}</span>
+        <span class="g">{tag}</span>
+      </span>
+    ))}
+  </div>
+  <div class="legend small"><b>B-</b> begins an entity · <b>I-</b> continues it · <b>O</b> outside any entity. Six labels × (B, I) + O = 13 tags.</div>
+</figure>
+
+<style>
+  .bio { margin: 0 0 1.4rem; background: var(--surface); border: 1px solid var(--rule); border-radius: var(--radius); padding: 0.8rem 1rem; box-shadow: var(--shadow); }
+  .cap { font-size: 0.8rem; color: var(--ink-2); margin-bottom: 0.6rem; }
+  .toks { display: flex; flex-wrap: wrap; gap: 0.3rem; }
+  .tk { display: inline-flex; flex-direction: column; align-items: center; border: 1px solid var(--rule); border-radius: 6px; padding: 0.2rem 0.45rem; background: var(--surface-2); }
+  .tk .w { font-family: var(--font-mono); font-size: 0.85rem; }
+  .tk .g { font-family: var(--font-mono); font-size: 0.62rem; color: var(--muted); }
+  .k-c { border-color: #6250d6; background: color-mix(in srgb, #6250d6 12%, var(--surface)); }
+  .k-v { border-color: var(--s1); background: color-mix(in srgb, var(--s1) 12%, var(--surface)); }
+  .k-o { }
+  .k-o.k-o { }
+  .tk.k-o .g { color: var(--muted); }
+  .legend { margin-top: 0.6rem; color: var(--ink-2); }
+</style>

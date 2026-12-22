@@ -1,0 +1,62 @@
+---
+// The E5 demonstration: one pull request (#98) in three states, as recorded in results.md (Phase 5.5).
+const states = [
+  {
+    n: "1",
+    title: "Worsened code",
+    what: "Guard leak window 6 → 13 words; rare terms dropped from the BM25 vocabulary; the two unit tests that noticed edited to match.",
+    checks: [["lint", "pass"], ["tests", "FAIL"], ["eval-gate", "FAIL"]],
+    merge: "BLOCKED: “the base branch policy prohibits the merge”",
+    run: "50985491007",
+    bad: true,
+  },
+  {
+    n: "2",
+    title: "…plus the baseline edited to hide it",
+    what: "eval/release.json changed to the worse numbers, the way a careless or dishonest author could hide a regression.",
+    checks: [["eval-gate", "FAIL"]],
+    merge: "still blocked: “baseline edited without acceptance”",
+    run: "50985887627",
+    bad: true,
+  },
+  {
+    n: "3",
+    title: "All changes reverted",
+    what: "The same pull request without the regression.",
+    checks: [["lint", "pass"], ["tests", "pass"], ["eval-gate", "pass"]],
+    merge: "CLEAN (mergeable); then closed, never merged",
+    run: "50986198900",
+    bad: false,
+  },
+];
+---
+<ol class="pr98" aria-label="Pull request 98 in three states">
+  {states.map((s) => (
+    <li class:list={["st", { bad: s.bad }]}>
+      <span class="n mono">{s.n}</span>
+      <div class="body">
+        <div class="t">{s.title}</div>
+        <p>{s.what}</p>
+        <div class="checks">
+          {s.checks.map(([name, r]) => <span class:list={["chk", r === "pass" ? "ok" : "no"]}>{r === "pass" ? "✓" : "✗"} {name}</span>)}
+        </div>
+        <div class="merge mono">{s.merge}</div>
+        <a class="run mono" href={`https://github.com/M-Awwab-Khan/issue-triage/actions/runs/${s.run}`}>run {s.run}</a>
+      </div>
+    </li>
+  ))}
+</ol>
+
+<style>
+  .pr98 { list-style: none; padding: 0; margin: 0 0 1.4rem; display: grid; gap: 0.7rem; }
+  .st { display: grid; grid-template-columns: 2.2rem 1fr; gap: 0.6rem; background: var(--surface); border: 1px solid var(--rule); border-left: 3px solid var(--good); border-radius: 0 var(--radius) var(--radius) 0; padding: 0.7rem 0.9rem; margin: 0; }
+  .st.bad { border-left-color: var(--bad); }
+  .n { width: 1.8rem; height: 1.8rem; border-radius: 50%; display: grid; place-items: center; background: var(--ink); color: var(--page); font-size: 0.8rem; }
+  .t { font-family: var(--font-display); font-weight: 600; font-size: 1.02rem; }
+  p { margin: 0.15rem 0 0.4rem; font-size: 0.88rem; color: var(--ink-2); }
+  .checks { display: flex; flex-wrap: wrap; gap: 0.35rem; }
+  .chk { font-family: var(--font-mono); font-size: 0.72rem; border: 1px solid; border-radius: 5px; padding: 0.05rem 0.4rem; }
+  .chk.ok { color: var(--good); } .chk.no { color: var(--bad); }
+  .merge { font-size: 0.76rem; margin-top: 0.4rem; color: var(--ink); }
+  .run { font-size: 0.7rem; }
+</style>

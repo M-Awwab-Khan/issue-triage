@@ -1,0 +1,587 @@
+---
+layout: ../../layouts/Chapter.astro
+title: Transformers & fine-tuning
+eyebrow: "Concept library · C3"
+lede: "Everything between raw issue text and a calibrated, CPU-servable prediction: tokens, attention, pooling, multi-task heads, the training loop, LoRA, thresholds, temperature scaling, ONNX and int8, and the off-the-shelf decision model we compared against."
+tldr:
+  - "<strong>One encoder, three heads:</strong> a fully fine-tuned ModernBERT-base reads title + body once and answers type, 28 areas and 4 flags. Area macro-F1 <strong>0.670</strong> vs <strong>0.635</strong> for TF-IDF logistic regression on the 2025+ test period (paired +0.035 [+0.025, +0.045])."
+  - "<strong>LoRA</strong> trained 3,406,884 parameters instead of 149,041,956 and shrank the saved weights to 6.9 MB, but lost 0.016 macro-F1 and saved no training time. Not adopted."
+  - "<strong>Temperature scaling</strong> cut type-head ECE from 0.090 to 0.016 without changing one decision; <strong>tuned thresholds</strong> and <strong>class weights</strong> bought nothing reliable."
+  - "<strong>int8 ONNX</strong> made the model 4× smaller (151 MB) and about 1.6× faster on CPU, but the first export collapsed until per-channel scales and reduce_range were turned on. p95 868 ms at 4 threads: the 100 ms target was missed."
+  - "<strong>System One (d1-omni-600M)</strong>: an open decision model, zero-shot 0.416 and with LoRA 0.591. Worse than our own encoder, about 25× slower on CPU, licence uncleared."
+---
+import ConceptMeta from "../../components/ConceptMeta.astro";
+import Callout from "../../components/Callout.astro";
+import CodeExcerpt from "../../components/CodeExcerpt.astro";
+import Source from "../../components/Source.astro";
+import Forest from "../../components/charts/Forest.tsx";
+import Bars from "../../components/charts/Bars.tsx";
+import TemperatureToy from "../../components/charts/c35-Temperature.tsx";
+import LoraCalc from "../../components/charts/c35-LoraCalc.tsx";
+import ScheduleToy from "../../components/charts/c35-Schedule.tsx";
+import QuantToy from "../../components/charts/c35-Quant.tsx";
+import Attention from "../../components/diagrams/c35-attention.astro";
+
+<Callout kind="note" title="How to read this page">
+Each concept follows the same pattern: a summary strip (what it is, where it was used, what it bought), then <strong>how it works</strong>, <strong>how we used it</strong>, <strong>what it bought us</strong>, and <strong>pitfalls and the interview angle</strong>. The full story of the experiments is on the <a href="/phase-2-deep-learning/">Phase 2 page</a>. Numbers marked "toy example" are made up to explain a mechanism; every other number is from <code>docs/results.md</code>.
+</Callout>
+
+## Subword tokenisation
+
+<ConceptMeta
+  oneLiner="Text is cut into frequent word pieces, each mapped to an integer id, so any string (including class names and error messages) becomes a sequence the model can read."
+  used={[{ label: "Phase 2", href: "/phase-2-deep-learning/" }, { label: "Phase 3 NER", href: "/phase-3-ner/" }]}
+  outcome="Sets the cost of everything: ModernBERT-base needs a median of 290 tokens per issue, and 19.1% of issues are longer than 512 tokens, which is why truncation matters."
+  code={["src/triage/nn/encode.py", "configs/nn_data.yaml"]}
+/>
+
+### How it works
+
+A tokenizer has a fixed vocabulary of pieces learned from a large corpus: common words are one piece, rare words are split into several. `AnimationPlayer` might become `Anim` + `ation` + `Player`. Special tokens mark structure: `[CLS]` at the start, `[SEP]` between segments. The model only ever sees ids, so the vocabulary decides how many tokens a text costs.
+
+### How we used it
+
+Each issue is encoded as `[CLS] title [SEP] body [SEP]`, the title cut at 64 tokens, the body cut at 6,000 characters at each end *before* tokenising (so a pasted 100 KB log doesn't cost tokenizer time), and the whole input capped at 512 tokens. The token-length study (on a seeded sample of 4,000 pre-2025 issues) gave percentiles 50 / 90 / 99 of 290 / 742 / 3,722 tokens for ModernBERT-base.
+
+### What it bought us
+
+It is a cost, not a gain, but measuring it before training settled two decisions: one issue in five is truncated at 512 tokens, so *which* tokens to keep matters (next section), and CPU latency grows with length (int8 at 4 threads: p95 220 ms for issues under 128 tokens, 888 ms for 256 to 512).
+
+### Pitfalls and interview angle
+
+- Token counts differ between models (DistilBERT 292, DeBERTa-v3-small 275, ModernBERT-base 290 at the median), so a "512-token" budget is not the same text for each.
+- Character offsets matter for NER: the tokenizer's offset mapping is how labels are moved between characters and tokens (see <a href="/concepts/information-extraction/">C5</a>).
+
+**Q: Why cut characters before tokenising?** Tokenising is linear in text length. Some issues paste huge logs; clipping each end to 6,000 characters first bounds the work without changing what the model sees, because only 512 tokens survive anyway.
+
+## The transformer encoder and self-attention
+
+<ConceptMeta
+  oneLiner="A stack of layers in which every token builds a new representation of itself as a weighted mix of all other tokens, with the weights computed from the text itself."
+  used={[{ label: "Phase 2", href: "/phase-2-deep-learning/" }, { label: "Phase 3", href: "/phase-3-duplicates/" }]}
+  outcome="Context-aware representations are what let the fine-tuned encoder beat bag-of-words TF-IDF on areas: +0.035 [+0.025, +0.045] macro-F1 on the test period."
+  code={["src/triage/nn/model.py"]}
+/>
+
+### How it works
+
+Each token vector $x_i$ is projected three ways: a query $q_i = W_Q x_i$, a key $k_j = W_K x_j$ and a value $v_j = W_V x_j$. Token $i$ scores every token $j$ by $q_i \cdot k_j$, turns the scores into weights with a softmax and takes the weighted sum of values:
+
+$$
+\mathrm{Attention}(Q,K,V) = \mathrm{softmax}\!\left(\frac{QK^{\top}}{\sqrt{d_k}}\right)V
+$$
+
+Dividing by $\sqrt{d_k}$ keeps the dot products from growing with the vector size, which would push the softmax into near one-hot and kill its gradients. Several heads run this in parallel (each can learn a different relation), followed by a small feed-forward network; residual connections and layer norm keep deep stacks trainable. Unlike TF-IDF, the vector for "windows" in "flickers on windows" is different from "windows" in "export window size".
+
+<Attention />
+
+### How we used it
+
+We never trained attention from scratch. We took pre-trained encoders (`distilbert/distilbert-base-uncased`, `answerdotai/ModernBERT-base`) and fine-tuned them end to end on issue labels. Sizes and architecture details beyond the parameter count (149,041,956 for ModernBERT-base with our heads) are not recorded in the project docs, so they are not quoted here.
+
+### What it bought us
+
+On the search fold ModernBERT (E3) reached area macro-F1 0.691, +0.029 [+0.011, +0.049] over the logistic regression; DistilBERT needed 8 epochs to reach 0.670 and was only a tie (+0.007 [-0.011, +0.032]). On the test period the final ModernBERT beat the baseline for each of three seeds.
+
+### Pitfalls and interview angle
+
+- Attention cost grows with the square of the sequence length, one reason inputs are capped at 512 tokens.
+- "ModernBERT is better than DistilBERT" is **not** claimed: the two were never compared with a paired interval.
+
+**Q: Why divide by √d?** Without it, dot products of long random vectors have variance proportional to d, so softmax saturates and gradients vanish. The scale keeps the logits in a usable range.
+
+## [CLS] pooling vs mean pooling
+
+<ConceptMeta
+  oneLiner="An encoder outputs one vector per token; a classifier needs one per issue. Either take the vector at the [CLS] position, or average all token vectors."
+  used={[{ label: "Phase 2", href: "/phase-2-deep-learning/" }, { label: "Phase 3 duplicates", href: "/phase-3-duplicates/" }]}
+  outcome="CLS pooling for the classifier (a design choice, not compared); mean pooling for MiniLM and CLS for bge-small in duplicate retrieval, as each model was published."
+  verdict="kept"
+  code={["src/triage/nn/model.py"]}
+/>
+
+### How it works
+
+During fine-tuning the `[CLS]` vector is trained to summarise the whole input for the task, because the heads read only it. Mean pooling averages the token vectors, ignoring padding through the attention mask; sentence-embedding models are often trained that way.
+
+### How we used it
+
+<CodeExcerpt file="src/triage/nn/model.py" symbol="MultiHeadModel.pool" title="both pooling modes, padding masked out of the average" />
+
+### What it bought us
+
+Nothing measured: CLS was fixed in advance and mean pooling was not tried on the classifier. It is listed so the choice is explicit, not because it moved a number.
+
+### Pitfalls and interview angle
+
+- Averaging without the mask lets padding tokens pull every short issue's vector towards the same point.
+- An embedding model must be used with the pooling it was trained with, which is why MiniLM is mean-pooled and bge-small CLS-pooled in Phase 3.
+
+**Q: Which pooling would you use and why?** For a model you fine-tune, CLS is standard and the heads learn to use it. For a frozen embedding model, use whatever it was trained with; otherwise similarities are off.
+
+## Head + tail truncation
+
+<ConceptMeta
+  oneLiner="When an issue is longer than the budget, keep the start (what the reporter says first) and the end (often the error or the conclusion), and drop the middle."
+  used={[{ label: "Phase 2", href: "/phase-2-deep-learning/" }]}
+  outcome="Applied to every issue over 512 tokens (19.1% of them). The rule was not compared against plain head truncation, so no gain is claimed."
+  verdict="kept"
+  code={["src/triage/nn/encode.py"]}
+/>
+
+### How it works
+
+Budget for the body = 512 − special tokens − title tokens. If the body fits, keep it. Otherwise keep the first 75% of the budget from the start and the rest from the end.
+
+<CodeExcerpt file="src/triage/nn/encode.py" symbol="head_tail_body" title="the truncation rule, including the ids[-0:] trap" notes={[{ at: "ids[-0:]", text: "In Python <code>ids[-0:]</code> is the whole list, so a zero tail needs its own case." }]} />
+
+### How we used it
+
+`head_fraction: 0.75`, `title_max_tokens: 64`, `max_len: 512` in `configs/nn_data.yaml`. The title is always kept because it is the densest signal.
+
+### What it bought us
+
+A defensible default for one issue in five; not measured against alternatives (a 1,024-token run was dropped for GPU time).
+
+### Pitfalls and interview angle
+
+- Logs in the middle of long issues are lost. Error lines often sit there.
+- **Q: How would you test whether truncation hurts?** Score the same model on long issues only, with 512 vs 1,024 tokens, using a paired interval on the same issues.
+
+## Fine-tuning vs frozen features
+
+<ConceptMeta
+  oneLiner="Either train only a small head on top of a frozen pre-trained encoder (cheap), or update every weight of the encoder for your task (full fine-tuning)."
+  used={[{ label: "Phase 2", href: "/phase-2-deep-learning/" }]}
+  outcome="Full fine-tuning was the headline model; the frozen-embedding baseline (E0) was dropped for time, so the gap is not measured."
+  verdict="adopted"
+/>
+
+### How it works
+
+A frozen encoder gives general-purpose vectors and a linear head learns a decision on top. Fine-tuning lets the encoder itself bend towards your labels (for example, learning that "Wayland" signals the platforms area), at the price of GPU time and the risk of forgetting what pre-training taught if the learning rate is too high.
+
+### How we used it
+
+Every weight trained: 149,041,956 parameters, AdamW with a small encoder learning rate (3e-5) and a larger head learning rate (1e-3), 5 epochs on a Kaggle T4 (about 12,250 s per seed).
+
+### What it bought us
+
+Area macro-F1 0.670 [0.657, 0.680] for seed 42 on the test period, against 0.635 [0.621, 0.646] for the logistic regression.
+
+### Pitfalls and interview angle
+
+- Without a frozen baseline you can't say how much of the gain is fine-tuning vs a better representation; that is an honest gap.
+
+**Q: When would you not fine-tune?** Little labelled data, many tasks sharing one encoder, or no GPU budget. Then use frozen embeddings plus a linear head, or LoRA.
+
+## Multi-task heads on one encoder (the "System One" shape)
+
+<ConceptMeta
+  oneLiner="One shared encoder reads the issue once; several small heads answer different questions from the same pooled vector."
+  used={[{ label: "Phase 2", href: "/phase-2-deep-learning/" }, { label: "Phase 4 MCP", href: "/phase-4-agent-service-mcp/" }]}
+  outcome="One forward pass gives type, 28 areas and 4 flags; serving costs one model, not three. Area beats the baseline; type 0.371 and flags 0.564 are reported without a win."
+  verdict="adopted"
+  code={["src/triage/nn/model.py"]}
+/>
+
+### How it works
+
+The pooled vector $h$ feeds three linear layers: $z_{type} = W_t h$ (4 logits, one answer), $z_{area} = W_a h$ (28 logits, any number of answers), $z_{flag} = W_f h$ (4 logits, independent yes/no). Each head's loss is computed only on the issues that have that label, and the losses are summed. The shared encoder gets gradients from all three tasks.
+
+<CodeExcerpt file="src/triage/nn/model.py" symbol="MultiHeadModel.forward" title="one encoder call, three heads" />
+
+### How we used it
+
+Loss weights 1/1/1, masked: an issue with areas but no type still trains the area head. The same exported model later serves the `predict_labels` tool of the MCP server, which matched the project's own encode-and-ONNX path on 100 of 100 issues.
+
+### What it bought us
+
+Cheaper training and serving than three models, and a single CPU latency (868 ms p95 int8). The type head stays weak (recall: discussion 0.154, documentation 0.081, enhancement 0.188), which the error analysis attributes mostly to label noise, not to sharing.
+
+### Pitfalls and interview angle
+
+- Tasks can compete for capacity; with one shared encoder you can't tell without single-task baselines, which were not run.
+
+**Q: Why not three separate models?** Three times the CPU cost at serving for no evidence of a gain. One pass answering every typed question is exactly the "System One" decision-model shape.
+
+## Losses: softmax cross-entropy, BCE and positive weights
+
+<ConceptMeta
+  oneLiner="Cross-entropy for 'pick one of four' (type), binary cross-entropy per label for 'any number of 28' (areas) and flags, optionally weighting rare positives up."
+  used={[{ label: "Phase 2", href: "/phase-2-deep-learning/" }]}
+  outcome="Positive weights helped DistilBERT by +0.016 [+0.002, +0.033] (mostly one area) and tied on ModernBERT (+0.010 [-0.006, +0.031]); the final model is unweighted."
+  verdict="dropped"
+  code={["src/triage/nn/model.py"]}
+/>
+
+### How it works
+
+Type (softmax over $C=4$ classes, true class $y$):
+
+$$
+\mathcal{L}_{type} = -\log \frac{e^{z_y}}{\sum_{c} e^{z_c}}
+$$
+
+Areas (28 independent sigmoids, $\sigma(z)=1/(1+e^{-z})$, label $a_j \in \{0,1\}$), with an optional weight $w_j$ on the "present" term:
+
+$$
+\mathcal{L}_{area} = -\frac{1}{28}\sum_{j=1}^{28} \Big[ w_j\, a_j \log\sigma(z_j) + (1-a_j)\log\big(1-\sigma(z_j)\big) \Big],
+\qquad w_j = \mathrm{clip}\!\left(\Big(\tfrac{N-n_j}{n_j}\Big)^{0.5},\,1,\,20\right)
+$$
+
+A rare area is "no" for almost every issue, so plain BCE lets the model predict "no" cheaply; $w_j$ makes missing a present rare area cost more. Power 0.5 and a cap of 20 avoid the weights in the thousands that full inverse frequency would give.
+
+<CodeExcerpt file="src/triage/nn/model.py" symbol="area_pos_weight" title="the positive weight per area" />
+
+### How we used it
+
+Experiment E5 turned the weights on (power 0.5, cap 20, computed from training rows only) and compared paired against the same run without them.
+
+### What it bought us
+
+On DistilBERT: +0.016 [+0.002, +0.033] macro-F1, but `topic:assetlib` (8 validation positives) alone moved from 0.462 to 0.842, about +0.014 of the average. On ModernBERT, a tie. So the final model is unweighted: rare areas have to come from more data or a better encoder, not from the loss.
+
+### Pitfalls and interview angle
+
+- A positive interval driven by one tiny class is fragile. Always look at per-class changes.
+- Losses are computed in float32 even under mixed precision, because log-probabilities are fragile in fp16.
+
+**Q: Softmax or sigmoid for multi-label?** Sigmoid per label. Softmax forces the labels to compete and sum to one, which is wrong when an issue can be both "editor" and "gui".
+
+## The hand-written PyTorch training loop
+
+<ConceptMeta
+  oneLiner="Data loader → forward → loss → backward → clip → optimizer step → scheduler step, written in plain PyTorch so every step is visible and testable."
+  used={[{ label: "Phase 2", href: "/phase-2-deep-learning/" }]}
+  outcome="Every Phase 2 run (E1–E5, final, LoRA) went through it; runs are reproducible from a recorded settings object and replayed into MLflow."
+  verdict="adopted"
+  code={["src/triage/nn/loop.py"]}
+/>
+
+### How it works
+
+<CodeExcerpt
+  file="src/triage/nn/loop.py"
+  symbol="train_one_epoch"
+  title="one epoch"
+  notes={[
+    { at: "zero_grad(set_to_none=True)", text: "Clear last step's gradients (setting them to None is slightly faster than zeroing)." },
+    { at: "torch.autocast(... float16 ...)", text: "<strong>Mixed precision:</strong> the forward pass runs in fp16 on the GPU for speed and memory; the loss is computed in float32." },
+    { at: "scaler.scale(loss).backward()", text: "<strong>Loss scaling:</strong> small fp16 gradients would underflow to 0, so the loss is multiplied up before backprop." },
+    { at: "scaler.unscale_(optimizer)", text: "Undo the scale before clipping, so the clip threshold applies to the true gradient size." },
+    { at: "clip_grad_norm_(…, s.grad_clip)", text: "<strong>Gradient clipping</strong> at norm 1.0: one bad batch can't blow the weights up." },
+    { at: "scheduler.step()", text: "Advance the learning-rate schedule every batch (warm-up, then linear decay)." },
+  ]}
+/>
+
+**AdamW** keeps a running mean $m$ and variance $v$ of each gradient and steps by $\eta\, \hat m / (\sqrt{\hat v}+\epsilon)$, so each weight gets its own effective step size. The "W" is *decoupled* weight decay: weights shrink by $\eta\lambda w$ directly instead of through the gradient, which interacts correctly with the adaptive step. Biases and LayerNorm weights are excluded from decay.
+
+**Two learning rates:** the encoder is already good, so big steps would wreck it (catastrophic forgetting); the heads start random and need big steps.
+
+<CodeExcerpt file="src/triage/nn/loop.py" symbol="make_optimizer" title="two parameter groups × (decay, no decay)" />
+
+**Warm-up then linear decay:** AdamW's variance estimate is poor in the first steps, so large early steps are risky. The rate ramps up over the first 10% of steps, then falls linearly to zero.
+
+<ScheduleToy client:load />
+
+### How we used it
+
+`TrainSettings`: batch 16, encoder 3e-5, heads 1e-3, weight decay 0.01, warm-up 10%, clip 1.0, fp16, seed fixed. During the search the epoch was picked on validation area macro-F1 (`fit`); the final models used `fit_fixed`: 5 epochs and the last epoch kept, because no validation fold was left and the test period must never choose an epoch. Weights and per-epoch metrics are saved with a run record, and the metrics are recomputed locally from saved predictions before anything reaches results.md.
+
+### What it bought us
+
+Interview-defensible training with no hidden defaults, and two useful diagnoses: E1 (4 epochs) was undertrained, with validation area macro-F1 still rising (0.406, 0.562, 0.625, 0.634), and 8 epochs (E1b) closed the gap to a tie.
+
+### Pitfalls and interview angle
+
+- Choosing the best epoch on the same fold you report makes the number slightly optimistic; results.md says so for E1–E5.
+- Mixed precision without loss scaling silently zeroes small gradients.
+
+**Q: Walk me through one training step.** Move the batch to the GPU; forward under fp16 autocast; compute the masked multi-task loss in fp32; scale it and backprop; unscale; clip to norm 1; optimizer step (skipped by the scaler if gradients overflowed); update the scaler; advance the schedule.
+
+## Seeds, seed variance and ensembles
+
+<ConceptMeta
+  oneLiner="The same recipe trained with different random seeds gives different models; the spread tells you whether a gap is real, and averaging several models (an ensemble) is often better than any one."
+  used={[{ label: "Phase 2", href: "/phase-2-deep-learning/" }, { label: "Phase 3 duplicates", href: "/phase-3-duplicates/" }]}
+  outcome="Three seeds: area macro-F1 0.670 / 0.661 / 0.669, sd 0.005, all beating the LR. The 3-seed ensemble reached 0.684 but triples serving cost, so it is reported as an upper bound only."
+  verdict="kept"
+/>
+
+### How it works
+
+Seeds fix weight initialisation of the heads, dropout masks and data order. If seed-to-seed spread is larger than the gap you claim, the gap is noise. An ensemble averages logits of several models; their independent errors partly cancel.
+
+### How we used it
+
+Seeds 42, 43, 44 for the final ModernBERT and for the Phase 3 MiniLM fine-tune. The claim for a deployed model is the single-seed range, +0.026 to +0.035, not the ensemble's +0.049 [+0.039, +0.061].
+
+### What it bought us
+
+Confidence that the win over the baseline is not seed luck (spread 0.005, well under the gap), and an honest upper bound on what more compute could buy.
+
+### Pitfalls and interview angle
+
+- Reporting the best seed, or an ensemble as if it were the model you deploy, overstates the result.
+
+**Q: Why not ship the ensemble?** It's three forward passes per issue on a CPU where one already takes 868 ms p95. The ensemble's 0.684 against 0.670 for one model is not worth triple the cost for this use.
+
+## LoRA and parameter-efficient fine-tuning (PEFT)
+
+<ConceptMeta
+  oneLiner="Freeze the pre-trained weights and learn a small low-rank correction B·A for each chosen matrix: a fraction of the parameters train and are saved."
+  used={[{ label: "Phase 2", href: "/phase-2-deep-learning/" }]}
+  outcome="r16 trained 3,406,884 parameters and saved 6.9 MB of adapters instead of 298 MB, but scored 0.653 vs 0.670 (paired −0.016 [−0.025, −0.007]) and took 13,146 s vs 12,252 s. Full fine-tune kept."
+  verdict="dropped"
+  code={["src/triage/nn/runner.py"]}
+/>
+
+### How it works
+
+For a weight matrix $W \in \mathbb{R}^{d\times k}$, full fine-tuning learns any update $\Delta W$ ($dk$ numbers). LoRA bets that the useful update has low rank and writes it as
+
+$$
+W' = W + \frac{\alpha}{r} B A,\qquad B\in\mathbb{R}^{d\times r},\; A\in\mathbb{R}^{r\times k},\; r \ll \min(d,k)
+$$
+
+Only $A$ and $B$ train: $r(d+k)$ numbers instead of $dk$. $B$ starts at zero, so training begins exactly at the pre-trained model. $\alpha/r$ scales the update so changing $r$ doesn't change its size. After training, $BA$ can be merged into $W$, so serving costs nothing extra.
+
+<LoraCalc client:load />
+
+### How we used it
+
+Hugging Face PEFT on ModernBERT's attention and MLP projections (`Wqkv`, `Wo`, `Wi`), rank 16, alpha 32 (the code's default of 2r), dropout 0.05, the three heads fully trained, encoder learning rate 3e-4 (ten times the full fine-tune's, because the adapters start from zero). One seed. Ranks 8 and 32 were dropped for GPU time.
+
+### What it bought us
+
+Size, not speed or accuracy: adapters are 6.9 MB, the full weights 298 MB. Training was not faster (13,146 s vs 12,252 s), because every batch still runs the full forward pass and backpropagates activations through the frozen layers. LoRA beat the logistic regression (+0.018 [+0.006, +0.031]) but lost to the full model.
+
+<Forest client:load title="LoRA r16 on the test period (paired, area macro-F1)" rows={[
+  { label: "LoRA r16 − TF-IDF LR", diff: 0.018, lo: 0.006, hi: 0.031 },
+  { label: "LoRA r16 − full fine-tune (s42)", diff: -0.016, lo: -0.025, hi: -0.007 },
+]} note="Source: results.md, Phase 2 · FINAL. One LoRA seed; the full model's seed spread (0.005) is smaller than the gap." />
+
+### Pitfalls and interview angle
+
+- LoRA saves optimizer state and gradient memory, not forward compute. Expect little or no wall-clock gain on a model that already fits in memory.
+- One seed and one rank: "r16 is the best rank" is not claimed.
+
+**Q: What does LoRA change mathematically and what did you give up?** It restricts the weight update to rank r, so the model can only move in a low-dimensional subspace. We gave up 0.016 macro-F1 for a 6.9 MB artifact; for one deployed model the full fine-tune is better.
+
+## Decision thresholds
+
+<ConceptMeta
+  oneLiner="A sigmoid gives a probability; a rule turns it into a yes/no. We use 'every area with p ≥ 0.5, and always the top-scored area'."
+  used={[{ label: "Phase 2", href: "/phase-2-deep-learning/" }]}
+  outcome="Cross-fitted global and per-area thresholds changed macro-F1 by −0.003 to +0.010, inconsistently; per-area was no better than global. Fixed 0.5 kept."
+  verdict="dropped"
+  code={["src/triage/nn/decode.py", "src/triage/nn/thresholds.py"]}
+/>
+
+### How it works
+
+<CodeExcerpt file="src/triage/nn/decode.py" symbol="area_prediction" title="0.5 plus the top area" />
+
+Tuning a threshold per area can raise F1 on the rows it was tuned on, so the study *cross-fitted*: validation weeks were cut into 2 or 4 time blocks, and each block's thresholds were tuned on the other blocks.
+
+### How we used it
+
+Applied to saved logits of three runs (E1b, E5, E3); no retraining.
+
+### What it bought us
+
+Nothing reliable: 2 of 12 intervals were above 0 and neither held with 4 blocks, about what chance gives across 12 comparisons. Keeping 0.5 avoids a 28-entry threshold table to deploy and monitor.
+
+### Pitfalls and interview angle
+
+- Thresholds tuned and scored on the same rows overfit, most of all for areas with few positives.
+
+**Q: Why always include the top area?** Every area-labelled issue has at least one area, so an empty prediction is always wrong; forcing the top area also makes precision@1 independent of the threshold.
+
+## Temperature scaling (calibration)
+
+<ConceptMeta
+  oneLiner="Divide the logits by one learned number T before the softmax/sigmoid so predicted confidence matches observed accuracy, without changing which answer wins."
+  used={[{ label: "Phase 2", href: "/phase-2-deep-learning/" }, { label: "C1 · ECE", href: "/concepts/metrics-and-statistics/" }]}
+  outcome="Type ECE 0.090 → 0.016 (T about 4), flags 0.041 → 0.008, area top-1 0.100 → 0.051; decisions unchanged. At scaled confidence ≥ 0.9 the area head covers 52% of issues at precision@1 0.911."
+  verdict="adopted"
+  code={["src/triage/eval/calibration.py"]}
+/>
+
+### How it works
+
+$$
+p = \mathrm{softmax}(z / T)
+$$
+
+$T>1$ softens overconfident outputs; $T$ is found by minimising log-loss on held-out data. Since dividing every logit by the same positive number keeps their order, the argmax never changes, so accuracy, macro-F1 and precision@1 are identical before and after.
+
+<TemperatureToy client:load />
+
+<CodeExcerpt file="src/triage/eval/calibration.py" symbol="fit_temperature" title="T that minimises log-loss (searched in log space)" />
+
+### How we used it
+
+One T per head. There was no validation set left for the final models, so T was fitted on one half of the test weeks and applied to the other half (and swapped): no number is scored with a T fitted on the same issues. A deployment must refit T on validation or shadow-mode data.
+
+### What it bought us
+
+Usable confidence for abstaining. Raw probabilities should not be shown as percentages: 7,231 issues had raw type confidence of at least 0.99, and 7.2% of them were wrong. After scaling, confidence can gate auto-labelling (coverage vs precision is on the <a href="/phase-2-deep-learning/">Phase 2 page</a>).
+
+### Pitfalls and interview angle
+
+- A single T fixes average over- or under-confidence, not class-specific miscalibration: the area top-1 ECE is still 0.051 after scaling.
+- The model got sharper than the evidence because it trained a fixed 5 epochs and kept the last.
+
+**Q: Why is the model overconfident?** Cross-entropy keeps pushing correct logits up after the answer is right, and with no early stopping the logits grow; the ranking stays useful, the probabilities don't.
+
+## ONNX export
+
+<ConceptMeta
+  oneLiner="Trace the PyTorch model into a framework-neutral graph that ONNX Runtime can execute fast on CPU, with no PyTorch needed at serving time."
+  used={[{ label: "Phase 2", href: "/phase-2-deep-learning/" }, { label: "Phase 4 MCP", href: "/phase-4-agent-service-mcp/" }]}
+  outcome="Faithful: fp32 ONNX matched the GPU logits on type argmax 100% and area decisions 99.2%; area macro-F1 0.628 vs 0.629 on 300 issues."
+  verdict="adopted"
+  code={["src/triage/nn/export.py"]}
+/>
+
+### How it works
+
+The exporter runs the model once on dummy input and records every tensor operation into a graph (opset 17), with dynamic batch and sequence axes so any shape works. ONNX Runtime then fuses operations and uses optimised CPU kernels.
+
+### How we used it
+
+A thin wrapper returns plain tensors (type, area, flag logits) instead of a dict; eager attention was used for a traceable graph. fp32 file 597 MB. The exported model is the one the MCP server's `predict_labels` tool runs.
+
+### What it bought us
+
+A serving artifact that is checked against the training-time outputs, and the starting point for int8.
+
+### Pitfalls and interview angle
+
+- Always check parity against the original logits; a silent export bug looks like a weak model.
+
+**Q: How do you know the export is right?** Compare logits and decisions on a sample: here 100% type argmax and 99.2% area decisions identical, and macro-F1 within 0.001.
+
+## Dynamic int8 quantization
+
+<ConceptMeta
+  oneLiner="Store weights as 8-bit integers with a scale factor, and quantize activations on the fly: a 4× smaller file and faster integer matrix maths on CPU."
+  used={[{ label: "Phase 2", href: "/phase-2-deep-learning/" }]}
+  outcome="151 MB instead of 597 MB, about 1.6× faster (p95 868 vs 1,304 ms at 4 threads); aggregate macro-F1 not measurably lower, but only 64% of area decision sets and 80% of top-1 areas are identical to fp32."
+  verdict="adopted"
+  code={["src/triage/nn/export.py"]}
+/>
+
+### How it works
+
+A weight $w$ becomes $q = \mathrm{round}(w / s)$ with $s = \max|w| / 127$, and is reconstructed as $q\cdot s$. One scale for a whole matrix (per-tensor) means a column with large weights forces a coarse scale on every column. **Per-channel** gives each output column its own scale. **reduce_range** uses 7-bit weights (max 63), which avoids saturating intermediate sums in some x86 int8 kernels.
+
+<QuantToy client:load />
+
+### How we used it
+
+<CodeExcerpt file="src/triage/nn/export.py" symbol="quantize_int8" title="both flags are required for this model" />
+
+### What it bought us
+
+The first attempt, without per-channel scales and reduce_range, **collapsed**: area macro-F1 0.054 on 1,000 issues and type argmax identical only 6% of the time. With both flags, macro-F1 0.637 vs 0.628 for fp32 on 300 issues (+0.008, interval [−0.078, +0.045], too wide to rule out harm). The model is 4× smaller and about 1.6× faster.
+
+<Bars client:load title="CPU latency per issue, p95 (ms), batch 1" subtitle="ModernBERT multi-head, real token lengths, one AMD CPU" digits={0} rows={[
+  { label: "fp32 · 4 threads", value: 1304, color: "base" },
+  { label: "int8 · 4 threads", value: 868 },
+  { label: "fp32 · 12 threads", value: 670, color: "base" },
+  { label: "int8 · 12 threads", value: 624 },
+]} ref1={{ value: 1000, label: "budget 1,000 ms" }} note="Source: results.md, Phase 2 · ONNX export. The original 100 ms target was missed by about six times; the budget was relaxed afterwards for asynchronous triage." />
+
+### Pitfalls and interview angle
+
+- Aggregate parity can hide decision churn: individual predictions change even when macro-F1 doesn't.
+- Quantization does not fix length: even issues under 128 tokens took about 220 ms at 4 threads.
+
+**Q: Why did the first int8 export collapse?** One scale per tensor: outlier weights forced a coarse step, so small weights rounded to almost nothing. Per-channel scales and 7-bit range fixed it.
+
+## CPU threads and the latency budget
+
+<ConceptMeta
+  oneLiner="CPU inference time depends on model size, sequence length, precision and how many cores run each matrix multiply."
+  used={[{ label: "Phase 2", href: "/phase-2-deep-learning/" }, { label: "Architecture", href: "/architecture/" }]}
+  outcome="Best p95 624 ms (int8, 12 threads); the 100 ms target was missed, and the budget was relaxed to 1,000 ms for queued, asynchronous triage (868 ms at 4 threads passes by construction)."
+  verdict="missed"
+/>
+
+### How it works
+
+Matrix multiplies split across threads, so more cores help until memory bandwidth limits: int8 went from 1,885 ms p95 on 1 thread to 868 ms on 4 and 624 ms on 12. Cost grows with tokens because attention and every layer scale with length.
+
+### How we used it
+
+Measured on 100 real test issues (median 429 tokens after truncation), batch 1, inference only; tokenisation adds about 6 ms.
+
+### What it bought us
+
+An honest serving design: about 15 issues a day means one 4-thread worker is idle almost all the time, so triage runs behind a queue. The decision record states plainly that the new budget was chosen after measuring and is **not** evidence of interactive speed.
+
+### Pitfalls and interview angle
+
+- Vendor GPU numbers (d1's "8 ms per decision" on an RTX 4090) say nothing about your CPU p95.
+
+**Q: What would you do if you needed 100 ms?** A smaller or distilled encoder, a shorter max length, or partial int8 keeping sensitive layers in fp32, each measured for its accuracy cost first.
+
+## System One decision models (d1-omni-600M)
+
+<ConceptMeta
+  oneLiner="An off-the-shelf model that reads text plus typed questions and returns a probability for each allowed answer, with no generated tokens."
+  used={[{ label: "Phase 2", href: "/phase-2-deep-learning/" }]}
+  outcome="Zero-shot area macro-F1 0.416; with LoRA 0.591 [0.576, 0.603], below the LR (−0.044) and our ModernBERT; CPU p95 22,080 ms at 4 threads, about 25× slower. Not adopted."
+  verdict="dropped"
+  code={["src/triage/nn/d1.py"]}
+/>
+
+### How it works
+
+Instead of a fixed head per task, the question is part of the input ("which of these 28 areas?"), and the model scores each option. You can ask new questions without retraining, which is the appeal.
+
+### How we used it
+
+`LiquidAI/d1-omni-600M` (587,143,681 parameters, pinned revision). The first encoding asked 33 questions per issue (28 yes/no areas, type, 4 flags): the model runs its whole trunk once per question, so it cost 0.84 s per issue on a T4 with about 15,055 input tokens and scored area 0.328. The arm was cut to 2 choice questions (one over 28 areas, one over 4 types), 85 ms per issue on a T4. The public methods are `no_grad` and return Python lists, so LoRA training went through a **copy of the model's own forward** that keeps logits as tensors (rank 16, alpha 32, dropout 0.05, learning rate 2e-4, one pass over 16,000 issues).
+
+### What it bought us
+
+A measured answer to "how far without our data?": zero-shot is far below even the TF-IDF baseline. After LoRA it matches ModernBERT on precision@1 when both predict one area (−0.004 [−0.011, +0.004]) but is worse on macro-F1 and type, four times larger, has no flags head, and its licence (LFM Open License v1.0) is unverified by legal/compliance.
+
+### Pitfalls and interview angle
+
+- Not budget-matched: d1 saw at most 16,000 issues for one pass, ModernBERT 40,556 for five epochs, so it is not a verdict on the architecture.
+
+**Q: Why include a model you knew might lose?** A zero-shot baseline tells you how much your labelled data is worth, and the category was new; measuring it on CPU killed the speed claims early.
+
+## Distillation (discussed, not done)
+
+<ConceptMeta
+  oneLiner="Train a small 'student' to match a large 'teacher's soft probabilities, keeping much of the accuracy at a fraction of the cost."
+  used={[{ label: "Phase 2 plan", href: "/phase-2-deep-learning/" }, { label: "Phase 3 NER", href: "/phase-3-ner/" }]}
+  outcome="Not run. Listed as the route to the 100 ms target and, for NER, rejected: the gap there was the labels, not capacity."
+  verdict="dropped"
+/>
+
+### How it works
+
+The student minimises cross-entropy against the teacher's softened distribution $\mathrm{softmax}(z_{teacher}/T)$, which carries more information than hard labels ("this bug is 30% gui").
+
+### How we used it
+
+It appears in three decisions: d1 as a possible teacher only if its licence allowed training on its outputs (not verified, so not done); a distilled encoder as an option to meet 100 ms (not measured); and "distillation with soft labels" as an NER alternative, rejected because the tagger already copied the rules almost perfectly (training loss 0.005).
+
+### What it bought us
+
+Nothing yet, stated plainly. It is the obvious next step if a sub-100 ms classifier is ever needed.
+
+### Pitfalls and interview angle
+
+- A student can't learn what the teacher doesn't know. The NER result (<a href="/concepts/information-extraction/">C5</a>) is the same lesson with rules as the teacher.
+
+**Q: How would you get under 100 ms?** Distil the ModernBERT heads into a small encoder on all unlabelled issues using its scaled probabilities, then measure macro-F1 and p95 against the current model with a paired interval.
+
+<Source entry="Phase 2 · FINAL: ModernBERT-base multi-head, 3 seeds, and LoRA r16, TEST PERIOD (scored once per run)" />

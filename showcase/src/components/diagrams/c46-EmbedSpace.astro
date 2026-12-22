@@ -1,0 +1,47 @@
+---
+// Toy 2-D picture of an embedding space: similar texts land close together, a query finds
+// its nearest neighbours by cosine. Made-up points; real vectors have 384 to 1,536 dimensions.
+const pts = [
+  { x: 330, y: 70, l: "shadow flicker, Vulkan", g: "a" },
+  { x: 360, y: 105, l: "shadows jitter on move", g: "a" },
+  { x: 300, y: 120, l: "light artifacts 3D", g: "a" },
+  { x: 120, y: 230, l: "export fails Android", g: "b" },
+  { x: 90, y: 195, l: "APK build error", g: "b" },
+  { x: 150, y: 265, l: "Gradle missing", g: "b" },
+  { x: 430, y: 250, l: "GDScript typed array", g: "c" },
+  { x: 470, y: 215, l: "static typing warning", g: "c" },
+];
+const q = { x: 345, y: 140 };
+const ox = 60, oy = 300;
+---
+<figure class="emb full" aria-label="Toy embedding space">
+  <svg viewBox="0 0 560 330" role="img">
+    <line x1={ox} y1={oy} x2="540" y2={oy} stroke="var(--rule-strong)" />
+    <line x1={ox} y1={oy} x2={ox} y2="20" stroke="var(--rule-strong)" />
+    <text x="540" y="318" text-anchor="end" class="ax">dimension 1 (toy)</text>
+    <text x="64" y="26" class="ax">dimension 2 (toy)</text>
+    {[0, 1, 2].map((i) => (
+      <line x1={ox} y1={oy} x2={pts[i].x} y2={pts[i].y} stroke="var(--s1)" stroke-dasharray="3 3" opacity="0.45" />
+    ))}
+    <line x1={ox} y1={oy} x2={q.x} y2={q.y} stroke="var(--accent)" stroke-width="2" />
+    {pts.map((p) => (
+      <g>
+        <circle cx={p.x} cy={p.y} r="6" fill={p.g === "a" ? "var(--s1)" : p.g === "b" ? "var(--s3)" : "var(--s4)"} stroke="var(--surface)" stroke-width="2" />
+        <text x={p.x + 10} y={p.y + 4} class="pl">{p.l}</text>
+      </g>
+    ))}
+    <circle cx={q.x} cy={q.y} r="7" fill="var(--accent)" stroke="var(--surface)" stroke-width="2" />
+    <text x={q.x + 11} y={q.y + 16} class="ql">query: "shadows flicker when light moves"</text>
+    <circle cx={q.x} cy={q.y} r="62" fill="none" stroke="var(--accent)" stroke-dasharray="4 4" opacity="0.6" />
+  </svg>
+  <figcaption>Toy example, invented texts and positions. A bi-encoder maps every text to a vector; texts about the same problem point in a similar direction. Cosine similarity is the cosine of the angle between two arrows from the origin, so the query's nearest neighbours (dashed circle) are the three shadow reports, not the export or typing ones, even though they share few exact words.</figcaption>
+</figure>
+
+<style>
+  .emb { margin: 0 0 1.5rem; max-width: 46rem; background: var(--surface); border: 1px solid var(--rule); border-radius: var(--radius); padding: 0.7rem; box-shadow: var(--shadow); }
+  svg { width: 100%; height: auto; display: block; font-family: var(--font-body); }
+  .ax { font-size: 10px; fill: var(--muted); }
+  .pl { font-size: 11px; fill: var(--ink-2); }
+  .ql { font-size: 11.5px; fill: var(--accent); font-weight: 600; }
+  figcaption { font-size: 0.8rem; color: var(--muted); margin-top: 0.4rem; line-height: 1.5; }
+</style>

@@ -1,0 +1,59 @@
+---
+// The three evaluation tiers of Phase 5: where each runs, what it may touch, what it checks.
+const tiers = [
+  {
+    k: "Tier 1",
+    cmd: "triage eval ci",
+    where: "every pull request, in CI",
+    touches: "public docs + synthetic golden sets only; no network model, no private data, deterministic",
+    suites: ["bm25_retrieval (100)", "citation_check (47)", "guard_vs_obedient_model (40)", "rule_extractor (34)", "scrubbing (34)", "prompt_registry (4)"],
+    trust: "re-run by CI on every change",
+    tone: "good",
+  },
+  {
+    k: "Tier 2",
+    cmd: "triage eval all",
+    where: "the author's machine",
+    touches: "private data/ (DVC), the ONNX label model, stored judge scores; free",
+    suites: ["classification (500)", "ner_rules (150)", "dense_retrieval (163)", "summary_judge (50 ratings)", "duplicates (always skipped)"],
+    trust: "committed report, checked by CI for freshness and against the gate",
+    tone: "warn",
+  },
+  {
+    k: "Tier 3",
+    cmd: "triage eval live",
+    where: "the author's machine, calls the model service",
+    touches: "everything in tier 2 plus the live LLM; costs money",
+    suites: ["answers (163 + 72)", "injection_live (40)"],
+    trust: "committed report, same checks as tier 2",
+    tone: "warn",
+  },
+];
+---
+<div class="tiers" aria-label="The three evaluation tiers">
+  {tiers.map((t) => (
+    <section class={`tier tier-${t.tone}`}>
+      <div class="tk mono">{t.k}</div>
+      <code class="tcmd">{t.cmd}</code>
+      <dl>
+        <dt>Runs</dt><dd>{t.where}</dd>
+        <dt>May touch</dt><dd>{t.touches}</dd>
+        <dt>Suites (items)</dt><dd><ul>{t.suites.map((s) => <li>{s}</li>)}</ul></dd>
+        <dt>Why you can trust it</dt><dd>{t.trust}</dd>
+      </dl>
+    </section>
+  ))}
+</div>
+
+<style>
+  .tiers { display: grid; grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr)); gap: 0.9rem; margin: 0 0 1.4rem; }
+  .tier { background: var(--surface); border: 1px solid var(--rule); border-top: 3px solid var(--c); border-radius: 0 0 var(--radius) var(--radius); padding: 0.7rem 0.85rem; box-shadow: var(--shadow); font-size: 0.84rem; }
+  .tier-good { --c: var(--good); } .tier-warn { --c: var(--warn); }
+  .tk { font-size: 0.72rem; color: var(--accent); letter-spacing: 0.08em; text-transform: uppercase; }
+  .tcmd { display: inline-block; margin: 0.25rem 0 0.4rem; }
+  dl { margin: 0; }
+  dt { font-family: var(--font-mono); font-size: 0.62rem; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); margin-top: 0.4rem; }
+  dd { margin: 0.1rem 0 0; color: var(--ink-2); }
+  ul { margin: 0; padding-left: 1rem; }
+  li { margin: 0.05rem 0; font-family: var(--font-mono); font-size: 0.74rem; }
+</style>

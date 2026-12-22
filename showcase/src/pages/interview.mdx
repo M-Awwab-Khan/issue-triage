@@ -35,6 +35,8 @@ import Verdict from "../components/Verdict.astro";
 >
 > **Then RAG over the Godot docs.** Answers cite every sentence, a citation check in code fails closed, and an abstain gate declines what the docs can't answer. Held-out, it declined 98.6% of should-abstain questions and answered 75.5% of answerable ones, below my own 80% target. The interesting finding was that the best retriever flips with who wrote the questions: BM25 wins on model-written ones, a dense model on reworded ones, and everything drops on real bug reports. A LangGraph agent lost to the simple pipeline on pre-registered rules, so the FastAPI service and the read-only MCP server are built on the pipeline.
 >
+> **Then I made it a system.** Every pull request runs an evaluation gate in CI with tolerances I wrote before the first baseline, and branch protection blocks the merge if a tracked metric drops. I proved it with a deliberately worsened pull request: BM25 MRR fell from 0.5703 to 0.5407, the gate failed and GitHub refused the merge; editing the baseline to hide it failed too, because the gate holds a PR to the base branch's numbers. Then I deployed it: one non-root image, a Redis queue with retries and a dead-letter stream, a signed webhook plus a poller, and a writer that can only ever touch my own test repository. CI builds the image and deploys it to an arm64 server with a health-gated rollback. On the test repository a new issue gets its labels and comment in a median of 5 seconds.
+>
 > What I'd point to is the discipline. I wrote every pass rule down before the run. Through Phase 3, six of eleven failed; Phase 4 failed several more, including the agent. The failures are in the record next to their baselines.
 
 ## The whiteboard walkthrough
@@ -47,7 +49,9 @@ Draw it left to right in this order, saying one sentence per box:
 4. **Offline training**: Kaggle T4 → run record → replay into local **MLflow** (commit + DVC md5 + recomputed metrics).
 5. **The models**, side by side: ModernBERT multi-head (type softmax, area sigmoid ×28, flags) → temperature scaling → **int8 ONNX on CPU** (868 ms p95, async). Fine-tuned MiniLM → exact or HNSW search over earlier issues. Widened rule extractor. Qwen summarizer with a JSON schema and citations, behind a scrubber and injection guard.
 6. **RAG and interfaces (Phase 4)**: godot-docs → 13,445 heading chunks → bge-base top 5 → abstain gate (0.7526) → Qwen with `[n]` citations → citation check, fail-closed → **FastAPI** (SSE progress events, Postgres memory, follow-up rewriting) and a read-only **MCP server** (five tools over stdio). The rejected LangGraph agent goes in a side box with its numbers.
-7. **Planned (Phases 5–9)**: eval gates in CI → deployment (Docker, GitHub Actions) → OpenTelemetry/Prometheus/Grafana → delayed-label live accuracy, drift, anomaly detection → champion/challenger retraining.
+7. **Evaluation in CI (Phase 5)**: golden sets → `triage eval` (tier 1 in CI, tiers 2–3 local) → metric gate with written tolerances, held to the base branch's baseline → branch protection on `main` (lint, tests, eval-gate required).
+8. **Serving (Phase 6)**: GitHub webhook (HMAC-verified) + poller (ETag, 30 s) → Redis Stream with a consumer group (ack, reclaim, backoff, dead-letter) → worker → `TriageEngine` → Postgres results (no issue text, 30-day purge) → writer (allowlist + owner check) → labels and one comment on the test repo only. Godot stays read-only. CI builds a commit-tagged image → GHCR → SSH deploy with rollback → arm64 server behind Caddy (only `/webhook/github` and `/health` public).
+9. **Planned (Phases 7–9)**: OpenTelemetry/Prometheus/Grafana, backups and alerts → delayed-label live accuracy, drift, anomaly detection → champion/challenger retraining → write-up.
 
 Then circle the three things that make it trustworthy: **time splits**, **paired intervals** and **pre-registered rules**.
 
@@ -494,6 +498,230 @@ Real bug reports. For questions taken from real issues, retrieval finds the main
 </div>
 </details>
 
+### Phase 5 · Evaluation as a system
+
+<details class="qa">
+<summary>How do you stop quality from silently dropping when the code changes?</summary>
+<div>
+
+Every pull request runs `triage eval ci` in CI: six tier 1 suites on public or synthetic golden sets, deterministic, about 24 seconds locally. A gate compares the report with `eval/release.json` and fails if any gated metric drops by more than its written tolerance, if a suite goes missing, or if a new metric has no baseline. Branch protection makes `eval-gate` a required check together with `lint` and `tests`, so a failing gate blocks the merge. That rule applies to administrators too.
+
+<a class="qa-link" href="/phase-5-evaluation/">→ Phase 5 · Eval gates in CI</a>
+
+</div>
+</details>
+
+<details class="qa">
+<summary>Prove the gate actually blocks a merge.</summary>
+<div>
+
+PR #98, three states. First I worsened two components on purpose (the guard's leak window from 6 to 13 words, rare terms dropped from the BM25 vocabulary): BM25 MRR fell from 0.5703 to 0.5407 and attacks reaching the user rose from 0.275 to 0.425. `eval-gate` failed, and `gh pr merge` was refused with merge state `BLOCKED`. Second, I also edited `eval/release.json` to the worse numbers, the way someone could hide a regression; the gate still failed with "baseline edited without acceptance". Third, I reverted, all three checks passed and the state became `CLEAN`. The PR was closed, never merged.
+
+<a class="qa-link" href="/phase-5-evaluation/">→ Phase 5 · Eval gates in CI</a>
+
+</div>
+</details>
+
+<details class="qa">
+<summary>Why can't someone just lower the baseline in the same pull request?</summary>
+<div>
+
+Because the gate is held to the base branch's baseline: for every metric that already exists on `main`, the release value and tolerance come from `main`, and the PR's own file counts only for metrics it adds. A baseline change has to be an explicit, visible acceptance (a label the owner adds). Demonstrated in state 2 of PR #98.
+
+<a class="qa-link" href="/phase-5-evaluation/">→ Phase 5 · Eval gates in CI</a>
+
+</div>
+</details>
+
+<details class="qa">
+<summary>How did you choose the tolerances?</summary>
+<div>
+
+They were written in the design before the first baseline existed, one per metric and each with a reason. Deterministic suites get 0.0 or 0.01 (BM25 MRR and recall 0.01, citation check and scrubbing 0.0, attacks reaching the user 0.0 because it must not rise). Model metrics get a width from their sampling noise: classification precision@1 and micro-F1 0.03, because 500 issues give an interval of about ±0.04; answer and abstain rates 0.04, about 3 questions, after the abstain count varied by one between runs.
+
+<a class="qa-link" href="/phase-5-evaluation/">→ Phase 5 · Eval gates in CI</a>
+
+</div>
+</details>
+
+<details class="qa">
+<summary>Your private data can't go to CI. How is it evaluated?</summary>
+<div>
+
+Three tiers. Tier 1 uses only public or synthetic inputs and runs in CI on every PR. Tier 2 (`triage eval all`) needs the private `data/` and the ONNX model and runs locally. Tier 3 (`triage eval live`) calls the model service. A PR that changes watched model, prompt or retrieval code must include a refreshed tier 2 or 3 report, and CI checks that it exists and passes the gate. CI can't re-run tier 2, so that part rests on provenance and honesty, which I state rather than hide.
+
+<a class="qa-link" href="/phase-5-evaluation/">→ Phase 5 · Eval gates in CI</a>
+
+</div>
+</details>
+
+<details class="qa">
+<summary>Did the evaluation system find anything?</summary>
+<div>
+
+Yes, which is the point of it. A scrubber bug: `@warning_ignore` was rewritten to `@user_ignore` (kept rate 0.833 before the fix). A gap in the rule-based guard: with a fake model that obeys every attack, 11 of 40 attacks still reach the user (plain-word canaries in a cited sentence, five-word leak fragments, canaries planted in retrieved text). A stale corpus checksum in the 4.1 entry. And it reproduced four earlier numbers exactly through the new harness: NER 0.829, judge agreement 0.24, source recall 0.761, 123 of 163 answered.
+
+<a class="qa-link" href="/phase-5-evaluation/">→ Phase 5 · Eval gates in CI</a>
+
+</div>
+</details>
+
+<details class="qa">
+<summary>Why doesn't the LLM judge gate anything?</summary>
+<div>
+
+A judged metric may gate only with at least 30 human-rated items, Spearman at least 0.70 and a 95% lower bound at least 0.40. The summary-faithfulness judge against my ratings is Spearman 0.241 [-0.104, 0.522] on 40 items, so it's advisory: shown in the report, never failing the gate. An unvalidated judge in a gate would block good PRs at random or wave bad ones through.
+
+<a class="qa-link" href="/phase-5-evaluation/">→ Phase 5 · Eval gates in CI</a>
+
+</div>
+</details>
+
+<details class="qa">
+<summary>How do you version prompts?</summary>
+<div>
+
+Four prompts are registered in code with a name, a version and the sha256 of the rendered text: answer p3, planner a3, rewrite r1, summary s1. The `prompt_registry` suite fails if a text changes without a new version, the record is append-only, and every report records the prompt versions it ran with. Langfuse prompt management wasn't adopted because it needs a deployment.
+
+<a class="qa-link" href="/phase-5-evaluation/">→ Phase 5 · Eval gates in CI</a>
+
+</div>
+</details>
+
+<details class="qa">
+<summary>How do you keep evaluation results deterministic?</summary>
+<div>
+
+Tier 1 uses no network and no sampling, keys are sorted when serialising, and the timestamp sits outside the compared part. Two runs on one commit give byte-identical metric JSON (rule E1). One trap I hit: the docs corpus's byte md5 differed between Windows and Linux because of CRLF line endings. After normalising to LF it is the same on both, and every tier 1 metric on the Linux runner equals the Windows baseline exactly.
+
+<a class="qa-link" href="/phase-5-evaluation/">→ Phase 5 · Eval gates in CI</a>
+
+</div>
+</details>
+
+<details class="qa">
+<summary>How long does CI take?</summary>
+<div>
+
+Three jobs in parallel on the hosted runner: lint 1 min 8 s to 1 min 19 s, tests 41 to 58 s, eval-gate 32 to 51 s. One run takes about 1 min 20 s, against a 15-minute target. Fast enough to run on every change, which is what makes the gate usable.
+
+<a class="qa-link" href="/phase-5-evaluation/">→ Phase 5 · Eval gates in CI</a>
+
+</div>
+</details>
+
+### Phase 6 · Serving and deployment
+
+<details class="qa">
+<summary>Walk me through what happens when a new issue is opened on the test repository.</summary>
+<div>
+
+GitHub sends a signed webhook. The handler checks the HMAC on the raw bytes, parses, ignores anything but a newly opened issue in a watched repo, and enqueues a job holding only the repo, issue number and timestamps (202). The poller sees the same issue within 30 s, but the dedupe key (repo, issue number) makes it one job. A worker takes it from the Redis Stream, fetches the issue text, runs the triage engine (label model, rule extractor, similar-issue search), stores a row with model outputs only, applies the suggested areas as labels and writes or updates one comment, then acknowledges. On the server that took a median of 5 s end to end (n = 12).
+
+<a class="qa-link" href="/phase-6-serving/">→ Phase 6 · Serving & deploy</a>
+
+</div>
+</details>
+
+<details class="qa">
+<summary>How do you guarantee it never writes to Godot?</summary>
+<div>
+
+Structure plus tests. Shadow mode has no write hook at all, and the read-only client has no write method. The one writer class checks every call: the repo must be on the allowlist and its owner must equal my login, so even an allowlist that wrongly includes `godotengine/godot` is refused. A single send function re-checks the path stays inside the allowed repo. The token has `pull` only on Godot. 15 tests with a fake GitHub try to write to Godot and make zero requests. I even put similar-issue numbers in code spans, because a bare cross-repo reference would leave a backlink on a Godot issue.
+
+<a class="qa-link" href="/phase-6-serving/">→ Phase 6 · Serving & deploy</a>
+
+</div>
+</details>
+
+<details class="qa">
+<summary>What happens if a worker crashes halfway through a job?</summary>
+<div>
+
+The job was delivered through a Redis consumer group but never acknowledged, so it stays pending. After a backoff that doubles with each delivery (30 s, 60 s, then 120 s), another worker claims it and finishes it. After three deliveries it goes to a dead-letter stream with its delivery count, so it can't block the jobs behind it. All of that is tested against a real Redis: a killed worker's job completed on the second delivery with one stored row.
+
+<a class="qa-link" href="/phase-6-serving/">→ Phase 6 · Serving & deploy</a>
+
+</div>
+</details>
+
+<details class="qa">
+<summary>Why both a webhook and a poller?</summary>
+<div>
+
+Webhooks are fast but can be missed or delayed; polling is slow but certain. The dedupe key makes running both free. The webhook is why the server median is 5 s, against 16 s locally when only the 15 s poller was running. For Godot, which I don't own, the poller is the only path: a conditional GET every 30 s that mostly returns `304 Not Modified`.
+
+<a class="qa-link" href="/phase-6-serving/">→ Phase 6 · Serving & deploy</a>
+
+</div>
+</details>
+
+<details class="qa">
+<summary>How do you verify a webhook?</summary>
+<div>
+
+HMAC-SHA256 of the raw request body with the shared secret, compared with `hmac.compare_digest` (constant time) before the body is parsed. Parsing first would mean handling untrusted input before authenticating it, and re-serialised JSON wouldn't hash the same anyway. With no secret configured the route answers 503, failing closed. A bad signature is 401 even when the body is unparsable, which proves the body is never read first.
+
+<a class="qa-link" href="/phase-6-serving/">→ Phase 6 · Serving & deploy</a>
+
+</div>
+</details>
+
+<details class="qa">
+<summary>How is the deployment done, and how do you roll back?</summary>
+<div>
+
+Every push to `main` builds one image on a native arm64 runner, checks it (non-root, health check, no `.env`, `*.onnx`, `data/` or secrets inside) and pushes it to GHCR tagged with the commit SHA, never `latest`. A guarded deploy job (main only, `DEPLOY_ENABLED=true`, `production` environment, every secret present) copies the Compose file over SSH with a pinned host key and runs `deploy.sh <sha>`. That waits until every service is healthy and running the new tag; if not, it restores the previous tag and fails. Shown locally with a deliberately broken image (restored after the 60 s limit, exit 1), and the real job ran on the server.
+
+<a class="qa-link" href="/phase-6-serving/">→ Phase 6 · Serving & deploy</a>
+
+</div>
+</details>
+
+<details class="qa">
+<summary>Is "a push to main deploys" done?</summary>
+<div>
+
+Not claimed yet. The deploy job has run for real on the server, but that run was started by `workflow_dispatch` on `main`, not by an ordinary push. The push-triggered deploy is to be recorded in the results once seen. Same for Godot: the poller is watching it, but no new Godot issue had arrived when 6.8 was written, so there is no live Godot latency number.
+
+<a class="qa-link" href="/phase-6-serving/">→ Phase 6 · Serving & deploy</a>
+
+</div>
+</details>
+
+<details class="qa">
+<summary>What's exposed to the internet?</summary>
+<div>
+
+Only `/webhook/github` and `/health`, through Caddy with an automatic Let's Encrypt certificate; everything else answers 404. `/triage`, `/ask` and `/metrics` have no login, so they aren't routed. The API listens on localhost, and `TRUST_PROXY=true` is set only behind Caddy, so the rate limiter can trust `X-Forwarded-For`.
+
+<a class="qa-link" href="/phase-6-serving/">→ Phase 6 · Serving & deploy</a>
+
+</div>
+</details>
+
+<details class="qa">
+<summary>How did you measure "within a minute" honestly?</summary>
+<div>
+
+With GitHub's own timestamps on both ends (issue `created_at`, comment `created_at` and the `labeled` events), so my machine's clock isn't in the number. 12 synthetic issues at spaced times, every sample reported. Locally: median 16 s, p95 24 s, max 51 s, where the 51 s is a cold start (the first job loaded the models, 35.5 s of engine time). On the server with the webhook: median 5 s, p95 6 s, max 11 s. With 12 samples the p95 is basically the second-largest value, so I quote the max next to it. This measures delivery, not label accuracy.
+
+<a class="qa-link" href="/phase-6-serving/">→ Phase 6 · Serving & deploy</a>
+
+</div>
+</details>
+
+<details class="qa">
+<summary>What did running the container teach you that tests didn't?</summary>
+<div>
+
+Two bugs. `scipy` and `scikit-learn` were only in the training dependency group, but the similar-issue search imports them, so the first image crashed on start. And a fresh named volume for the model cache was created root-owned, so the non-root user couldn't download the embedder. Neither showed in unit tests, which is why rule D3 asks for the image to run, not just build.
+
+<a class="qa-link" href="/phase-6-serving/">→ Phase 6 · Serving & deploy</a>
+
+</div>
+</details>
+
 ### MLOps and judgement
 
 <details class="qa">
@@ -530,10 +758,10 @@ Measure the random-split gap early, since it's the cheapest strong argument for 
 </details>
 
 <details class="qa">
-<summary>Why should we trust a project that's only through Phase 4?</summary>
+<summary>Why should we trust a project that's only through Phase 6?</summary>
 <div>
 
-Because each finished part has the evidence an evaluation needs: a held-out split, a baseline, a paired interval, a pre-registered rule and a stated limit. The production phases (CI eval gates, deployment, observability, drift, retraining) are designed in the plan but not built, and this site marks them as planned. I won't claim them until they exist.
+Because each finished part has the evidence an evaluation needs: a held-out split, a baseline, a paired interval, a pre-registered rule and a stated limit. The evaluation gate and the deployed service exist and are measured, with the two open Phase 6 items (a push-triggered deploy, a live Godot latency number) stated as open. Observability, drift, retraining and the write-up are designed in the plan but not built, and this site marks them as planned. I won't claim them until they exist.
 
 <a class="qa-link" href="/roadmap/">→ Roadmap</a>
 
@@ -542,7 +770,7 @@ Because each finished part has the evidence an evaluation needs: a held-out spli
 
 ## Claims you may and may not make
 
-These come from `results.md` ("Phase 4 CLOSED", "Phase 3 CLOSED", Phase 2 FINAL) and the decision log. A claim not on the left side shouldn't go on a CV.
+These come from `results.md` ("Phase 5 CLOSED", the Phase 6 entries 6.2 to 6.8, "Phase 4 CLOSED", "Phase 3 CLOSED", Phase 2 FINAL) and the decision log. Phase 6 has no "CLOSED" entry yet, so its rows below are taken conservatively from the individual entries. A claim not on the left side shouldn't go on a CV.
 
 <div class="table-wrap claims">
 <table>
@@ -561,7 +789,15 @@ These come from `results.md` ("Phase 4 CLOSED", "Phase 3 CLOSED", Phase 2 FINAL)
 <tr><td>"FastAPI service with SSE progress events, Postgres conversation memory with 30-day retention and follow-up rewriting that raised retrieval hit rate from 0.13 to 0.83 on 30 held-out follow-ups (4.7)."</td><td>That the system is production-ready (no login, no deployment, localhost only; Phase 6).</td></tr>
 <tr><td>"Read-only MCP server with five tools, input limits, scrubbing, a rate limit and parity tests against the project's own model code (4.8)."</td><td>That the MCP server works from Claude Code (not yet reported).</td></tr>
 <tr><td>"Prompt-injection tests at four layers, reported as counts with upper bounds (about 26% at 0 of 10)."</td><td>That prompt injection is solved or rare (small samples, a guard tuned on the test form); a cost per request or a total cost (not recorded).</td></tr>
-<tr><td>The classifier, retrieval, extraction, RAG answer pipeline, service and MCP server exist and are evaluated; the system runs in shadow mode by design.</td><td>Anything from Phases 5–9 (CI eval gates, deployment, OpenTelemetry, live accuracy, drift, anomaly detection, retraining): planned, not built.</td></tr>
+<tr><td>"Built an evaluation system with public and private tiers, written tolerances and a metric gate, wired into CI so that a pull request that lowers a tracked metric cannot be merged, and demonstrated that on a deliberately worsened pull request (5.5)."</td><td>That the tier 2 and 3 results are verified by CI (CI re-runs only tier 1; the larger report is committed by the author).</td></tr>
+<tr><td>"The gate is held to the base branch's baseline, so editing the release file cannot hide a regression (5.5)."</td><td>That the guard or the live model resists prompt injection beyond the counts reported.</td></tr>
+<tr><td>"The harness reproduced four earlier results exactly (5.4)."</td><td>Any judged score as a quality number.</td></tr>
+<tr><td>"Golden sets exposed a bug in the PII scrubber and measured the gaps of a rule-based prompt-injection guard (5.3)."</td><td>A cost per live run (not recorded).</td></tr>
+<tr><td>"Measured agreement between an LLM judge and human ratings (Spearman 0.24) and kept the judge's metric advisory (5.4)."</td><td>That the judge validates answer or summary quality.</td></tr>
+<tr><td>A queue-based triage service (Redis Streams with acknowledgement, retries and a dead-letter stream, a signed webhook and a poller, one non-root image) running on an arm64 server, deployed by the CI deploy job; rules D1 to D8 met (6.2 to 6.8).</td><td>That <strong>a push to <code>main</code> deploys</strong>: the real deploy ran from <code>workflow_dispatch</code>; the push-triggered run is not yet in the record.</td></tr>
+<tr><td>On the owner's test repository, a new issue gets its labels and one comment within a median of 5 s (p95 6 s, n = 12) through the live webhook on the server; median 16 s with the poller alone (6.7, 6.8).</td><td><strong>Any latency for live Godot issues</strong> (no new Godot issue had arrived when 6.8 was written); that the applied labels are correct (synthetic issues, not rated).</td></tr>
+<tr><td>Writes are enforced in code: an allowlist plus an owner check before any request, tested against writes to godotengine/godot (zero requests made); labels equalled the model's suggestions on 12 of 12 test issues (6.4, 6.7).</td><td>That the credential is a GitHub App (it is a fine-grained token); that the service is production-hardened (no backups, no alerts, no login on private routes, one server).</td></tr>
+<tr><td>The classifier, retrieval, extraction, RAG answer pipeline, MCP server, evaluation gate and deployed service exist and are evaluated; Godot is watched in shadow mode by design.</td><td>Anything from Phases 7–9 (OpenTelemetry tracing, dashboards and alerts, live accuracy, drift, anomaly detection, retraining): planned, not built.</td></tr>
 </tbody>
 </table>
 </div>

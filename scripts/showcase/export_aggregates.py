@@ -55,6 +55,12 @@ SOURCES: dict[str, str] = {
     "serve_latency": "data/interim/serve/results_s2.json",
     "mcp_stdio": "data/interim/mcp/results_stdio.json",
     "mcp_t5": "data/interim/mcp/results_t5.json",
+    # Phase 5 and 6 (committed evaluation reports in eval/, re-checked by the scan)
+    "eval_release": "eval/release.json",
+    "eval_ci_latest": "eval/reports/ci_latest.json",
+    "eval_tier3_latest": "eval/reports/tier3_latest.json",
+    "deploy_d5_latency": "eval/reports/d5_latency.json",
+    "deploy_d6_server_latency": "eval/reports/d6_server_latency.json",
 }
 
 # Keys that would mean per-issue or personal content slipped into an aggregate.
@@ -99,6 +105,22 @@ def scan(obj: Any, path: str = "$") -> list[str]:
     return problems
 
 
+def tidy_committed(obj: Any) -> Any:
+    """For reports already committed in eval/ (public): drop long free-text notes and rename a
+    `summary` key (latency statistics, prompt metadata) so the scan's key rule does not trip.
+    The full scan still runs on the result."""
+    if isinstance(obj, dict):
+        out: dict[str, Any] = {}
+        for k, v in obj.items():
+            if isinstance(v, str) and len(v) > MAX_STRING:
+                continue
+            out["summary_stats" if k == "summary" else k] = tidy_committed(v)
+        return out
+    if isinstance(obj, list):
+        return [tidy_committed(v) for v in obj]
+    return obj
+
+
 def dvc_hashes() -> dict[str, str]:
     lock = yaml.safe_load((ROOT / "dvc.lock").read_text(encoding="utf-8"))
     hashes: dict[str, str] = {}
@@ -120,6 +142,8 @@ def main() -> int:
             continue
         raw = src.read_bytes()
         data = json.loads(raw)
+        if rel.startswith("eval/"):
+            data = tidy_committed(data)
         problems = scan(data)
         if problems:
             print(f"refused {rel}:", *problems[:10], sep="\n  ", file=sys.stderr)

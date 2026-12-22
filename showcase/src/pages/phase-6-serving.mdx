@@ -1,0 +1,381 @@
+---
+layout: ../layouts/Chapter.astro
+title: "Phase 6 · Serving and deployment"
+eyebrow: "Phase 6 · Dec 22"
+lede: "The models become a running service: a queue-based triage pipeline in Docker, read-only on Godot, writing only to a test repository the owner controls, built and deployed by CI to a small ARM server. A new issue on the test repository gets labels and a comment in about 5 seconds."
+status: "Done 2026-12-22 (two done-when items pending, stated below)"
+files:
+  - src/triage/service/
+  - src/triage/serve/app.py
+  - Dockerfile
+  - deploy/docker-compose.yml
+  - .github/workflows/release.yml
+  - scripts/deploy/
+tldr:
+  - "<strong>Shape:</strong> a signed webhook and a poller put jobs on a Redis Stream; a worker fetches the issue, runs the Phase 2–4 models (labels, fields, similar issues), stores <em>model outputs only</em> in Postgres, and writes labels and one comment, but only to the owner's test repository."
+  - "<strong>Writes are code, not configuration:</strong> one class, <code>GitHubWriter</code>, holds the only non-GET path to GitHub, and refuses any repository outside an allowlist or with a different owner. 15 tests try to write to <code>godotengine/godot</code> and all are refused with zero requests sent."
+  - "<strong>Measured end to end:</strong> on the test repository, creation to labels and comment took a median <strong>16 s</strong> locally with the poller and <strong>5 s</strong> on the server with the webhook (rule: median ≤ 30 s, p95 ≤ 60 s; n = 12 each)."
+  - "<strong>Shipped by CI:</strong> one non-root image built on a native arm64 runner, checked for secrets and data, pushed to GHCR tagged by commit, deployed over SSH with a pinned host key; a deploy that isn't healthy rolls itself back."
+  - "<strong>Not yet in the record:</strong> a deploy triggered by an ordinary push to <code>main</code> (the real deploy ran from a manual dispatch) and a live latency number on Godot (no new Godot issue had arrived when 6.8 was written)."
+---
+import Callout from "../components/Callout.astro";
+import RuleCard from "../components/RuleCard.astro";
+import Stat from "../components/Stat.astro";
+import Source from "../components/Source.astro";
+import CodeExcerpt from "../components/CodeExcerpt.astro";
+import Flow from "../components/diagrams/Flow.astro";
+import Topology from "../components/diagrams/p6-topology.astro";
+import Lines from "../components/charts/Lines.tsx";
+import Bars from "../components/charts/Bars.tsx";
+import { RULES } from "../data/rules";
+import d5 from "../data/generated/deploy_d5_latency.json";
+import d6 from "../data/generated/deploy_d6_server_latency.json";
+
+## The problem
+
+Phases 1 to 4 produced models and measured them offline. The plan's Phase 6 "done when" asks for something different: **a service that runs on a server, processes live issues, and redeploys from a git push.** Concretely: a new issue on the target repository is triaged in shadow mode within a minute, the owner's test repository gets labels and a comment, and a push to `main` deploys.
+
+Two constraints shape everything:
+
+- **Never write to a repository the owner doesn't own** (an AGENTS.md hard rule). On `godotengine/godot` the system may only read and store its predictions. That's *shadow mode*.
+- **The private data stays private.** Issue text is fetched when a job runs and is not stored by the new tables. Logs carry ids, sizes and timings only.
+
+<div class="grid-2">
+  <div class="card">
+    <h4>Shadow mode · godotengine/godot</h4>
+    <p class="small">The poller watches the repository read-only (every 30 s on the server). Each new issue is triaged and the result is stored. Nothing is written back to GitHub. Maintainers label issues later, which is what Phase 8 will use as delayed ground truth.</p>
+  </div>
+  <div class="card">
+    <h4>Active mode · the owner's test repository</h4>
+    <p class="small">The same pipeline, plus labels (only the areas that pass the model's own 0.5 rule) and one comment. The test repository is the only place a write is allowed, and the code enforces that, not a setting.</p>
+  </div>
+</div>
+
+## The deployed system
+
+<Topology />
+
+The design was written down before any code, with eight pass rules D1 to D8 (decisions.md, "Phase 6 design"). It was then built in seven small steps, 6.2 to 6.8, each with its own results entry.
+
+<Flow label="Phase 6 steps" steps={[
+  { kind: "process", title: "6.2 Triage core", body: "TriageEngine, the shadow results table, /triage, /health, /ready, /metrics, request and rate limits.", code: "service/core.py" },
+  { kind: "process", title: "6.3 Queue and intake", body: "Redis Stream, worker, poller with ETags, signed webhook.", code: "service/queue.py" },
+  { kind: "process", title: "6.4 The writer", body: "GitHubWriter with allowlist and owner check; the test repository setup.", code: "service/github_write.py" },
+  { kind: "store", title: "6.5 Image and Compose", body: "One non-root image for api, worker and poller; hardened Compose services.", code: "Dockerfile" },
+  { kind: "model", title: "6.6 CI/CD", body: "Build, check, push by commit to GHCR; guarded deploy job; rollback.", code: "release.yml" },
+  { kind: "record", title: "6.7 End to end (local)", body: "12 synthetic issues on the test repository: median 16 s.", code: "d5_latency.py" },
+  { kind: "record", title: "6.8 On the server", body: "Oracle arm64, Caddy TLS, real CI deploy, live webhook: median 5 s.", code: "oracle-server.md" },
+]} />
+
+## Step 6.2: the triage core and what it stores
+
+`TriageEngine` takes a title and a body and runs three things from earlier phases: the Phase 2 ONNX label model, the Phase 3 widened field rules, and the Phase 4.4b similar-issue search. It returns **model outputs only**: areas with scores, the areas that pass the 0.5 rule, a type guess marked weak, flags, short scrubbed field spans, the five most similar issue numbers with their similarity, timings and model names.
+
+<CodeExcerpt file="src/triage/service/core.py" symbol="TriageEngine.run" title="one triage: labels, fields, similar issues" />
+
+The results table `triage_results` holds one row per (repository, issue number, the issue's `updated_at`). Its columns are exactly id, repo, issue number, source stamp, result and created time. **No title, no body.** Rows older than 30 days are purged. The field spans (a version, an OS, an error line) are the one place issue text reaches a result. They are scrubbed and capped at 200 characters each.
+
+<Callout kind="why" title="Why the type guess is never applied as a label">
+The type head is weak: about 0.37 macro-F1 in Phase 2, with most of the gap explained as label noise. So the type is mentioned in the comment and marked weak, and only the area labels that pass the model's own 0.5 rule are ever applied. The decision about what to write follows the measured quality of each head.
+</Callout>
+
+### HTTP surface and request limits (rule D4)
+
+The API gained `POST /triage`, `GET /health` (liveness plus check results), `GET /ready` (503 when degraded, used by Compose) and `GET /metrics` (Prometheus). One middleware applies a per-client rate limit, a body-size cap and the request metrics to every route.
+
+<div class="table-wrap">
+<table>
+<thead><tr><th>Input</th><th>Response</th><th>Why</th></tr></thead>
+<tbody>
+<tr><td>Body over 1 MB (with or without Content-Length)</td><td class="num">413</td><td>The middleware reads a body with no length header only up to the cap, so a huge upload can't exhaust memory.</td></tr>
+<tr><td>Title over 300, body over 20,000 characters, missing title</td><td class="num">422</td><td>The same limits as the Phase 4.8 MCP tools.</td></tr>
+<tr><td>More than 60 requests a minute from one client</td><td class="num">429</td><td>With a <code>Retry-After</code> header; served again after the window.</td></tr>
+<tr><td>A model file missing</td><td><code>/health</code> "degraded", <code>/ready</code> 503</td><td>The process keeps serving instead of crashing; the database check reports the exception type, never its message.</td></tr>
+</tbody>
+</table>
+</div>
+
+`X-Forwarded-For` is trusted only when `TRUST_PROXY=true`. Without that, a client could send a new header with every request and get a fresh rate-limit allowance each time. On the server it is set to true, because the API sits behind our own Caddy proxy.
+
+In a hand run with the real models, the first `/triage` call took 8.3 s (label model 5.3 s, similar-issue index and embedder 3.0 s, both loaded on first use). Later calls on a short issue took 0.15 to 0.18 s each. That one-off load cost comes back as the cold-start outlier in 6.7.
+
+<Source entry="Phase 6.2 · triage core, shadow results table" />
+
+## Step 6.3: the queue, the poller and the signed webhook
+
+### Why a queue at all
+
+A request path never does model work. The webhook handler verifies and enqueues, and returns at once. GitHub expects a fast reply to its deliveries, model loading takes seconds, and a burst of issues should wait in line, not time out. Jobs hold the repository, issue number, timestamps and the source (`poll` or `webhook`), **never the issue title or body.** The worker fetches the text from GitHub when it runs.
+
+### Redis Streams with a consumer group
+
+A Redis Stream is an append-only log. A *consumer group* hands each entry to one worker and remembers it as *pending* until the worker acknowledges it. That gives three properties almost for free:
+
+<Flow label="Job lifecycle" steps={[
+  { kind: "source", title: "Enqueue once", body: "Idempotency key (repository, issue number): poller and webhook seeing the same issue make one job.", code: "dedupe_key" },
+  { kind: "process", title: "Deliver", body: "XREADGROUP hands the job to one worker; it stays pending until acknowledged.", code: "JobQueue.next" },
+  { kind: "process", title: "Ack after success", body: "Stored row first, then XACK. A crash before the ack means the job is not lost.", code: "JobQueue.ack" },
+  { kind: "process", title: "Reclaim with backoff", body: "An unacknowledged job is redelivered after 30 s, then 60 s (doubling).", code: "JobQueue.reclaim" },
+  { kind: "record", title: "Dead-letter", body: "After the third delivery also goes unacknowledged for 120 s, it moves to triage:dead. Nothing behind it is blocked.", code: "triage:dead" },
+]} />
+
+<CodeExcerpt file="src/triage/service/queue.py" symbol="JobQueue.reclaim" title="redelivery with doubling backoff, then dead-letter" notes={[
+  { at: "idle < base_idle_ms * 2 ** (times - 1)", text: "Backoff: a job is only reclaimed once it has been idle for base × 2<sup>deliveries−1</sup>." },
+  { at: "times >= self.max_tries", text: "After the maximum number of deliveries it goes to the dead-letter stream instead of looping forever." },
+  { at: "xclaim", text: "Ownership moves to this worker; the delivery count goes up by one." },
+]} />
+
+A job that always fails therefore costs about 3.5 minutes before it is dead-lettered, and the queue keeps flowing in the meantime.
+
+### Polling with conditional requests
+
+The poller makes one request per repository per interval, and sends the previous response's `ETag` in `If-None-Match`. If nothing changed, GitHub answers **304 Not Modified**, which is cheap for both sides. A Redis *watermark* (the newest `created_at` seen) means the first poll of a repository does not triage its whole backlog, and a comment on an old issue (which changes its `updated_at`) never re-triggers it. On 403, 429 or 5xx the reader raises `RateLimited` with the wait taken from `Retry-After` or `x-ratelimit-reset`, and the poller pauses instead of hammering the API.
+
+<CodeExcerpt file="src/triage/service/poller.py" symbol="Poller.poll_repo" title="one conditional poll, watermark, enqueue once" />
+
+### The signed webhook (rule D1)
+
+GitHub signs each delivery with HMAC-SHA256 over the raw request bytes, using a shared secret, and sends the result in `X-Hub-Signature-256`. The handler recomputes it and compares the two in **constant time** (`hmac.compare_digest`, so the comparison's timing leaks nothing about the expected value). It does this **before parsing anything**:
+
+<CodeExcerpt file="src/triage/service/webhook.py" start={27} end={34} title="HMAC over the raw body, constant-time compare" />
+
+The tests send missing, malformed, wrong-secret and wrong-digest signatures: all get 401 and nothing is queued. An unparsable body with a bad signature is still 401, which proves the body is never read before the check. With no secret configured, the route answers 503, so it fails closed. The same delivery id twice gives one job. `ping`, other actions, other events, pull requests and repositories outside the watch list queue nothing.
+
+<Callout kind="note" title="Found when the test repository was configured (6.4 follow-up)">
+The test repository is private, so the default read token got a 404 on it. The reader now uses a repository's own write-scoped token for <em>that repository only</em>; Godot keeps the default read-only token. The same write token has only <code>pull</code> permission on <code>godotengine/godot</code>, which shows its scope is as intended.
+</Callout>
+
+The full test suite after 6.3: 575 passed, 1 skipped (22 new tests). D6 (dead-lettering, a killed worker's job reclaimed, no double enqueue) was tested against a real Redis 7 and Postgres 17. A marker string placed in an issue appeared in neither the stored row nor the captured log (D8).
+
+<Source entry="Phase 6.3 · queue, worker, poller, signed webhook · D1 and D6 met, D8 for jobs, rows and logs" />
+
+## Step 6.4: writes are code, not configuration (rule D2)
+
+The riskiest thing this system can do is write to a repository it doesn't own. So writing is not a flag in a config file. **One class holds the only path for a non-GET request to GitHub**, and that path checks the target twice:
+
+<CodeExcerpt file="src/triage/service/github_write.py" start={68} end={89} title="the guard and the single send path" notes={[
+  { at: "name not in self.allowed or owner != self.owner", text: "Layer 1: the repository must be on the allowlist <em>and</em> owned by the configured owner. An allowlist that wrongly contains godotengine/godot is still refused, because the owner differs." },
+  { at: "not short or \"/\" in short", text: "Malformed names (me, me/, me/a/b) are refused." },
+  { at: "startswith(f\"/repos/{name}/\") or \"..\" in path", text: "Layer 2: the request path itself must stay inside the allowed repository, so no path trick can reach another one." },
+]} />
+
+There are more layers around the class. The worker only has a write hook when `GITHUB_WRITE_REPOS`, `GITHUB_OWNER` and `GITHUB_WRITE_TOKEN` are **all** set; otherwise the service is in pure shadow mode. The hook skips repositories outside the allowlist before the guard even sees them, so Godot results are stored and never written back. The read-only client has no write method at all.
+
+<Callout kind="why" title="The autolink trap">
+A comment that mentions <code>godotengine/godot#123</code> as plain text would make GitHub autolink it and leave a "mentioned this issue" backlink <em>on the Godot issue</em>. That is a visible write to a repository we don't own, made without any API call. So similar-issue numbers are written inside code spans, and a test asserts no bare reference appears. Field spans copied from the issue have backticks, angle brackets and newlines removed and <code>@</code> neutralised, so a comment can't ping anyone.
+</Callout>
+
+D2 is covered by 15 tests with a fake GitHub that records every request. Writes to `godotengine/godot` through `apply`, `apply_labels` and `upsert_comment` raise, and the recorded request list is empty. The comment carries a hidden marker, so a re-run updates it instead of adding a second one. Labels are added and never removed.
+
+<Source entry="Phase 6.4 · GitHub writer with an allowlist and owner check · D2 met with a fake GitHub; live check pending the test repository" />
+
+## Step 6.5: the image and the Compose stack (rule D3)
+
+<div class="grid-2">
+  <div class="card">
+    <h4>One image, three commands</h4>
+    <p class="small">`api`, `worker` and `poller` share code and dependencies, so they share one image, <code>issue-triage</code>: one thing to scan, tag and roll back. It's a two-stage build from <code>python:3.12-slim-bookworm</code> with <code>uv sync --frozen</code>. Dependencies are installed before the code is copied, so a code change doesn't reinstall torch.</p>
+  </div>
+  <div class="card">
+    <h4>Least privilege at runtime</h4>
+    <p class="small">Runs as user <code>app</code> (uid 10001). In Compose: a read-only root filesystem, a <code>/tmp</code> tmpfs, all Linux capabilities dropped, <code>no-new-privileges</code>. Secrets are passed by name, so each container sees only the variables it uses. Models and indexes are mounted read-only from the host, never baked in.</p>
+  </div>
+</div>
+
+`worker` and `poller` have no HTTP port, so each loop touches a **heartbeat file**, and the health check fails when the file is older than 120 s. A Redis ping would only show that Redis is up, not that the loop is turning.
+
+`scripts/phase6/check_image.py` reads the image without running it and checks: non-root user, no `.env`, no `*.onnx`, no `data/` content, no key or certificate, no secret-shaped environment entry, a health check declared. Its first run failed on test models shipped inside the `onnx` package, on `certifi`'s CA bundle and on the base image's public `GPG_KEY`. The rule was narrowed to our own files and those public items are allow-listed by pattern. The results entry states this rather than hiding it.
+
+<Callout kind="honest" title="Two bugs that only running it could find">
+(1) <code>scipy</code> and <code>scikit-learn</code> were only in the training dependency group, but the similar-issue search imports them, so the first image crashed on start. (2) A fresh named volume at the model-cache path was created root-owned, so the non-root user couldn't download the embedder. Neither showed in unit tests. That is the reason D3 asks for the image to be run, not only built.
+</Callout>
+
+**Size: 2970 MB**, as `docker image inspect` counts it (`docker images` showed 597 MB before unpacking, which isn't the on-disk size), with 67,738 files. The image is big because the similar-issue search embeds with bge-base through torch. The design had hoped to drop torch from the API image; the 6.2 amendment records why that didn't happen. Trimming it is a later step.
+
+<Source entry="Phase 6.5 · Dockerfile and Compose stack · D3 met locally; the CI build comes in 6.6" />
+
+## Step 6.6: CI/CD and rollback (rule D7)
+
+<Flow label="Release path" steps={[
+  { kind: "source", title: "Push to main", body: "Pull requests build and check the image but never push it.", code: "release.yml" },
+  { kind: "model", title: "Build on arm64", body: "Native ubuntu-24.04-arm runner (the server is ARM; no slow emulation).", code: "image job" },
+  { kind: "process", title: "check_image.py", body: "Rule D3 runs in CI on the built image.", code: "D3" },
+  { kind: "store", title: "GHCR, tagged by commit", body: "ghcr.io/…/issue-triage:<sha>. No latest tag, so every deploy names an exact build.", code: "packages: write (this job only)" },
+  { kind: "process", title: "Guarded deploy job", body: "Only on main, only if DEPLOY_ENABLED is exactly true, in the production environment; refuses if host, user, key, pinned host key or path is missing.", code: "deploy job" },
+  { kind: "process", title: "SSH with a pinned host key", body: "StrictHostKeyChecking=yes against a known key; the server logs in to GHCR with the job's short-lived token.", code: "deploy.sh <sha>" },
+  { kind: "record", title: "Health gate", body: "All three services healthy on the requested tag, or the previous tag is restored and the job fails.", code: "rollback.sh" },
+]} />
+
+Every third-party action in the workflow is pinned by commit SHA, not by a movable version tag, so a compromised tag can't change what runs. No build cache is stored in Actions, because a 3 GB image would evict the caches the other jobs use.
+
+<CodeExcerpt file="scripts/deploy/deploy.sh" start={10} end={28} lang="bash" title="deploy one tag; restore the previous one if it isn't healthy" />
+
+**D7, shown on a local Docker host** with images tagged AAA, BBB and BAD:
+
+<div class="table-wrap">
+<table>
+<thead><tr><th>Command</th><th>Outcome</th></tr></thead>
+<tbody>
+<tr><td><code>deploy.sh AAA</code></td><td>api, worker, poller healthy on AAA</td></tr>
+<tr><td><code>deploy.sh BBB</code></td><td>healthy on BBB (current BBB, previous AAA)</td></tr>
+<tr><td><code>rollback.sh AAA</code></td><td>healthy on AAA (current AAA, previous BBB)</td></tr>
+<tr class="hl"><td><code>deploy.sh BAD</code> (command exits at once)</td><td>failed after the 60 s limit, <strong>restored AAA automatically</strong>, exited 1; final state healthy on AAA</td></tr>
+</tbody>
+</table>
+</div>
+
+Each switch took about 30 s to become healthy. "Healthy" means all three services healthy *and* reporting the requested tag as their image, not only that the containers started.
+
+<Source entry="Phase 6.6 · CI image build, GHCR push by commit, guarded deploy job, rollback · D7 met on a local Docker host; the CI run and the real deploy are not shown yet" />
+
+## Steps 6.7 and 6.8: end to end, locally and on the server (rule D5)
+
+The rule, fixed before the run: on the test repository, at least 10 new issues created through the API at spaced times, **median at most 30 s and p95 at most 60 s** from the issue's `created_at` to the moment both the labels and the comment exist. The latency is measured with GitHub's own timestamps (the comment's `created_at` and the `labeled` events), so the measuring machine's clock is not part of the result.
+
+<div class="grid-3">
+  <Stat label="Local stack, poller every 15 s (6.7)" value="16 s" note="median · p95 24 s · max 51 s · n = 12" tone="good" />
+  <Stat label="Oracle server, signed webhook (6.8)" value="5 s" note="median · p95 6 s · max 11 s · n = 12" tone="good" />
+  <Stat label="Triaged, one comment each" value="12 of 12" note="both runs · dead-letter stream empty on the server" tone="good" />
+</div>
+
+<Lines client:load title="Creation to labels + comment, per test issue" subtitle="Seconds, in creation order; from GitHub's own timestamps" series={[
+  { name: "local, poller 15 s", color: "s2", points: d5.rows.map((r, i) => ({ x: i + 1, y: r.latency_s })) },
+  { name: "server, webhook", color: "s1", points: d6.rows.map((r, i) => ({ x: i + 1, y: r.latency_s })) },
+]} hline={{ y: 30, label: "D5: median must be ≤ 30 s" }} yDomain={[0, 60]} yDigits={0} xLabel="test issue (creation order)" note="Both runs start with their slowest issue: the first job after a worker starts loads the models." />
+
+<Bars client:load title="Median and p95 against the rule" subtitle="Seconds (n = 12 each). D5 limits: median 30 s, p95 60 s" domain={[0, 60]} digits={0} unit=" s" rows={[
+  { label: "local median", value: d5.summary_stats.median_s, color: "s2", group: "Local stack (6.7)" },
+  { label: "local p95", value: d5.summary_stats.p95_s, color: "s2", group: "Local stack (6.7)" },
+  { label: "server median", value: d6.summary_stats.median_s, color: "s1", group: "Server (6.8)" },
+  { label: "server p95", value: d6.summary_stats.p95_s, color: "s1", group: "Server (6.8)" },
+]} ref1={{ value: 30, label: "median limit" }} />
+
+**Why the first issue is slow.** In 6.7 the first issue took 51 s. The worker had just started, and its first job loaded the label model, the embedder and the issue index: 35.5 s of engine time, against 0.4 to 0.6 s for every later job. A real restart costs one slow issue like this. Without it, the largest 6.7 latency is 24 s.
+
+**Why the server is faster.** The webhook delivers within a second or two, while the 6.7 run waited for the 15 s poll. On the server both paths run. GitHub's delivery log shows 9 deliveries answered 202 (queued) and 21 answered 200 (ignored or already queued: events like our own `labeled`, or issues the poller had already queued). Which path won for each issue wasn't measured, so no split is claimed.
+
+<Callout kind="takeaway" title="D2 checked live, not just in tests">
+On all 12 issues of 6.7, the labels on GitHub equal exactly the model's stored <code>areas_suggested</code> (0 mismatches), and each issue has exactly one triage comment. A second job pushed on purpose for issue 1 made the worker log <code>comment=updated</code>, and the issue still had one comment. Whether the labels are <em>correct</em> is not measured here: the issues are synthetic and unrated. This run measures delivery, not accuracy.
+</Callout>
+
+### Throughput and memory (reported, not gated)
+
+A burst of 50 jobs pushed at once drained in 210 s with one worker, about 4.2 s per job, with no job dead-lettered. On a warm worker, fetching the issue from GitHub takes about 0.7 s and the engine 0.4 to 0.6 s; the rest is the label and comment calls. A second worker process would roughly halve the drain time, but that wasn't tried.
+
+<div class="table-wrap">
+<table>
+<thead><tr><th>Service</th><th class="num">Local, minutes after start (6.5)</th><th class="num">Server, idle after the run (6.8)</th></tr></thead>
+<tbody>
+<tr><td>api</td><td class="num">1.84 GiB</td><td class="num">0.57 GiB</td></tr>
+<tr><td>worker</td><td class="num">304 MB (before its first job)</td><td class="num">1.09 GiB</td></tr>
+<tr><td>poller</td><td class="num">51 MB</td><td class="num">51 MiB</td></tr>
+<tr><td>postgres</td><td class="num">52 MB</td><td class="num">27 MiB</td></tr>
+<tr><td>redis</td><td class="num">10 MB</td><td class="num">4 MiB</td></tr>
+</tbody>
+</table>
+</div>
+
+These are point readings at different moments, not comparable loads. The local `api` had the answer pipeline (`/ask`) on, so it loaded bge-base, the label model and the issue index at start. The local worker loads its models on the first job.
+
+### The server
+
+An Oracle Cloud Always Free **Ampere A1** machine: aarch64, 2 OCPU, 11 GiB usable RAM. Because it's ARM, the image job moved to GitHub's native `ubuntu-24.04-arm` runner instead of slow QEMU emulation, so the image now runs on arm64 only. **Caddy** terminates TLS with a Let's Encrypt certificate on a free sslip.io name (a DNS service that resolves a name containing an IP back to that IP, so no domain purchase is needed). It forwards **only** `/webhook/github` and `/health`. `/triage`, `/ask` and `/metrics` have no login, so from outside they answer 404. That is the smallest exposed surface that still lets GitHub reach the service.
+
+The real deploy job ran from a manual `workflow_dispatch` on `main`. It built the image, copied the Compose file and scripts over SSH with the pinned host key, logged the server in to GHCR with the job's own short-lived token and ran `deploy.sh`. All five services (`api`, `worker`, `poller`, `postgres`, `redis`) then showed `healthy` on tag `0774b4c`.
+
+<Callout kind="note" title="One hiccup, reported">
+The first push of the arm64 image to GHCR failed with <code>unknown blob</code> after all layers had uploaded. Re-running only the failed job succeeded with no change. The cause wasn't found; it looks like a transient registry error. The runbook lesson: retry once before changing anything.
+</Callout>
+
+<Source entry="Phase 6.8 · the service runs on the Oracle arm64 server, deployed by CI; live webhook median 5 s (n = 12); Godot watch running" />
+
+## The rules, and what happened
+
+{RULES.filter((r) => r.phase === "Phase 6").map((r) => <RuleCard id={r.id} title={r.title} verdict={r.verdict} rule={r.rule} outcome={r.outcome} date={r.date} />)}
+
+## "Done when", stated plainly
+
+<div class="table-wrap">
+<table>
+<thead><tr><th>PLAN.md criterion</th><th>Status in the record</th></tr></thead>
+<tbody>
+<tr><td>The test repository gets labels and a comment</td><td><strong>Shown</strong>, locally (6.7) and on the server (6.8)</td></tr>
+<tr><td>A new issue is triaged within a minute</td><td><strong>Shown on the test repository</strong> (median 16 s locally, 5 s on the server). <strong>Not yet on Godot:</strong> the poller watches it every 30 s and receives 304 between changes, but no new Godot issue had arrived when 6.8 was written, so there is no Godot latency number yet.</td></tr>
+<tr><td>A push to <code>main</code> deploys</td><td><strong>Partly.</strong> The deploy job has run for real, but from a manual <code>workflow_dispatch</code> (the merge had happened while <code>DEPLOY_ENABLED</code> was still off). A deploy triggered by an ordinary push is to be recorded in a follow-up note once seen.</td></tr>
+</tbody>
+</table>
+</div>
+
+## Limits
+
+- **Small, synthetic samples:** 12 issues from one author in one session, per run; one server.
+- **Labels not rated for correctness** on the test repository. These runs measure delivery, and the accuracy numbers are still the Phase 2 offline ones.
+- **No backups of Postgres, no alerts, no log shipper.** Those come in Phase 7. Oracle can reclaim idle Always Free instances (a running poller keeps it busy).
+- **The credential is a fine-grained token** limited to the test repository (Issues read and write), not yet the GitHub App the design targets.
+- **Edits aren't re-triaged** (the idempotency key is repository plus issue number). The poller reads the newest 30 issues per request, so a burst of more than 30 inside one interval would be missed (stated, not tested). The rate limit lives in one process's memory.
+- **The image is about 3 GB** (torch for the embedder), so cold CI builds and pushes are slow.
+
+## Interview questions for this phase
+
+<details>
+<summary>How do you guarantee the bot never writes to Godot?</summary>
+
+Writing is code, not configuration. One class, `GitHubWriter`, holds the only non-GET path to GitHub. It refuses unless the repository is on the allowlist *and* owned by the configured owner, and its send method re-checks that the URL path stays inside that repository. On top of that, the worker has no write hook unless three variables are all set, the hook skips non-allowlisted repositories before the guard, and the read-only client has no write method at all. 15 tests try writes to `godotengine/godot` (including with a wrongly configured allowlist) and the fake GitHub records zero requests. I also avoided the subtle write: a plain `owner/repo#123` in a comment would leave a backlink on the Godot issue, so issue numbers go in code spans.
+
+</details>
+
+<details>
+<summary>Why a queue instead of doing the work in the webhook handler?</summary>
+
+GitHub wants a quick reply to a delivery, and model loading takes seconds (the first job loaded models for 35.5 s). So the handler only verifies the signature and enqueues. The Redis Stream consumer group gives at-least-once delivery: a job stays pending until the worker stores the row and acknowledges it. A crashed worker's job is reclaimed with doubling backoff, and after the last try it goes to a dead-letter stream instead of blocking the queue. An idempotency key on repository and issue number means the poller and the webhook seeing the same issue still make one job.
+
+</details>
+
+<details>
+<summary>How does the webhook verification work, and why verify before parsing?</summary>
+
+GitHub computes HMAC-SHA256 of the raw body with a shared secret and sends it in `X-Hub-Signature-256`. I recompute it on the raw bytes and compare with `hmac.compare_digest`, which takes constant time, so timing reveals nothing about the expected value. Verifying before parsing means unauthenticated input never reaches the JSON parser. The test proves it: a malformed body with a bad signature gets 401, not 400. With no secret configured, the route answers 503, so it fails closed.
+
+</details>
+
+<details>
+<summary>Why have both a poller and a webhook?</summary>
+
+They cover different cases. Godot is read-only for us and we can't install a webhook on it, so it's polled with conditional requests: an ETag, then 304 when nothing changed, which is cheap and polite to the rate limit. The test repository sends webhooks, which is why the server's median is 5 s against 16 s locally with a 15 s poll. Keeping the poller as a backstop means a missed delivery is still picked up, and the idempotency key prevents double work.
+
+</details>
+
+<details>
+<summary>What does "healthy" mean in your deploy, and how does rollback work?</summary>
+
+All three services report healthy and are running the requested image tag. The `api` health check is `/ready`. `worker` and `poller` have no port, so their loops touch a heartbeat file and the check fails if it's older than 120 s. `deploy.sh` waits for that state. If it doesn't come within the limit, it restores the previous tag and exits non-zero. I showed this on a local Docker host: deploying a deliberately broken image (BAD) failed after 60 s and restored AAA automatically. Images are tagged by commit with no `latest` tag, so a rollback names an exact build.
+
+</details>
+
+<details>
+<summary>What did you do to keep secrets and data out of the image?</summary>
+
+The image holds code and dependencies only. Models and indexes are mounted read-only from the host, and secrets come from the environment, passed by name so each container sees only what it uses. `check_image.py` lists the image's files and environment and fails on `.env`, `*.onnx`, `data/` content, keys or secret-shaped variables, and it runs in CI on every build. At runtime the container runs as uid 10001 with a read-only root filesystem, all capabilities dropped and `no-new-privileges`. The deploy job pins the server's SSH host key, and the server logs in to the registry with the job's short-lived token instead of a stored long-lived one.
+
+</details>
+
+<details>
+<summary>Your image is about 3 GB. Isn't that a problem?</summary>
+
+It's a known cost, and the record states it rather than hiding it. The similar-issue search embeds with bge-base through torch, so torch is in the image. The original design hoped to avoid that, and the 6.2 amendment says why it couldn't. The impact is slow cold builds and pushes, plus registry space. The fixes would be an ONNX export of the embedder, or splitting the search into its own service so the API image drops torch. Neither was needed to meet the Phase 6 rules, so it's a later step.
+
+</details>
+
+<details>
+<summary>What is still not done in Phase 6?</summary>
+
+Two done-when items aren't in the record yet. First, a deploy triggered by an ordinary push: the real deploy ran from a manual dispatch, because the merge happened while the deploy switch was still off. Second, a Godot latency number: the poller is running, but no new Godot issue had arrived when the entry was written. Beyond the plan, there are no backups or alerts yet (Phase 7), the credential is a fine-grained token rather than the target GitHub App, and the test-repository labels were never rated for correctness.
+
+</details>
+
+<details>
+<summary>What would change at 100× the volume?</summary>
+
+The queue design already scales horizontally: add worker processes, since one worker handled about 4.2 s per job in the 50-job burst. The in-memory rate limiter would move to Redis so several `api` replicas share counters. The poller's 30-issues-per-request window would need pagination or would be replaced by webhooks wherever we can install them. Postgres would need backups and probably partitioning by time to make the 30-day purge cheap. The 3 GB image would be worth slimming for faster rollouts. And the Phase 7 alerts become essential, because at that volume a dead-letter stream filling up must page someone.
+
+</details>

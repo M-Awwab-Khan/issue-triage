@@ -11,8 +11,9 @@ const TEXT: Record<VerdictKind, string> = {
   kept: "Kept",
   missed: "Missed",
   dev: "Dev number",
+  pending: "Pending",
 };
-const tone = v === "met" || v === "adopted" || v === "kept" ? "good" : v === "tie" || v === "dev" ? "warn" : "bad";
+const tone = v === "met" || v === "adopted" || v === "kept" ? "good" : v === "tie" || v === "dev" || v === "pending" ? "warn" : "bad";
 ---
 <span class={`stamp stamp-${tone} stamp-${size}`} title={TEXT[v]}>{TEXT[v]}</span>
 

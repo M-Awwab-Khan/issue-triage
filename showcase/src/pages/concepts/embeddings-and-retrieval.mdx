@@ -1,0 +1,476 @@
+---
+layout: ../../layouts/Chapter.astro
+title: Embeddings & retrieval
+eyebrow: "Concept library · C4"
+lede: "How text becomes vectors, how vectors are searched, and how the project chose between sparse, dense, hybrid and reranked retrieval for duplicates (Phase 3) and documentation answers (Phase 4). Each concept covers how it works, how it was used, and what it bought."
+tldr:
+  - "<strong>Dense beat sparse on issue-to-issue duplicates</strong> (MRR 0.416 vs BM25 0.299), and a <strong>contrastive fine-tune</strong> on 998 pairs lifted it to 0.496."
+  - "<strong>Rerankers and fusion did not help</strong>: zero-shot cross-encoders lowered MRR, and reciprocal rank fusion never beat its best part (rule H1 failed on all three question sets)."
+  - "<strong>The winner depends on the questions</strong>: BM25 won on model-written questions with high word overlap (0.954), Azure dense won with lower overlap (0.724), and on real bug reports everything fell to about 0.2 page MRR."
+  - "<strong>Approximate search (HNSW in pgvector) is nearly free</strong> (at most 0.003 recall@10 lost), but filtered queries need a larger <code>ef_search</code> to return a full list."
+  - "<strong>Rewriting follow-up questions</strong> into standalone queries raised retrieval hit rate from 0.133 to 0.833."
+---
+import ConceptMeta from "../../components/ConceptMeta.astro";
+import Callout from "../../components/Callout.astro";
+import CodeExcerpt from "../../components/CodeExcerpt.astro";
+import Source from "../../components/Source.astro";
+import Bars from "../../components/charts/Bars.tsx";
+import Lines from "../../components/charts/Lines.tsx";
+import Forest from "../../components/charts/Forest.tsx";
+import EmbedSpace from "../../components/diagrams/c46-EmbedSpace.astro";
+import Flow from "../../components/diagrams/Flow.astro";
+
+Retrieval answers one question: given a query, which stored items are most relevant? The project needed it twice. The query was a **new issue** looking for earlier duplicates (Phase 3), and later a **user question** looking for documentation passages to ground an answer (Phase 4). The metrics used to judge it (recall@k, MRR) are explained in [Metrics & statistics](/concepts/metrics-and-statistics/), and BM25/TF-IDF in [Classical text ML](/concepts/classical-text-ml/).
+
+## Embeddings and vector space
+
+<ConceptMeta
+  oneLiner="An embedding is a fixed-length list of numbers produced by a neural network so that texts with similar meaning get vectors that point in similar directions."
+  used={[{ label: "Phase 3 · duplicates", href: "/phase-3-duplicates/" }, { label: "Phase 4 · RAG", href: "/phase-4-rag/" }]}
+  outcome="Dense vectors found duplicates that keyword search misses: MiniLM MRR 0.416 vs BM25 0.299 on 700 test queries (paired +0.117 [0.084, 0.149])."
+  verdict="adopted"
+  code={["src/triage/dedup/embed.py", "src/triage/rag/retrieve.py"]}
+/>
+
+### How it works
+
+A transformer reads the text and outputs one vector per token. These are pooled into one vector for the whole text (see the next concept). Training pushes paraphrases close together and unrelated texts apart, so "shadows flicker" and "light artifacts when moving" end up near each other even though they share almost no words. Similarity between two vectors $u$ and $v$ is the cosine of the angle between them:
+
+$$
+\cos(u, v) = \frac{u \cdot v}{\lVert u \rVert\,\lVert v \rVert}
+$$
+
+Searching means computing this against every stored vector and taking the top $k$.
+
+<EmbedSpace />
+
+### How we used it
+
+Every one of the 64,806 issues was embedded once and the vectors were cached. A new issue is embedded at query time and compared with all earlier issues. In Phase 4 the 13,445 documentation chunks were embedded the same way. Sizes: MiniLM and bge-small give 384 numbers per text, bge-base 768, Azure text-embedding-3-small 1,536.
+
+### What it bought us
+
+On issue-to-issue duplicates, all three zero-shot dense models beat BM25 by a wide margin (MiniLM 0.416, bge-small 0.420, bge-base 0.419 vs BM25 0.299 MRR). They also lifted the share of known duplicates inside the top 50 from 60% (BM25) to 72–74%.
+
+### Pitfalls and interview angle
+
+- Similar topic is not the same issue. Embeddings find related reports, not only true duplicates, which is why the evaluation counts any marked duplicate and treats recall as a lower bound.
+- A model three times larger (bge-base) gave the same MRR as the small ones, so **size was not the bottleneck**. Training data was.
+- *Q: Why embeddings instead of keywords?* Users describe the same bug in different words. A vector captures meaning, so a query can match a report with little word overlap. On this data that was worth +0.117 MRR over BM25.
+
+## Bi-encoders, pooling and normalisation
+
+<ConceptMeta
+  oneLiner="A bi-encoder embeds the query and each candidate separately with the same network, so candidate vectors can be computed once and searched cheaply."
+  used={[{ label: "Phase 3 · duplicates", href: "/phase-3-duplicates/" }, { label: "Phase 4 · RAG", href: "/phase-4-rag/" }]}
+  outcome="One encode per new issue (MiniLM p50 75 ms, p95 89 ms on 4 CPU threads) plus a dot product search, far inside the 1,000 ms budget."
+  verdict="adopted"
+  code={["src/triage/dedup/embed.py"]}
+/>
+
+### How it works
+
+The encoder gives a matrix of token vectors $H \in \mathbb{R}^{T \times d}$. **Pooling** turns it into one vector:
+
+- **Mean pooling** averages the token vectors, ignoring padding: $v = \frac{\sum_t m_t h_t}{\sum_t m_t}$, where $m_t$ is 1 for real tokens. Used by `all-MiniLM-L6-v2`.
+- **CLS pooling** takes the vector of the special first token, which the model was trained to make a summary. Used by the BGE models.
+
+Use the pooling the model was trained with, because the other one gives worse vectors. After pooling, each vector is **scaled to length 1**. Then $\lVert u \rVert = \lVert v \rVert = 1$ and the dot product *is* the cosine, so search is a single matrix multiply.
+
+<CodeExcerpt file="src/triage/dedup/embed.py" symbol="pool" title="mean vs CLS pooling, padding ignored" notes={[
+  { at: "m.sum(dim=1).clamp(min=1e-9)", text: "Divides by the number of real tokens, so padding never dilutes the average." },
+]} />
+
+### How we used it
+
+Input was the issue title plus the cleaned body (template boilerplate removed), cut to the first 256 tokens, with no instruction prefix because both sides are issues. In Phase 4 the docs chunks were embedded with bge-small and bge-base (512 tokens) and later Azure.
+
+### What it bought us
+
+Cheap search: candidate vectors are computed once, so a new issue costs one forward pass plus a dot product with every earlier vector. Embedding latency per issue on CPU: MiniLM 75 ms p50, bge-small 149 ms, bge-base 474 ms. MiniLM was chosen for duplicates by a rule fixed in advance (best validation MRR, 0.364 vs 0.362, effectively a tie), and it is also the cheapest.
+
+### Pitfalls and interview angle
+
+- Forgetting to normalise makes the dot product favour long vectors, not similar ones.
+- Truncation: at 256 tokens the end of a long body is never seen. The title and the opening carry most of the problem statement, but longer inputs were not tested.
+- *Q: Bi-encoder or cross-encoder?* A bi-encoder scales to tens of thousands of candidates because vectors are precomputed. A cross-encoder reads the pair together and can be more precise, but costs one forward pass per pair. That is the classic retrieve-then-rerank split, tested below.
+
+## Query instructions (asymmetric search)
+
+<ConceptMeta
+  oneLiner="Some embedding models (BGE) were trained to expect a short instruction in front of a search query, so a short question and a long passage land in comparable places."
+  used={[{ label: "Phase 4 · RAG", href: "/phase-4-rag/" }]}
+  outcome="A small, consistent gain within noise: bge-small 0.738 → 0.746 (dev, first set); bge-base 0.298 → 0.303 page MRR (dev, real-issue questions). Kept for serving."
+  verdict="kept"
+  code={["src/triage/agent/tools.py", "src/triage/mcp_server/backends.py"]}
+/>
+
+### How it works
+
+Questions and documentation passages look different: one is short and asks, the other is long and explains. BGE models are trained with a fixed prefix ("Represent this sentence for searching relevant passages: …") on the **query side only**, which tells the model "this is a question, map it near its answer". Passages are embedded without it. For issue-to-issue duplicates both sides are the same kind of text, so no prefix was used there.
+
+### How we used it
+
+Phase 4 compared plain and instructed queries for every BGE model on development questions, chose by a written rule, and served **bge-base with the query instruction**.
+
+### What it bought us
+
+Development MRR rose slightly every time (bge-small 0.738 → 0.746; bge-base 0.733 → 0.762 on the first set; 0.298 → 0.303 page MRR on real-issue questions). Each gain is within the bootstrap noise, so the honest claim is that it does not hurt and is the model's intended use.
+
+### Pitfalls and interview angle
+
+- Putting the instruction on the passages too, or using it with a model that wasn't trained for it, can make things worse.
+- *Q: Why is query–document retrieval called asymmetric?* The two sides differ in length and style. Models trained for it, or given an instruction, handle that better than a model trained only on paraphrase pairs.
+
+## Exact search, HNSW and pgvector
+
+<ConceptMeta
+  oneLiner="Exact search compares the query with every vector; HNSW is an approximate index that walks a layered neighbour graph and checks only a small fraction of vectors."
+  used={[{ label: "Phase 3 · duplicates", href: "/phase-3-duplicates/" }, { label: "Phase 4 · RAG", href: "/phase-4-rag/" }]}
+  outcome="Approximate search cost at most 0.003 recall@10 (0.586 vs 0.589 exact) at 3.7 ms p50; on docs pgvector HNSW gave the same ranks as exact search (top-20 overlap 1.00)."
+  verdict="adopted"
+  code={["src/triage/rag/pgstore.py", "scripts/phase3/dedup_ann_check.py"]}
+/>
+
+### How it works
+
+Exact k-nearest-neighbour search is a dot product with all $N$ vectors, which is $O(N \cdot d)$ per query. That is fine for 64,806 issues on a laptop but grows linearly. **HNSW** (hierarchical navigable small world) builds a graph where each vector links to about $m$ neighbours. The top layers are sparse "highways" and the bottom layer holds everything. A search starts at the top, greedily moves toward the query, drops a layer and repeats, keeping a candidate list of size `ef_search`. Larger `ef_search` checks more candidates, giving better recall at more latency. `ef_construction` controls how carefully the graph is built.
+
+**pgvector** adds a vector column type and HNSW indexes to Postgres. The vectors then live next to the rest of the data and can be filtered in SQL.
+
+### How we used it
+
+Offline evaluation always used exact search, so approximation was never a hidden variable. Then the vectors were loaded into pgvector (HNSW, m = 16, ef_construction = 64, cosine) to check that the index matches exact search, with the as-of rule written in SQL as `row_id < query row`.
+
+<div class="table-wrap">
+<table>
+<thead><tr><th>Search (700 test queries, MiniLM)</th><th class="num">Rows returned (of 50)</th><th class="num">Top-10 overlap with exact</th><th class="num">Recall@10</th><th class="num">p50 / p95 ms</th></tr></thead>
+<tbody>
+<tr><td>Exact (numpy)</td><td class="num">50</td><td class="num">1</td><td class="num">0.589</td><td class="num">–</td></tr>
+<tr><td>HNSW, ef_search = 40 (default)</td><td class="num">33.6</td><td class="num">0.993</td><td class="num">0.586</td><td class="num">3.7 / 4.7</td></tr>
+<tr class="hl"><td>HNSW, ef_search = 200</td><td class="num">50.0</td><td class="num">0.999</td><td class="num">0.589</td><td class="num">6.9 / 8.2</td></tr>
+<tr><td>HNSW, iterative scan, ef_search = 100</td><td class="num">50.0</td><td class="num">0.997</td><td class="num">0.587</td><td class="num">5.1 / 6.4</td></tr>
+</tbody>
+</table>
+</div>
+<Source entry="Phase 3.2 · duplicate detection: zero-shot bi-encoders (MiniLM, bge-small), exact search, and pgvector HNSW vs exact" />
+
+### What it bought us
+
+Confidence that the serving index won't change the measured numbers. It also surfaced two real defects:
+
+- **The filtered-query problem.** HNSW finds neighbours first and the as-of filter removes later issues afterwards. At the default `ef_search` of 40 a query asked for 50 rows got only 33.6 on average, so recall beyond that point silently disappears. `ef_search = 200` or iterative scan returns the full list.
+- **The row cap.** In Phase 4, with `ef_search` 40, a `LIMIT 100` query returned only 40 rows. The search now sets `ef_search` to at least twice the requested rows.
+
+On one docs question the server-side time was 9 ms with the HNSW index against 141 ms for a full scan.
+
+### Pitfalls and interview angle
+
+- Approximate search plus a filter applied afterwards is a classic silent-recall bug. Measure *rows returned*, not just recall.
+- Laptop wall-clock times include Docker round trips (about 80 ms here) and are not index latency.
+- *Q: When do you need an ANN index?* When exact search no longer fits the latency budget. At 65,000 vectors exact search is fast. The index matters at millions, and the right check is overlap with exact search on your own queries.
+
+## Contrastive fine-tuning (InfoNCE, hard negatives)
+
+<ConceptMeta
+  oneLiner="Fine-tune a bi-encoder so each query's vector is closer to its known duplicate than to every other candidate in the batch, using a softmax over similarities."
+  used={[{ label: "Phase 3 · duplicates", href: "/phase-3-duplicates/" }]}
+  outcome="MRR 0.416 → 0.496 on 700 test queries (paired +0.080 [0.058, 0.102]); recall@50 0.724 → 0.820; robust over 3 seeds; gain holds on unseen duplicate groups (+0.079)."
+  verdict="met"
+  code={["src/triage/dedup/finetune.py"]}
+/>
+
+### How it works
+
+For a batch of $B$ (query, positive) pairs, compute the similarity of every query with every document in the batch (its own positive, the other queries' positives, and extra hard negatives). Then treat "which document is my positive?" as a $B$-way classification:
+
+$$
+\mathcal{L} = -\frac{1}{B}\sum_{i=1}^{B} \log \frac{\exp\big(s \cdot \cos(q_i, d_i)\big)}{\sum_{j} \exp\big(s \cdot \cos(q_i, d_j)\big)}
+$$
+
+Here $s$ is a scale (1/temperature; here $s = 20$, temperature 0.05). The other positives in the batch serve as **in-batch negatives** for free. A **hard negative** is a candidate that looks similar but is wrong. Those are the examples that teach the model the most. One catch: if two issues in the batch belong to the **same duplicate group**, treating one as a negative for the other would punish a correct match (a false negative). So those entries are **masked out** of the softmax.
+
+<CodeExcerpt file="src/triage/dedup/finetune.py" symbol="contrastive_loss" title="InfoNCE with duplicate-group masking" notes={[
+  { at: "sims = scale * (q @ d.T)", text: "All query–document cosines in one matrix multiply (vectors are unit length)." },
+  { at: "masked_fill(in_group & ~own, -inf)", text: "Other members of the query's own duplicate group are removed from the softmax, so they are never pushed away." },
+  { at: "F.cross_entropy(sims, arange(b))", text: "The correct document for query i is column i: InfoNCE is just cross-entropy over the similarity row." },
+]} />
+
+### How we used it
+
+The model was `all-MiniLM-L6-v2`, trained on the 998 (query, positive) pairs from 765 queries created before 2024 (617 duplicate groups, training pairs only). Hard negatives came from the zero-shot top 50, skipping the 3 best-ranked non-group issues (likeliest unmarked duplicates) and preferring the same area. Settings, fixed in advance: 3 epochs, lr 2e-5, batch 32, 256 tokens, seeds 42, 43, 44, on a Kaggle T4. The pass rule was written before the run: the seed-42 paired MRR interval against zero-shot must be above 0.
+
+### What it bought us
+
+<Bars client:load title="Duplicate retrieval, test MRR (700 queries)" subtitle="Gray = lexical, blue = zero-shot dense, green = fine-tuned" digits={3} rows={[
+  { label: "BM25 (clean)", value: 0.299, lo: 0.269, hi: 0.331, color: "base" },
+  { label: "MiniLM zero-shot", value: 0.416, lo: 0.385, hi: 0.447, color: "s1" },
+  { label: "bge-base zero-shot", value: 0.419, lo: 0.388, hi: 0.450, color: "s1" },
+  { label: "MiniLM fine-tuned (s42)", value: 0.496, lo: 0.466, hi: 0.526, color: "s3" },
+]} />
+
+Seeds 43 and 44 gave +0.071 and +0.074, both intervals above 0. On the 653 test queries whose duplicate groups never appeared in training, the gain was +0.079 [0.055, 0.102]. So the model learned what makes two reports the same bug, not specific groups. The fine-tuned vectors are not collapsed (mean cosine to the zero-shot vectors 0.885).
+
+<Source entry="Phase 3.4 · duplicate detection: contrastive fine-tune of MiniLM (pass rule met)" />
+
+### Pitfalls and interview angle
+
+- With little data (998 pairs) the risk is memorising groups. The exposed/unexposed split is the check.
+- Hard negatives can be unmarked true duplicates. Skipping the top 3 reduces that risk but doesn't remove it.
+- *Q: Why did fine-tuning help when a bigger model didn't?* The zero-shot models were trained on generic paraphrase data. Even a small set of real duplicate pairs teaches what matters here (same symptom and component, not same words), and that beat tripling the model size.
+
+## Cross-encoders and reranking
+
+<ConceptMeta
+  oneLiner="A cross-encoder reads the query and one candidate together and outputs a relevance score; it is used to reorder a short list from the first stage."
+  used={[{ label: "Phase 3 · duplicates", href: "/phase-3-duplicates/" }]}
+  outcome="Both zero-shot rerankers made ranking worse (top-50 MRR −0.080 and −0.165, intervals below 0) and 10 pairs cost 1,291 ms p50 on CPU. Dropped."
+  verdict="dropped"
+  code={["src/triage/dedup/rerank.py"]}
+/>
+
+### How it works
+
+Because both texts go through the same transformer at once, every token of one can attend to every token of the other. That is more precise than comparing two independent vectors, but each candidate costs a full forward pass. So the standard design is **retrieve then rerank**: a bi-encoder fetches the top 50, and the cross-encoder reorders only those. Recall@50 can't change, only the order inside the list.
+
+### How we used it
+
+Two published models, used as they come: `cross-encoder/ms-marco-MiniLM-L-6-v2` and `BAAI/bge-reranker-base`. Each reordered the MiniLM top 10, 20 or 50, plus a reciprocal-rank fusion of the two orders. The pair was cut to 384 tokens. Nothing was trained or tuned.
+
+### What it bought us
+
+<Forest client:load title="Reranking minus first stage, test MRR (700 queries)" digits={3} rows={[
+  { label: "ms-marco, top 10", diff: -0.038, lo: -0.061, hi: -0.014 },
+  { label: "ms-marco, top 50", diff: -0.080, lo: -0.107, hi: -0.053 },
+  { label: "ms-marco, fusion top 50", diff: -0.004, lo: -0.021, hi: 0.013 },
+  { label: "bge-reranker, top 10", diff: -0.082, lo: -0.106, hi: -0.058 },
+  { label: "bge-reranker, top 50", diff: -0.165, lo: -0.198, hi: -0.134 },
+  { label: "bge-reranker, fusion top 50", diff: -0.052, lo: -0.073, hi: -0.031 },
+]} />
+
+Every variant was worse or tied, and the larger model was worse. Even 10 pairs cost 1,291 ms p50 on CPU, over the whole 1,000 ms budget. A negative result, kept in the record.
+
+<Source entry="Phase 3.3 · duplicate detection: cross-encoder reranking of the MiniLM top 50 (negative result) and the bge-base ceiling" />
+
+### Pitfalls and interview angle
+
+- Rerankers trained on MS MARCO learn "short web query vs passage". Issue vs issue is a different task, and zero-shot transfer failed here (likely reason, not tested). The pair was also cut to about 190 tokens per side.
+- A reranker can never fix a miss outside the first stage's list. About a quarter of known duplicates were outside the top 50, which is why improving the first stage (fine-tuning) paid off and reranking didn't.
+- *Q: "Rerankers always help." Do they?* Not by default. Here two well-known zero-shot rerankers lowered MRR, so the honest move was to measure, drop them, and spend the effort on the first stage.
+
+## Dense vs sparse: why the winner flipped
+
+<ConceptMeta
+  oneLiner="Sparse retrieval (BM25) scores exact word matches; dense retrieval matches meaning. Which wins depends on how much the query shares words with its answer."
+  used={[{ label: "Phase 3 · duplicates", href: "/phase-3-duplicates/" }, { label: "Phase 4 · RAG", href: "/phase-4-rag/" }]}
+  outcome="BM25 best on high-overlap model questions (0.954), Azure dense best at lower overlap (0.724), and on real bug reports all methods near 0.2 page MRR. The serving choice came from the real questions."
+  code={["src/triage/rag/retrieve.py"]}
+/>
+
+### How it works
+
+BM25 rewards rare words that appear in both query and document, so it is excellent when the question reuses the document's vocabulary. Dense vectors capture paraphrase, which matters when the user's words differ from the docs'. The share of a question's content words found in its source (**word overlap**) predicts which family wins.
+
+### How we used it
+
+Phase 4 used three question sets, each scored once on held-out data:
+
+<Lines client:load title="Held-out MRR by question set" subtitle="v1: model-written, overlap 0.59 · v2: model-written, overlap 0.40 · real: questions from closed issues (page level)" xLabels={{ 1: "v1 (overlap 0.59)", 2: "v2 (overlap 0.40)", 3: "real issues" }} yDigits={2} yDomain={[0, 1]} series={[
+  { name: "BM25", color: "base", points: [{ x: 1, y: 0.954 }, { x: 2, y: 0.618 }, { x: 3, y: 0.113 }] },
+  { name: "Best dense", color: "s1", points: [{ x: 1, y: 0.830 }, { x: 2, y: 0.724 }, { x: 3, y: 0.201 }] },
+  { name: "RRF fusion", color: "s2", dashed: true, points: [{ x: 1, y: 0.893 }, { x: 2, y: 0.722 }, { x: 3, y: 0.194 }] },
+]} note="Best dense = bge-base with instruction (v1), Azure text-embedding-3-small (v2, real). v1 and v2 are chunk-level; real-issue questions are page-level. The sets differ, so compare methods within a set, not levels across sets." />
+
+### What it bought us
+
+It avoided a wrong conclusion. The first set alone would have said "serve BM25". The real-question set showed every method finds the maintainer-linked page in the top 5 only about 30% of the time. That pushed the answer stage to **abstain** when retrieval is weak rather than guess. On duplicates, where both sides are user-written reports, dense won clearly.
+
+### Pitfalls and interview angle
+
+- Model-written evaluation questions tend to copy the source's wording and flatter keyword search. Always test on real queries.
+- *Q: How did you choose a retriever?* With a rule fixed before scoring, applied on held-out real questions. The ranking flipped between synthetic and real questions, which is itself the finding.
+
+## Hybrid retrieval and reciprocal rank fusion
+
+<ConceptMeta
+  oneLiner="Run a sparse and a dense retriever, then merge their rankings by summing 1/(k + rank) for each document, so no score scaling is needed."
+  used={[{ label: "Phase 3 · duplicates", href: "/phase-3-duplicates/" }, { label: "Phase 4 · RAG", href: "/phase-4-rag/" }]}
+  outcome="Rule H1 (fusion at least as good as its better part) failed on all three held-out sets: −0.061 vs BM25 on v1, −0.002 vs Azure on v2, −0.008 vs Azure on real questions. Not served."
+  verdict="not-met"
+  code={["src/triage/rag/retrieve.py"]}
+/>
+
+### How it works
+
+BM25 scores and cosines are on different scales, so adding them needs weights. RRF uses only **ranks**:
+
+$$
+\mathrm{RRF}(d) = \sum_{m \in \text{methods}} \frac{1}{k + \mathrm{rank}_m(d)}, \qquad k = 60
+$$
+
+Toy example: document A is rank 1 in BM25 and rank 3 in dense, giving $1/61 + 1/63$. Document B is rank 2 in both, giving $2/62$. A document both methods like rises, and one loved by only one method stays near the top. $k$ damps the gap between rank 1 and rank 2.
+
+<CodeExcerpt file="src/triage/rag/retrieve.py" symbol="rrf" title="RRF: ranks only, no weights" />
+
+### How we used it
+
+$k = 60$, not tuned. The fusion was the planned PLAN.md design ("hybrid retrieval, fused, then the reranker"), but a rule fixed in advance said it is adopted only if it is at least as good as the better of its parts on held-out data.
+
+### What it bought us
+
+Nothing measurable on top of the best single method, and the rule said so three times. Fusion **is** much better than the *weaker* part (v1: +0.063 over dense; v2: +0.105 over BM25), which is why it looks attractive when you don't know in advance which part will be better. In Postgres the weak full-text ranking dragged fusion **below** pgvector alone on v2 (0.677 vs 0.724).
+
+<Source entry="Phase 4.3c · question set v2 (lower word overlap) and Azure text-embedding-3-small · held-out scored once · rule H1 NOT met again; Azure alone is best" />
+
+### Pitfalls and interview angle
+
+- Fusion is insurance, not a free win. It averages toward the middle when one method is clearly better.
+- *Q: Your plan said hybrid plus rerank. Why didn't you ship it?* Because I measured it. Fusion never beat its best component on held-out data, and zero-shot rerankers made duplicate ranking worse. The plan was updated rather than the data.
+
+## Paid API embeddings vs a local model
+
+<ConceptMeta
+  oneLiner="Use a hosted embedding API (Azure text-embedding-3-small) or run an open model (bge-base) on your own CPU; trade quality, latency, cost and vendor dependency."
+  used={[{ label: "Phase 4 · RAG", href: "/phase-4-rag/" }]}
+  outcome="On 139 real held-out questions Azure was not clearly better (0.201 vs 0.188, paired +0.013 [−0.029, +0.059]; rule S1 needed +0.05). Local bge-base serves: 290 ms vs about 1,480 ms per query."
+  verdict="not-met"
+  code={["src/triage/rag/azure_embed.py"]}
+/>
+
+### How it works
+
+An API embedding is one HTTPS call per query. There is nothing to host, but it adds network latency, a key, a cost per token and a vendor. A local model is a one-off download that runs offline with no per-call cost, but it uses your CPU.
+
+### How we used it
+
+Azure entered in 4.3c and led on v2 development questions (+0.092 [+0.026, +0.151] over bge-base). Before the real-question test, rule S1 was written: choose Azure only if its held-out page MRR beats bge-base by at least +0.05 with a paired interval above 0.
+
+### What it bought us
+
+A cheaper, simpler serving path chosen on evidence. The v2 advantage didn't transfer to real questions (+0.013, interval across zero), so the local model serves. Measured costs: embedding the whole corpus with Azure took 3,333 s for about $0.066 (computed from tokens). A query costs about 1,481 ms through the network against 290 ms for bge-base on issue-length text (109 ms for short questions).
+
+### Pitfalls and interview angle
+
+- Gains measured on synthetic questions can vanish on real ones. Here the real-question test changed the decision.
+- *Q: Would you pay for the better model?* Only for a measured gain on the real task. Here the gain was +0.013 with an interval across zero, against 1.2 s more latency per query and a vendor dependency.
+
+## Chunking documents by heading structure
+
+<ConceptMeta
+  oneLiner="Split long documents into passages that each fit the encoder and answer one thing, keeping the source URL and section so answers can cite them."
+  used={[{ label: "Phase 4 · RAG", href: "/phase-4-rag/" }]}
+  outcome="13,445 chunks from 1,605 docs pages (median 1,069 characters, max 3,009); the first version had a 768,011-character chunk, which the fix removed."
+  verdict="adopted"
+  code={["src/triage/rag/corpus.py"]}
+/>
+
+### How it works
+
+Retrieval returns chunks, not pages, so a chunk must be small enough to embed (the models read 512 tokens at most) and coherent enough to answer one question. Splitting at headings keeps each section's meaning together. Long sections are packed at paragraph and then line boundaries, and each chunk keeps its page path and section anchor for the citation.
+
+<CodeExcerpt file="src/triage/rag/corpus.py" symbol="split_sections" maxLines={36} title="split an .rst page at its headings" />
+
+### How we used it
+
+Source: `godotengine/godot-docs` pinned at one commit, 1,637 `.rst` files. Tables and bare rules are dropped, and paragraphs over the limit are split at lines. That gave 5,187 manual chunks and 8,258 class-reference chunks.
+
+### What it bought us
+
+Well-formed passages with stable ids and URLs, so every answer sentence can cite a numbered source. Two defects were caught early: class method index tables were one giant paragraph (a 768,011-character chunk), and three chunk ids were duplicated (repeated headings), now suffixed `~2`.
+
+### Pitfalls and interview angle
+
+- The chunk boundary decides what can be retrieved. A fact split across two chunks may be found by neither.
+- *Q: How did you pick the chunk size?* By structure first (headings), with a character cap so chunks fit the encoder. Chunking was checked for well-formedness only. Its effect on answers wasn't measured separately.
+
+## Closed issues as a second retrieval source
+
+<ConceptMeta
+  oneLiner="Index past resolved issues (with maintainer replies) next to the docs, and let issues that link a docs page vote that page up."
+  used={[{ label: "Phase 4 · RAG", href: "/phase-4-rag/" }]}
+  outcome="Combined minus docs only +0.042 [−0.005, +0.094] page MRR on 139 held-out real questions: interval touches 0, rule I1 not met. Kept as a lead."
+  verdict="not-met"
+  code={["src/triage/rag/issue_source.py"]}
+/>
+
+### How it works
+
+A bug report often looks more like an earlier bug report than like a manual page. If an earlier issue's maintainer reply links a docs page, finding that issue points to the right page. The top 10 retrieved issues vote for the pages they link, and the votes are fused with the docs ranking by RRF ($k = 60$).
+
+### How we used it
+
+4,618 closed-as-completed issues with a substantive maintainer reply were embedded locally (scrubbed; nothing sent out). An issue is usable only if it was created and last answered **before** the question, which is the as-of rule again.
+
+### What it bought us
+
+The point estimate was positive (docs only 0.208 → combined 0.250), but the paired interval touched zero, so under the written rule it doesn't count. The issue source alone rarely finds the right earlier issue (MRR 0.097 on the 85 questions that have one).
+
+<Source entry="Phase 4.4b · closed issues as a second retrieval source · held-out scored once · rule I1 NOT met (combined minus docs only +0.042 [-0.005, +0.094])" />
+
+### Pitfalls and interview angle
+
+- A diagnostic on only the questions that have a relevant past issue (+0.120) is chosen by the label itself and overstates the gain. It is reported as a diagnostic, not a result.
+- *Q: Would you add it anyway?* Not on this evidence. It is a lead worth retesting with more data and a rule fixed first.
+
+## Query rewriting for follow-up questions
+
+<ConceptMeta
+  oneLiner="In a conversation, rewrite a follow-up like “and how do I disable it?” into a standalone question before searching, because the raw follow-up has no topic words."
+  used={[{ label: "Phase 4 · service", href: "/phase-4-agent-service-mcp/" }]}
+  outcome="Source passage in the top 5: raw follow-up 0.133 (4 of 30) → rewritten 0.833 (25 of 30), paired +0.700 [+0.533, +0.867] on 30 held-out conversations."
+  verdict="met"
+  code={["src/triage/serve/pipeline.py"]}
+/>
+
+### How it works
+
+The model sees the last few stored turns and the new message and outputs one self-contained question. That rewrite is used **only as the search query**. The answer prompt still sees the user's own words, so the rewrite can't put words in the user's mouth.
+
+<CodeExcerpt file="src/triage/serve/pipeline.py" symbol="parse_rewrite" title="use the rewrite, fall back to the raw text if it is unusable" />
+
+### How we used it
+
+In the FastAPI service (4.7), for every message that has history. Rule M2, fixed before scoring: the rewrite hit rate must be at least 0.60 and at least 0.10 above the raw follow-up.
+
+### What it bought us
+
+Follow-ups work: 0.833 vs 0.133. The cost is one more model call, so a request with history takes about 10 s at the median against about 6 s without.
+
+### Pitfalls and interview angle
+
+- This measured retrieval, not whether the turn-2 answer was correct.
+- Memory is a new place where untrusted text persists, so the rewrite was also tested against stored injections (0 of 10 reached the user; see [LLM systems & safety](/concepts/llm-systems-and-safety/)).
+- *Q: Why not pass the whole history to the answer model?* Longer prompts, more injection surface, and retrieval still needs a standalone query.
+
+## The as-of corpus: no leakage in retrieval evaluation
+
+<ConceptMeta
+  oneLiner="When evaluating retrieval over time-stamped data, a query may only search items that existed when it was created — never itself and never the future."
+  used={[{ label: "Phase 3 · duplicates", href: "/phase-3-duplicates/" }, { label: "Phase 4 · RAG", href: "/phase-4-rag/" }, { label: "Methodology", href: "/methodology/" }]}
+  outcome="Every duplicate and issue-source number is from a leak-free protocol; in production the same filter (row_id < query row) runs in SQL."
+  verdict="adopted"
+  code={["src/triage/dedup/retrieval.py", "src/triage/dedup/candidates.py"]}
+/>
+
+### How it works
+
+If the corpus includes issues created after the query, an evaluation can "find" a duplicate the system couldn't have seen, or rank a later copy of the same text. The rule: candidates are strictly earlier than the query. The vocabulary and IDF for TF-IDF/BM25 were fitted only on pre-2024 issues. Queries are split by time (train before 2024, validation 2024, test from 2025), while the search corpus is every earlier issue.
+
+<CodeExcerpt file="src/triage/dedup/candidates.py" symbol="exact_top" title="only rows before the query are searched" />
+
+### How we used it
+
+In Phase 3 for all 1,562 duplicate queries, and in Phase 4.4b for issue documents (created *and* last answered before the question).
+
+### What it bought us
+
+Numbers that mean what they say. The same rule is also what production must do, and the pgvector check showed it interacts with ANN search (the filtered-query problem above).
+
+### Pitfalls and interview angle
+
+- A random query split with a full corpus leaks the future and overstates recall.
+- *Q: What is the most common retrieval-evaluation mistake?* Letting the query see the future, or itself. Here every query searches only strictly earlier issues, and the same filter runs in production SQL.
+
+<Callout kind="takeaway" title="What retrieval taught this project">
+Spend effort where the evidence points. A small contrastive fine-tune on real pairs beat bigger models, rerankers and fusion. Synthetic questions flattered keyword search, and real questions showed retrieval is the bottleneck for bug reports. That is why the answer stage was built to abstain.
+</Callout>

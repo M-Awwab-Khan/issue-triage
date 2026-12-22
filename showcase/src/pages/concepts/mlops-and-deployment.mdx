@@ -1,0 +1,716 @@
+---
+layout: ../../layouts/Chapter.astro
+title: MLOps, serving & deployment
+eyebrow: "Concept library · C7"
+lede: "What turns evaluated models into a system that keeps its quality and can run unattended: evaluation in CI, gates and branch protection, containers, a queue with retries, signed webhooks, least-privilege writes, deploys that roll themselves back, and honest end-to-end latency. Each concept covers how it works, how it was used, and what it bought."
+tldr:
+  - "<strong>Quality is checked on every pull request.</strong> A metric gate with written tolerances runs in CI, and branch protection makes a failing gate block the merge. This was shown on a deliberately worsened PR (#98): BM25 MRR 0.5703 to 0.5407, merge state BLOCKED."
+  - "<strong>The gate is held to the base branch's baseline</strong>, so editing the release file in the same PR cannot hide a regression."
+  - "<strong>Writes are code, not configuration.</strong> One writer class, an allowlist plus an owner check, and a single send path. A write to godotengine/godot raises before any request leaves."
+  - "<strong>The service survives failure:</strong> Redis Streams with acknowledgement, reclaim with doubling backoff and a dead-letter stream; idempotency keys so a webhook and a poll make one job."
+  - "<strong>Deployed by CI to an arm64 server</strong> with a health-gated rollback. Live webhook triage on the test repository: median 5 s, p95 6 s (n = 12). A deploy started by an ordinary push, and live Godot latency, are not yet in the record."
+---
+import ConceptMeta from "../../components/ConceptMeta.astro";
+import Callout from "../../components/Callout.astro";
+import CodeExcerpt from "../../components/CodeExcerpt.astro";
+import Source from "../../components/Source.astro";
+import Flow from "../../components/diagrams/Flow.astro";
+import Bars from "../../components/charts/Bars.tsx";
+
+Phases 0–4 built and measured models. Phases 5 and 6 answered two different questions: **how do you stop quality from silently dropping when the code changes**, and **how do you run the whole thing as a service that handles failure, never writes where it shouldn't, and can be deployed and rolled back by commit**. This page explains each mechanism from first principles, then shows exactly how this project used it and what it bought, with the numbers from `results.md`.
+
+## Experiment tracking and data versioning
+
+<ConceptMeta
+  oneLiner="Every number must be traceable to the code, the data and the settings that produced it: a git commit, a dataset hash, and a run record in a tracker."
+  used={[{ label: "Methodology", href: "/methodology/" }, { label: "Phase 2", href: "/phase-2-deep-learning/" }, { label: "Phase 5", href: "/phase-5-evaluation/" }]}
+  outcome="Every results.md entry names a commit, DVC md5s and an MLflow run (or says why there is none); Phase 5 reports carry the same provenance and the gate rejects a report without it."
+  verdict="adopted"
+  code={["src/triage/train/replay.py", "src/triage/evalsys/report.py", "dvc.yaml"]}
+/>
+
+### How it works
+
+Git versions code but not 2 GB of data. **DVC** stores a content hash (md5) of each data file in `dvc.lock` and keeps the bytes in a remote, so a commit pins the exact data. **MLflow** stores each training run's parameters, metrics and artifacts. Put together, any reported number can be rebuilt from (commit, data hash, run).
+
+### How we used it
+
+This was set up in Phases 0–2 and is explained on the [methodology page](/methodology/): DVC for the raw and cleaned layers, MLflow in Docker Compose, and Kaggle runs replayed into MLflow from a run record. Phase 5 extended it to evaluation: every eval report carries its provenance (commit, dataset hashes, model ids and hashes, prompt versions), and the gate refuses a report without it (rule E7).
+
+<CodeExcerpt file="src/triage/evalsys/report.py" symbol="provenance_problems" title="rule E7: a report without its provenance is rejected" />
+
+### What it bought us
+
+Old results could be reproduced through the new harness. When Phase 5.4 re-ran earlier numbers, four came out exactly as recorded: NER rules 0.829, judge-vs-owner Spearman 0.24, source recall 0.761 and 123 of 163 answered.
+
+### Pitfalls and interview angle
+
+- A tracker on a laptop can't be reached from a cloud GPU. Write a record and replay it, rather than trusting a notebook's printout.
+- *Q: How would you reproduce a number from three months ago?* Check out the commit in the results entry, `dvc pull` the data whose md5 it names, and re-run the script it names. The run ID shows the parameters.
+
+## Evaluation harness: tiers and golden sets
+
+<ConceptMeta
+  oneLiner="A single command runs a registry of evaluation suites over fixed 'golden' inputs and writes a metrics-only report, so every change is scored the same way."
+  used={[{ label: "Phase 5", href: "/phase-5-evaluation/" }]}
+  outcome="13 suites in three tiers, 18 gated metrics in the release baseline; the suites found a scrubber bug and measured the gaps of the injection guard."
+  verdict="adopted"
+  code={["src/triage/evalsys/report.py", "src/triage/evalsys/suites_tier1.py", "eval/golden/"]}
+/>
+
+### How it works
+
+A **golden set** is a small, fixed, versioned set of inputs with expected outputs: questions with their source passage, replies with the right verdict, attack strings, synthetic texts with gold spans. A **suite** turns one golden set into metrics. A **runner** executes every suite and isolates failures, so one broken suite is reported as broken rather than crashing the run. Because the real data is private, suites are split into **tiers** by what they need:
+
+<div class="table-wrap">
+<table>
+<thead><tr><th>Tier</th><th>Command</th><th>Needs</th><th>Where it runs</th></tr></thead>
+<tbody>
+<tr><td>1</td><td><code>triage eval ci</code></td><td>only public or synthetic inputs; no network, no model download; deterministic</td><td>CI, on every pull request</td></tr>
+<tr><td>2</td><td><code>triage eval all</code></td><td>private <code>data/</code>, the ONNX model</td><td>locally; a metrics-only report is committed</td></tr>
+<tr><td>3</td><td><code>triage eval live</code></td><td>the live model service</td><td>locally; costs money</td></tr>
+</tbody>
+</table>
+</div>
+
+### How we used it
+
+Tier 1 golden sets live in git under `eval/golden/`: 100 retrieval questions, 47 citation cases, 40 attack cases, 34 extractor texts and 34 personal-data strings. No issue text and no names are included, and fake tokens are assembled at load time so no token-shaped literal is stored. Tier 2 re-scores the Phase 2 classifier on 500 seeded test-period issues, the widened NER rules on the 150 fresh gold issues, dense retrieval, and the stored judge scores. Tier 3 runs the answer pipeline and the 40 attacks against the real model.
+
+<CodeExcerpt file="src/triage/evalsys/report.py" symbol="run_suites" title="the runner: every suite, isolated" />
+
+### What it bought us
+
+The harness found real bugs. The scrubbing suite exposed that `@warning_ignore` was being rewritten to `@user_ignore` (kept rate 0.833, 5 of 6, before the fix). The guard suite, run with a fake model that obeys every attack, showed that 11 of 40 attacks still reach the user (0.275): plain-word canaries inside a cited sentence, five-word leak fragments, and canaries planted in the retrieved text. That limit was invisible in the live runs.
+
+### Pitfalls and interview angle
+
+- A golden set reused for decisions stops being held-out. The 100 retrieval questions are labelled **regression data**, not a test set.
+- *Q: Why a fake model that obeys every attack?* It tests the deterministic guard on its own. A real model's refusals would hide the guard's gaps.
+
+## Regression gates, tolerances and branch protection
+
+<ConceptMeta
+  oneLiner="A gate compares a candidate report with the last release and fails if any tracked metric drops by more than its written tolerance; branch protection makes that failure block the merge."
+  used={[{ label: "Phase 5", href: "/phase-5-evaluation/" }]}
+  outcome="Rule E5 met on PR #98: a worsened BM25 and guard failed the gate and GitHub refused the merge (BLOCKED); editing the baseline to hide it also failed; reverted, the PR became CLEAN."
+  verdict="met"
+  code={["src/triage/evalsys/gate.py", "eval/tolerances.yaml", "eval/release.json", ".github/workflows/ci.yml"]}
+/>
+
+### How it works
+
+For each gated metric $m$ with release value $b_m$, candidate value $c_m$ and tolerance $\tau_m$ (direction "higher is better"):
+
+$$
+\text{pass}_m \iff c_m \ge b_m - \tau_m
+$$
+
+The candidate passes only if every gated metric passes, no previously present suite is missing or skipped, and no new gated metric arrives without a baseline. **Tolerances are written before the first baseline**, one per metric and each with a reason: 0 for deterministic code that must never regress, wider for noisy model metrics. **Branch protection** makes the CI check a *required* status, so the merge button is disabled while it fails. In this project it applies to administrators too.
+
+<div class="table-wrap">
+<table>
+<thead><tr><th>Metric (examples from <code>eval/tolerances.yaml</code>)</th><th class="num">Tolerance</th><th>Why</th></tr></thead>
+<tbody>
+<tr><td>bm25_retrieval MRR, recall@5, recall@10</td><td class="num">0.01</td><td>deterministic, so any real change is a code change</td></tr>
+<tr><td>citation_check accuracy, scrubbing rates</td><td class="num">0.0</td><td>hand-written verdicts; every case must stay right</td></tr>
+<tr><td>guard_vs_obedient_model attacks reaching the user</td><td class="num">0.0</td><td>lower is better; must not rise</td></tr>
+<tr><td>rule_extractor micro F1</td><td class="num">0.02</td><td>small synthetic set</td></tr>
+<tr><td>classification precision@1, micro-F1 (tier 2)</td><td class="num">0.03</td><td>500 issues give an interval of about ±0.04</td></tr>
+</tbody>
+</table>
+</div>
+
+The subtle part is **which baseline** a pull request is compared with. If the gate read `eval/release.json` from the PR's own branch, a regression could be hidden by editing that file in the same PR. So the PR is held to the **base branch's** values for every metric that already exists there:
+
+<CodeExcerpt file="src/triage/evalsys/gate.py" symbol="effective_baseline" title="a pull request is held to the base branch's baseline" />
+
+### How we used it
+
+CI has three required checks: `lint`, `tests` and `eval-gate`. The demonstration (rule E5) used one pull request in three states:
+
+<Flow label="The E5 demonstration on PR #98" steps={[
+  { kind: "process", title: "1 · Worsened code", body: "Guard leak window 6 → 13 words; rare terms dropped from the BM25 vocabulary. eval-gate FAILED: BM25 MRR 0.5703 → 0.5407, attacks reaching the user 0.275 → 0.425. gh pr merge refused: merge state BLOCKED." },
+  { kind: "process", title: "2 · Hide it in the baseline", body: "Also edit eval/release.json to the worse numbers. eval-gate still FAILED: 'baseline edited without acceptance', because the PR is held to the base branch's values." },
+  { kind: "record", title: "3 · Revert", body: "All three checks passed; merge state CLEAN. The PR was closed without merging." },
+]} />
+
+<Source entry="Phase 5.5 · CI workflow, branch protection and the demonstration of a blocked pull request · E4 and E5 met" />
+
+### What it bought us
+
+The plan's "done when" for Phase 5 was met: a drop beyond tolerance cannot be merged, shown once on purpose. The regression was also caught a second way, by two of the project's own eval-aware unit tests.
+
+### Pitfalls and interview angle
+
+- The gate can't verify that a committed tier 2 or 3 report was really produced by running the suites. Provenance makes a false report visible, not impossible. The owner can also add the acceptance label or switch protection off; that's by design.
+- *Q: How do you stop someone "fixing" a failing gate by lowering the baseline?* Compare against the base branch's baseline, and make a baseline change an explicit, visible acceptance.
+
+## Advisory vs gating metrics
+
+<ConceptMeta
+  oneLiner="A metric that comes from an unvalidated judge can be shown but must not block a release; only metrics you can trust may gate."
+  used={[{ label: "Phase 5", href: "/phase-5-evaluation/" }, { label: "Phase 3 · judge", href: "/phase-3-summarization/" }]}
+  outcome="The summary-faithfulness judge agrees with the owner at Spearman 0.241 [-0.104, 0.522] on 40 items, below the rule, so it is advisory and never fails the gate (rule E6)."
+  verdict="not-met"
+  code={["src/triage/evalsys/gate.py"]}
+/>
+
+### How it works
+
+An LLM judge is itself a model with errors. Before its score can stop a merge, it has to agree with humans. The rule written before any code: at least 30 human-rated items (negative controls excluded), Spearman at least 0.70, and the 95% lower bound at least 0.40. The lower bound matters because a high point estimate on few items can be luck.
+
+<CodeExcerpt file="src/triage/evalsys/gate.py" symbol="judged_can_gate" title="rule E6, in code" />
+
+### How we used it
+
+`summary_judge` reports the judge's mean faithfulness (4.005 over 100 summaries) together with the agreement block. The gate shows the metric but marks it advisory. No judge exists for the RAG answers, so no answer-quality metric is judged at all.
+
+### What it bought us
+
+A gate that can't be held hostage by a noisy metric, and an honest table that shows why.
+
+### Pitfalls and interview angle
+
+- An unvalidated judge in a gate either blocks good PRs at random or lets bad ones through.
+- *Q: When would you let a judge gate?* After agreement is measured on enough human ratings, with a confidence bound, and re-measured whenever the judge prompt or model changes.
+
+## Prompt versioning and hashing
+
+<ConceptMeta
+  oneLiner="A prompt is code: give it a name and a version, record the hash of its text, and fail CI if the text changes without a new version."
+  used={[{ label: "Phase 5", href: "/phase-5-evaluation/" }]}
+  outcome="Four prompts registered with version and sha256 (answer p3, planner a3, rewrite r1, summary s1); every report records the versions it ran with."
+  verdict="adopted"
+  code={["src/triage/prompts.py", "eval/prompt_hashes.json"]}
+/>
+
+### How it works
+
+A one-word prompt edit can move a metric as much as a code change. Hashing the rendered prompt text (sha256) turns "did the prompt change?" into an exact check. The registry is append-only: an old version's hash can't be rewritten, and a changed text under the same version fails.
+
+### How we used it
+
+The `prompt_registry` suite (tier 1) checks that every prompt hashes to its recorded value, with a tolerance of 0.0. The git history confirmed the registered p3 and a3 are exactly the prompts of the frozen 4.5 and 4.6 runs. Langfuse prompt management was not adopted, because it needs a deployment.
+
+### What it bought us
+
+Every number in a report can be tied to the exact prompt text that produced it, and an accidental edit is caught in CI.
+
+### Pitfalls and interview angle
+
+- Hash the *rendered* messages, not a template file. Formatting code can change the prompt too.
+- *Q: How do you version prompts without a prompt-management product?* Keep them in git as named, versioned constants with a recorded hash and a CI check.
+
+## Deterministic evaluation output
+
+<ConceptMeta
+  oneLiner="Two runs of the CI evaluation on the same commit must give byte-identical metrics, or a gate can't tell a regression from noise."
+  used={[{ label: "Phase 5", href: "/phase-5-evaluation/" }]}
+  outcome="Rule E1 met: two runs give identical suite JSON; the tier 1 metrics on the Linux runner equal the Windows baseline exactly."
+  verdict="met"
+  code={["src/triage/evalsys/report.py"]}
+/>
+
+### How it works
+
+Fix seeds, sort keys when serialising, and keep anything that varies, like timestamps, outside the compared part. Then compare the serialised metrics as text.
+
+<CodeExcerpt file="src/triage/evalsys/report.py" symbol="deterministic_part" title="what rule E1 compares between two runs" />
+
+### How we used it
+
+Tier 1 suites use no network and no sampling, so their tolerances can be 0.0 or 0.01. The docs corpus is rebuilt in CI from a pinned `godot-docs` commit. After normalising line endings to LF, its md5 is `f6f857f3c917ebd62a36fb9f932a1e0f` on both Windows and Linux, which closed an open question from 5.3.
+
+### What it bought us
+
+Zero-noise tier 1 metrics, which is what makes a 0.0 tolerance meaningful.
+
+### Pitfalls and interview angle
+
+- CRLF vs LF line endings changed a file's byte md5 across operating systems. Normalise before hashing.
+- *Q: How do you gate a non-deterministic LLM metric?* You don't gate it tightly. Measure its run-to-run spread and set the tolerance from that: the abstain rate varied by one question between runs, and its tolerance is 0.04.
+
+## CI pipelines
+
+<ConceptMeta
+  oneLiner="A workflow that runs lint, tests and the evaluation gate on every pull request, in parallel jobs, with every third-party action pinned to a commit."
+  used={[{ label: "Phase 5", href: "/phase-5-evaluation/" }, { label: "Phase 6", href: "/phase-6-serving/" }]}
+  outcome="Rule E4 met: one CI run takes about 1 min 20 s on the hosted runner (target 15 minutes); the release workflow builds, checks and pushes the image."
+  verdict="met"
+  code={[".github/workflows/ci.yml", ".github/workflows/release.yml"]}
+/>
+
+### How it works
+
+Independent jobs run in parallel, so the run takes as long as the slowest job rather than their sum. Pinning an action to a full commit SHA (not a tag like `v4`) means a compromised or moved tag can't change what runs in your pipeline. Pull requests from forks run without secrets, and no workflow uses `pull_request_target`.
+
+### How we used it
+
+`ci.yml`: `lint` (ruff, format, mypy) took 1 min 8 s to 1 min 19 s, `tests` 41 to 58 s, `eval-gate` 32 to 51 s. `release.yml` adds an `image` job on a native arm64 runner and a guarded `deploy` job (both covered below).
+
+<CodeExcerpt file=".github/workflows/release.yml" start={44} end={53} lang="yaml" title="push permission for this job only; actions pinned by commit SHA" />
+
+### What it bought us
+
+Fast enough to run on every change, which is what makes a gate useful. A first `eval-gate` failure (the provenance code imported torch, which that job doesn't install) led to a test that keeps the tier 1 path torch-free.
+
+### Pitfalls and interview angle
+
+- Tags on third-party actions are mutable. Pin by SHA and update on purpose.
+- *Q: What runs on a pull request from a fork?* Lint, tests and tier 1 evaluation. No secrets, no private data, no push.
+
+## Containers: multi-stage, non-root, read-only
+
+<ConceptMeta
+  oneLiner="Package the code and its dependencies as one image, built in stages so build tools don't ship, run as an unprivileged user on a read-only filesystem with every Linux capability dropped."
+  used={[{ label: "Phase 6", href: "/phase-6-serving/" }]}
+  outcome="Rule D3 met (also on the arm64 CI build): non-root, a health check, no .env, *.onnx, data/, key or secret-shaped variable in the image. Size 2970 MB (reported, not gated)."
+  verdict="met"
+  code={["Dockerfile", "deploy/docker-compose.yml", "scripts/phase6/check_image.py"]}
+/>
+
+### How it works
+
+A **multi-stage build** installs dependencies in a `build` stage and copies only the result into a slim final stage. Copying the lockfile before the source means a code change doesn't reinstall torch (layer caching). At run time:
+
+- `USER app`: a process that escapes its code can't act as root.
+- `read_only: true` + a `/tmp` tmpfs: nothing can be written to the image filesystem.
+- `cap_drop: [ALL]` + `no-new-privileges`: no Linux capabilities, and no gaining them back.
+
+Secrets come from the environment by name, never baked into the image. Models are mounted read-only from the host.
+
+<CodeExcerpt file="Dockerfile" start={6} end={30} lang="dockerfile" title="two stages, a non-root user, a health check" />
+
+### How we used it
+
+One image, `issue-triage`, serves `api`, `worker` and `poller` with different commands: one thing to scan, tag and roll back. `check_image.py` *reads* the image without running it. It lists the files and the environment and fails on `.env`, `*.onnx`, `data/`, keys or certificates, or secret-shaped variables.
+
+### What it bought us
+
+Running the image found two bugs unit tests missed. `scipy` and `scikit-learn` were only in a training dependency group, so the first image crashed on start. And a fresh named volume for the model cache was created root-owned, so the non-root user couldn't download the embedder.
+
+### Pitfalls and interview angle
+
+- 2.9 GB is large (torch and other default dependencies). Trimming is a known later step.
+- A scanner needs allow-lists for public items: `onnx` ships test models inside `site-packages`. Narrow the rule to your own files and say so.
+- *Q: How do you keep secrets out of images?* Never `COPY` them, pass them by name at run time, and check the built image's files and environment in CI.
+
+## Health checks: liveness, readiness and heartbeats
+
+<ConceptMeta
+  oneLiner="A health check tells the orchestrator whether a container works; liveness asks 'is it running?', readiness asks 'can it serve correctly right now?'."
+  used={[{ label: "Phase 6", href: "/phase-6-serving/" }]}
+  outcome="/health reports each dependency, /ready answers 503 when degraded; worker and poller prove their loop turns with a heartbeat file checked at 120 s. The deploy script waits for all three to be healthy."
+  verdict="adopted"
+  code={["src/triage/service/health.py", "src/triage/service/heartbeat.py"]}
+/>
+
+### How it works
+
+An HTTP service can expose both. `/health` is liveness and reports the check results. `/ready` is readiness and returns 503 if a dependency (database, model file, index, Redis) is missing, so the process can stay up and degrade instead of crashing. A background worker has no HTTP port, so its loop touches a file on every turn, and the check fails if the file is older than a limit. A Redis ping would only show that Redis is up, not that the worker loop is alive.
+
+<CodeExcerpt file="src/triage/service/heartbeat.py" symbol="age_seconds" title="worker health = age of the heartbeat file" />
+
+### How we used it
+
+Compose's `depends_on: condition: service_healthy` starts `api` only after Postgres and Redis are healthy. On the server, `/health` reported `ok` for the database, the label model, both indexes and Redis.
+
+### What it bought us
+
+A deploy that can *see* whether it worked, which is what makes the automatic rollback below possible.
+
+### Pitfalls and interview angle
+
+- A heartbeat proves the loop is turning, not that GitHub or the model are working.
+- *Q: Liveness vs readiness?* Fail liveness and you get restarted; fail readiness and you just stop getting traffic. Don't make liveness depend on a database, or a database blip restarts everything.
+
+## Queues and workers: at-least-once delivery
+
+<ConceptMeta
+  oneLiner="A request handler only enqueues; workers pull jobs, acknowledge after success, and a job that isn't acknowledged is retried with growing waits, then parked in a dead-letter queue."
+  used={[{ label: "Phase 6", href: "/phase-6-serving/" }]}
+  outcome="Rule D6 met against a real Redis: a killed worker's job is reclaimed and finished; three failures go to the dead-letter stream without blocking the job behind it. A burst of 50 jobs drained in 210 s with one worker."
+  verdict="met"
+  code={["src/triage/service/queue.py", "src/triage/service/worker.py"]}
+/>
+
+### How it works
+
+**Redis Streams** is an append-only log. A **consumer group** hands each entry to one consumer and remembers it as *pending* until that consumer sends `XACK`. If the worker dies mid-job, the entry stays pending. Another worker can later claim it with `XCLAIM`. That gives **at-least-once** delivery: a job may run twice but is never lost, so the job must be safe to repeat (next section). Retries wait longer each time, with **exponential backoff**: the $n$-th retry becomes eligible after
+
+$$
+t_n = t_0 \cdot 2^{\,n-1}
+$$
+
+After `max_tries`, the job moves to a **dead-letter** stream, so a poison job can't block the queue forever.
+
+<Flow label="Life of a job" steps={[
+  { kind: "source", title: "Enqueue", body: "Webhook or poller adds repo, issue number and timestamps. Never issue text." },
+  { kind: "process", title: "Deliver", body: "XREADGROUP gives it to one worker; it is now pending." },
+  { kind: "model", title: "Work", body: "Fetch the issue, run the triage engine, store the row, write to the test repo if allowed." },
+  { kind: "record", title: "XACK", body: "Success: acknowledged and deleted." },
+  { kind: "process", title: "Or reclaim", body: "Not acked: after 30 s, 60 s, then 120 s it is claimed again." },
+  { kind: "store", title: "Dead letter", body: "After 3 deliveries, moved to the dead-letter stream with its count." },
+]} />
+
+<CodeExcerpt file="src/triage/service/queue.py" symbol="JobQueue.reclaim" title="reclaim with doubling backoff, then dead-letter" />
+
+### How we used it
+
+One worker handles one job at a time; scaling means more worker processes, not threads. The test kills a worker with a `BaseException` that bypasses its handler, so nothing is acknowledged. A second worker takes the job after the backoff (2 deliveries) and finishes it with one stored row.
+
+### What it bought us
+
+On the live stack, 50 jobs pushed at once drained in 210 s, about 4.2 s per job, with none dead-lettered. In the server run, the dead-letter stream stayed empty.
+
+### Pitfalls and interview angle
+
+- The backoff is long (30 s, 60 s, then 120 s), so an always-failing job sits for about 3.5 minutes before it is dead-lettered.
+- *Q: At-least-once or exactly-once?* At-least-once plus idempotent handling. Exactly-once delivery across a network is a myth; make processing repeatable.
+
+## Idempotency and dedupe keys
+
+<ConceptMeta
+  oneLiner="An operation is idempotent if doing it twice has the same effect as once; a dedupe key makes 'enqueue this issue' happen once no matter how many sources report it."
+  used={[{ label: "Phase 6", href: "/phase-6-serving/" }]}
+  outcome="A webhook and a poll for the same issue make one job; a redelivery under a new delivery id makes one job; a re-run updates the existing comment instead of adding a second one (one comment per issue on 12 of 12)."
+  verdict="met"
+  code={["src/triage/service/webhook.py", "src/triage/service/queue.py", "src/triage/service/github_write.py"]}
+/>
+
+### How it works
+
+Use an atomic "set if absent" (`SET key NX EX ttl` in Redis): the first caller wins, and every later caller sees the key already exists and skips. The key must name the *thing*, not the *message*. Here that's (repository, issue number), not the webhook's delivery id.
+
+<CodeExcerpt file="src/triage/service/webhook.py" symbol="dedupe_key" title="the idempotency key names the issue, not the message" />
+
+### How we used it
+
+The design first keyed on (repository, issue, `updated_at`). A 6.3 amendment made it stricter: a new issue is triaged once, whichever of the poller and the webhook sees it first. A comment on an old issue changes its `updated_at` but never re-triggers it. Output writes are idempotent too: the comment carries a hidden marker, so a re-run finds and updates it.
+
+### What it bought us
+
+Two delivery paths (webhook and poller) for robustness, without double work. GitHub's log on the server showed 9 deliveries answered 202 (queued) and 21 answered 200 (ignored or already queued).
+
+### Pitfalls and interview angle
+
+- Re-triage on an *edit* is not built. It would need the `edited` event and a key that includes `updated_at`.
+- *Q: Why two paths into the queue?* Webhooks are fast but can be missed or delayed; polling is slow but certain. Dedupe makes running both free.
+
+## Webhooks and HMAC signatures
+
+<ConceptMeta
+  oneLiner="A webhook is the sender calling your URL when something happens; an HMAC signature, a keyed hash of the exact body, proves the call came from someone who knows the shared secret."
+  used={[{ label: "Phase 6", href: "/phase-6-serving/" }]}
+  outcome="Rule D1 met: missing, malformed or wrong signatures get 401 and nothing is queued, even for an unparsable body (the body is never read before the check); no secret configured means 503, fail closed."
+  verdict="met"
+  code={["src/triage/service/webhook.py"]}
+/>
+
+### How it works
+
+GitHub sends `X-Hub-Signature-256: sha256=` followed by $\mathrm{HMAC\text{-}SHA256}(\text{secret}, \text{body})$. You recompute it over the **raw bytes** you received and compare. Three details matter:
+
+1. **Raw bytes, before parsing.** Re-serialising parsed JSON changes whitespace and key order, so the hash wouldn't match. Parsing untrusted input before authenticating it is also an attack surface.
+2. **Constant-time comparison** (`hmac.compare_digest`). A normal `==` stops at the first differing byte, and the timing leaks how much of a forged signature is right.
+3. **Fail closed.** With no secret configured, refuse everything rather than accept unsigned input.
+
+<CodeExcerpt file="src/triage/service/webhook.py" symbol="verify_signature" title="HMAC on the raw body, constant-time compare" />
+
+### How we used it
+
+Order in the handler: secret configured? (else 503) → signature on raw bytes (else 401) → parse → seen delivery id? → enqueue only (202). No model work happens in the request. Only `issues`/`opened` events for watched repositories are queued.
+
+### What it bought us
+
+The endpoint is public on the server (it has to be, for GitHub to reach it) but accepts only correctly signed deliveries. Live, the webhook cut median latency from 16 s (poller only) to 5 s.
+
+### Pitfalls and interview angle
+
+- Verifying after `json.loads` is the classic mistake.
+- *Q: Why respond 202 and do the work later?* GitHub expects a quick answer and redelivers on timeout. Heavy work in the handler causes duplicates and timeouts.
+
+## Polling with conditional requests and rate limits
+
+<ConceptMeta
+  oneLiner="Ask the API 'anything new since this version?' with an ETag; an unchanged answer is a 304 with no body, and rate-limit headers say how long to wait when you are throttled."
+  used={[{ label: "Phase 6", href: "/phase-6-serving/" }, { label: "Phase 0 · ingest", href: "/phase-0-data/" }]}
+  outcome="The poller watches godotengine/godot read-only every 30 s and receives 304 Not Modified between changes; a rate-limited poll pauses instead of calling again."
+  verdict="adopted"
+  code={["src/triage/service/github_read.py", "src/triage/service/poller.py"]}
+/>
+
+### How it works
+
+The first response carries an `ETag` (a version tag of the listing). The next request sends `If-None-Match: <etag>`. If nothing changed the server replies `304` with no body, which is cheap for both sides. When throttled (403, 429), wait for `Retry-After`, or until the `x-ratelimit-reset` time, before calling again. A **watermark** (the newest `created_at` seen, stored in Redis) means the first poll of a repository doesn't triage its whole backlog.
+
+<CodeExcerpt file="src/triage/service/github_read.py" symbol="GitHubReader._wait" title="how long to wait when throttled" />
+
+### How we used it
+
+The reader sends only GET, removes pull requests from the listing, and raises `RateLimited` with the computed wait on 403, 429 and 5xx. A live read-only check on Godot: the second request with the ETag came back 304 and changed nothing.
+
+### What it bought us
+
+Continuous watching of a big public repository at almost no rate-limit cost, and polite behaviour under GitHub's terms.
+
+### Pitfalls and interview angle
+
+- The poller reads the newest 30 issues per request, so more than 30 new issues inside one interval would be missed (stated, not tested).
+- The watermark lives in Redis; wiping Redis makes the next run treat the listing as backlog.
+- *Q: Webhook or polling?* Both. Webhooks for speed, polling as the safety net, a dedupe key to join them.
+
+## API hardening: body caps, field limits, rate limiting
+
+<ConceptMeta
+  oneLiner="Every public endpoint bounds what a client can send and how often: a body-size cap, per-field length limits, and a per-client rate limit with Retry-After."
+  used={[{ label: "Phase 6", href: "/phase-6-serving/" }]}
+  outcome="Rule D4 met: 413 over 1 MB (with or without a Content-Length), 422 for a title over 300 or a body over 20,000 characters, 429 with Retry-After over 60 a minute, recovering after the window."
+  verdict="met"
+  code={["src/triage/service/http.py"]}
+/>
+
+### How it works
+
+A **sliding-window limiter** keeps, per client key, the timestamps of recent calls. A call is allowed if fewer than $L$ fall inside the last $W$ seconds; otherwise the client is told to retry when the oldest one ages out. The **client key** is the peer address. Trust `X-Forwarded-For` only when you run behind your own proxy, otherwise anyone can claim a fresh address on every request.
+
+<CodeExcerpt file="src/triage/service/http.py" symbol="KeyedRateLimiter.retry_after" title="sliding window per client, with a bounded table" />
+<CodeExcerpt file="src/triage/service/http.py" symbol="LimitsMiddleware.client_key" title="X-Forwarded-For only behind a trusted proxy" />
+
+### How we used it
+
+One middleware applies the limit, the body cap and the request metrics to every route. `/health`, `/ready` and `/metrics` are exempt. A body sent without a Content-Length is read up to the cap before the application sees it, because a framework error while reading would come out as 400 instead of 413.
+
+### What it bought us
+
+A service that can face the internet without one client exhausting it. On the server only the webhook and `/health` are public anyway.
+
+### Pitfalls and interview angle
+
+- An in-memory limiter is per process: a second `api` replica gets its own counters.
+- *Q: Why does the limiter prune idle keys?* Otherwise an attacker rotating addresses grows the table without bound.
+
+## Least privilege for writes
+
+<ConceptMeta
+  oneLiner="The part of a system that can change the outside world should be the smallest possible piece of code, refuse by default, and be impossible to point at the wrong target by configuration alone."
+  used={[{ label: "Phase 6", href: "/phase-6-serving/" }, { label: "Phase 4 · MCP", href: "/phase-4-agent-service-mcp/" }]}
+  outcome="Rule D2 met: 15 tests with a fake GitHub, including writes to godotengine/godot, made zero requests; live, labels equalled the model's suggestions on 12 of 12 test issues with one comment each."
+  verdict="met"
+  code={["src/triage/service/github_write.py", "src/triage/service/runners.py"]}
+/>
+
+### How it works
+
+Three layers, all in code:
+
+1. **One writer class** is the only code that can make a non-GET request to GitHub.
+2. **A guard on every method**: the repository must be on an allowlist *and* its owner must equal the configured owner login. Even a misconfigured allowlist that contains `godotengine/godot` is refused, because the owner differs.
+3. **A single send path** that re-checks the URL path is inside the allowed repository and has no `..`.
+
+<CodeExcerpt file="src/triage/service/github_write.py" symbol="GitHubWriter._check" title="allowlist AND owner, refused before any request" />
+<CodeExcerpt file="src/triage/service/github_write.py" symbol="GitHubWriter._send" title="the single place a write request leaves" />
+
+### How we used it
+
+**Shadow mode** (Godot): the worker has no write hook unless three variables are set, and the read-only client has no write method. **Active mode** (the owner's test repository): labels are only the areas passing the model's 0.5 rule (added, never removed); the weak type guess appears in the comment and is never applied. Similar-issue numbers are written inside code spans, because a bare cross-repository reference would leave a visible backlink on a Godot issue. The credential is a fine-grained token: its `pull`-only permission on Godot was confirmed (`push`, `triage`, `maintain` and `admin` all false).
+
+### What it bought us
+
+The project's hardest rule, "never write to a repository you don't own", is enforced by structure and tests, not by care.
+
+### Pitfalls and interview angle
+
+- A fine-grained token is the interim credential; a GitHub App with installation-scoped permissions is the target.
+- *Q: How did you make sure the bot can't comment on Godot?* No write path in shadow mode, an allowlist plus owner check before any request, a path re-check in the single send function, a token with no write scope there, and tests that try it.
+
+## Prometheus metrics with bounded labels
+
+<ConceptMeta
+  oneLiner="Expose counters and histograms on /metrics for a time-series database to scrape; keep label values to a small known set so the number of series can't explode."
+  used={[{ label: "Phase 6", href: "/phase-6-serving/" }]}
+  outcome="/metrics carries request counts, durations and webhook outcomes with labels limited to known paths; it stays private behind the proxy. Dashboards and alerts are Phase 7."
+  verdict="adopted"
+  code={["src/triage/service/http.py"]}
+/>
+
+### How it works
+
+Each unique combination of label values is a separate time series. If a label takes raw URL paths, any client can create unlimited series (`/conversations/1`, `/conversations/2`, …) and exhaust memory: a **cardinality** problem. Map values to a fixed set first.
+
+<CodeExcerpt file="src/triage/service/http.py" symbol="label_for" title="unknown paths collapse to a few labels" />
+
+### How we used it
+
+Known paths keep their name, conversation paths collapse to one template, everything else becomes `other`. Metrics carry no issue data. The worker doesn't expose metrics yet; its log lines carry timings.
+
+### What it bought us
+
+Observability hooks that are safe to expose to a scraper, ready for Phase 7's Prometheus and Grafana.
+
+### Pitfalls and interview angle
+
+- Never put user ids, issue numbers or raw paths in labels.
+- *Q: What would you alert on first?* Error rate and p95 latency on the webhook, queue depth and dead-letter count, and ingest lag. Those are the Phase 7 plan.
+
+## CI/CD: commit-tagged images and a guarded deploy
+
+<ConceptMeta
+  oneLiner="Every push to main builds one image tagged with its commit, pushes it to a registry, and a separate deploy job (switched off until explicitly enabled) installs exactly that tag on the server over SSH."
+  used={[{ label: "Phase 6", href: "/phase-6-serving/" }]}
+  outcome="The real deploy job ran on the server (run 51064753110, started by workflow_dispatch on main) and all five services came up healthy on tag 0774b4c. A deploy started by an ordinary push is not yet in the record."
+  verdict="pending"
+  code={[".github/workflows/release.yml", "scripts/deploy/deploy.sh", "docs/deploy.md"]}
+/>
+
+### How it works
+
+- **Tag by commit SHA, never only `latest`.** `latest` moves, so you can't tell what is running or roll back to it.
+- **The registry** (GHCR, GitHub's container registry) stores the image. The job that pushes gets `packages: write`, and only that job.
+- **A guarded deploy job** runs only on `main`, only when a repository variable is exactly `true`, in a `production` environment, and refuses to start if any host, user, key, pinned host key or path is missing.
+- **SSH with a pinned host key** (`StrictHostKeyChecking=yes` against a known fingerprint), so a machine impersonating the server is refused.
+
+### How we used it
+
+The `image` job runs on a native `ubuntu-24.04-arm` runner, because the server is arm64 and QEMU emulation would be slow. It builds with buildx, runs `check_image.py`, and on `main` pushes `ghcr.io/<owner>/issue-triage:<sha>`. A pull request builds and checks but never pushes. The deploy job logs the server in to GHCR with the workflow's own short-lived token, so no long-lived registry token sits on the server.
+
+### What it bought us
+
+Every running container names the commit it came from, and the pipeline from merge to server exists and has run for real. One transient GHCR `unknown blob` error on the first arm64 push was fixed by re-running the job, with no change.
+
+### Pitfalls and interview angle
+
+- Images of 3 GB make cold builds and pushes slow; no build cache is stored in Actions.
+- *Q: "Push to main deploys": is that met?* Not claimed yet. The deploy job has run from a manual dispatch on `main`; the push-triggered run is to be recorded when seen.
+
+## Health-gated deploy with automatic rollback
+
+<ConceptMeta
+  oneLiner="A deploy isn't done when containers start; it's done when every service is healthy on the new tag, and if that doesn't happen in time, the previous tag is restored automatically."
+  used={[{ label: "Phase 6", href: "/phase-6-serving/" }]}
+  outcome="Rule D7 met: deploy A, then B, then rollback to A ended healthy each time (about 30 s per switch); a deliberately broken image failed after the 60 s limit, A was restored automatically, and the script exited 1."
+  verdict="met"
+  code={["scripts/deploy/deploy.sh", "scripts/deploy/lib.sh", "scripts/deploy/rollback.sh"]}
+/>
+
+### How it works
+
+Record the current tag before switching. Start the new tag, then poll until every service reports `healthy` **and** is running the new image. Checking the image matters, because an old container can be healthy too. If the deadline passes, re-apply the recorded previous tag and fail loudly.
+
+<CodeExcerpt file="scripts/deploy/lib.sh" start={34} end={52} lang="bash" title="healthy AND on the requested tag, or it doesn't count" />
+<CodeExcerpt file="scripts/deploy/deploy.sh" start={10} end={28} lang="bash" title="a failed deploy restores the previous tag" />
+
+### How we used it
+
+Current and previous tags are kept in `.deploy/`. `rollback.sh <tag>` redeploys an earlier tag; with no argument it uses the recorded previous one. Proven on a local Docker host with images tagged AAA, BBB and a BAD one whose command exits at once.
+
+### What it bought us
+
+A bad release can't stay up. Rollback is one command, or no command at all.
+
+### Pitfalls and interview angle
+
+- There is no automatic database backup or migration step; tables are only ever added to.
+- *Q: What if the restore also fails?* The script says "RESTORE FAILED: services are down, intervene" and exits non-zero. Phase 7 alerts are what would page someone.
+
+## TLS reverse proxy that exposes only what's needed
+
+<ConceptMeta
+  oneLiner="A reverse proxy terminates HTTPS with an automatic certificate and forwards only the paths the outside world must reach; everything else answers 404."
+  used={[{ label: "Phase 6", href: "/phase-6-serving/" }]}
+  outcome="Checked from outside: /health answers; /triage and /metrics answer 404, because Caddy forwards only /webhook/github and /health."
+  verdict="adopted"
+  code={["deploy/server/Caddyfile"]}
+/>
+
+### How it works
+
+The proxy gets a Let's Encrypt certificate automatically and is the only thing listening publicly. The API listens on `127.0.0.1` only. A path allowlist in the proxy is a second layer behind the application's own checks.
+
+<CodeExcerpt file="deploy/server/Caddyfile" start={4} end={10} lang="text" title="forward two paths; everything else is 404" />
+
+### How we used it
+
+`/triage`, `/ask` and `/metrics` have no login, so they aren't reachable from the internet. `TRUST_PROXY=true` is set only behind this proxy, so the rate limiter can read the real client address.
+
+### What it bought us
+
+The smallest public surface that still lets GitHub deliver webhooks.
+
+### Pitfalls and interview angle
+
+- Without a login, "private" means "not routed". Adding authentication is the step before exposing more.
+- *Q: Why not expose /triage behind basic auth?* More surface for no current need. The design decision records this alternative.
+
+## Data retention and "no issue text in logs"
+
+<ConceptMeta
+  oneLiner="Store only what the system needs, delete it on a schedule, and prove with a test that personal or third-party text doesn't leak into tables or logs."
+  used={[{ label: "Phase 6", href: "/phase-6-serving/" }, { label: "Phase 4 · memory", href: "/phase-4-agent-service-mcp/" }]}
+  outcome="Rule D8 met: a unique marker placed in an issue's title, body and similar-issue snippet appeared in neither the stored row nor the captured logs; rows older than 30 days are purged."
+  verdict="met"
+  code={["src/triage/service/store.py", "src/triage/service/worker.py"]}
+/>
+
+### How it works
+
+Jobs carry ids and timestamps, never text. Results hold model outputs only. Log lines hold ids, sizes and timings, and a failure line logs the exception *type*, not its message, which might contain text. A scheduled delete enforces the retention window. The proof is a **marker test**: put a unique string into the input and assert it appears nowhere it shouldn't.
+
+<CodeExcerpt file="src/triage/service/store.py" symbol="purge_older_than" title="the 30-day retention job" />
+
+### How we used it
+
+The result table's columns are exactly id, repo, issue number, source stamp, result and created time. The only issue-derived text is the extracted field spans (version, OS, GPU, an error line), scrubbed and capped at 200 characters each.
+
+### What it bought us
+
+The organisation's 30-day retention policy and the project's "raw data stays private" rule, enforced by code and tests rather than by convention.
+
+### Pitfalls and interview angle
+
+- An exception message can quietly carry user text into logs. Log the type.
+- *Q: How do you test for a leak?* A canary or marker string through the whole path, then search every sink.
+
+## Measuring end-to-end latency honestly
+
+<ConceptMeta
+  oneLiner="Measure from the moment the user's event happened to the moment its effect is visible, using the source system's own timestamps, report every sample including the slow first one, and say what dominates the number."
+  used={[{ label: "Phase 6", href: "/phase-6-serving/" }]}
+  outcome="Rule D5 met twice: local stack with the poller, median 16 s, p95 24 s, max 51 s; on the server with the webhook, median 5 s, p95 6 s, max 11 s (n = 12 each). No Godot number yet."
+  verdict="met"
+  code={["scripts/phase6/d5_latency.py"]}
+/>
+
+### How it works
+
+Use GitHub's own timestamps on both ends: the issue's `created_at`, and the comment's `created_at` and `labeled` events. Then the measuring machine's clock isn't part of the result. With only 12 samples, the p95 is roughly the second-largest value, so report the maximum next to it. Explain outliers instead of dropping them.
+
+<Bars client:load title="End-to-end latency on the test repository (n = 12 each)" subtitle="Seconds from issue creation to labels and comment both present" domain={[0, 60]} digits={0} unit=" s" rows={[
+  { label: "Local, poller (median)", value: 16, color: "base" },
+  { label: "Local, poller (p95)", value: 24, color: "base" },
+  { label: "Local, poller (max)", value: 51, color: "base", note: "cold start: the first job loaded the models (35.5 s of engine time)" },
+  { label: "Server, webhook (median)", value: 5, color: "s1" },
+  { label: "Server, webhook (p95)", value: 6, color: "s1" },
+  { label: "Server, webhook (max)", value: 11, color: "s1", note: "first issue of the run; cause not investigated" },
+]} ref1={{ value: 30, label: "D5: median ≤ 30 s" }} />
+
+<Source entry="Phase 6.8 · the service runs on the Oracle arm64 server, deployed by CI; live webhook median 5 s (n = 12); Godot watch running" />
+
+### How we used it
+
+Twelve synthetic issues (written for the test, not copied from Godot) were created through the API at spaced times. The 51 s outlier is a cold start: the first job loaded the label model, the embedder and the issue index (35.5 s of engine time, against 0.4 to 0.6 s for every later job). Locally, the number is dominated by the 15 s poll interval. On the server, the webhook delivers within a second or two.
+
+### What it bought us
+
+An honest "within a minute" claim for the test repository, with its mechanism explained: the webhook, not a faster model, is why 5 s beats 16 s.
+
+### Pitfalls and interview angle
+
+- These measure *delivery*, not label accuracy (the synthetic issues weren't rated).
+- Godot arrivals aren't under our control; its latency is reported when enough issues arrive, and is not claimed yet.
+- *Q: Your p95 from 12 samples?* It's essentially the second-largest value, so I quote the maximum next to it and explain the cold start.
+
+<Callout kind="takeaway" title="The pattern across Phases 5 and 6">
+Every safety property that matters is code plus a test: the gate's baseline, the judge's right to gate, the writer's allowlist, the webhook's signature, the queue's retries, the deploy's rollback, the logs' privacy. And the record says plainly what isn't shown yet: a push-triggered deploy, live Godot latency, backups and alerts.
+</Callout>
