@@ -1,0 +1,19 @@
+trace a10d4e79de8c0dc44f3148be34d3b608  spans=18  total=2946 ms
+POST /webhook/github               +     0.0 ms       5.4 ms  [triage-api]  http.route=/webhook/github http.method=POST http.status_code=202
+  POST /webhook/github http receive +     0.3 ms       0.0 ms  [triage-api]
+  webhook.receive                  +     2.6 ms       2.1 ms  [triage-api]  issue.number=49 issue.repo=M-Awwab-Khan/triage-sandbox job.queued=True
+    queue.wait                     +     3.0 ms       0.6 ms  [triage-worker]
+    worker.job                     +     3.7 ms    2942.5 ms  [triage-worker]  issue.number=49 issue.repo=M-Awwab-Khan/triage-sandbox job.source=webhook job.deliveries=1 job.outcome=ok
+      ingest.fetch                 +     3.7 ms     596.8 ms  [triage-worker]  issue.number=49
+        GET                        +     4.1 ms     595.8 ms  [triage-worker]  http.method=GET http.status_code=200
+      triage.classify              +   600.6 ms     240.1 ms  [triage-worker]  model.version=model_fp32.onnx
+      triage.extract               +   841.0 ms       0.6 ms  [triage-worker]
+      dup.search                   +   841.6 ms     178.5 ms  [triage-worker]
+      INSERT                       +  1028.5 ms       1.2 ms  [triage-worker]
+      github.write                 +  1033.3 ms    1912.5 ms  [triage-worker]  issue.number=49 github.labels=1 github.comment=created
+        GET                        +  1033.7 ms     252.0 ms  [triage-worker]  http.method=GET http.status_code=200
+        POST                       +  1286.6 ms     734.0 ms  [triage-worker]  http.method=POST http.status_code=200
+        GET                        +  2021.6 ms     403.6 ms  [triage-worker]  http.method=GET http.status_code=200
+        POST                       +  2426.1 ms     519.2 ms  [triage-worker]  http.method=POST http.status_code=201
+  POST /webhook/github http send   +     4.9 ms       0.0 ms  [triage-api]  http.status_code=202
+  POST /webhook/github http send   +     5.2 ms       0.0 ms  [triage-api]
