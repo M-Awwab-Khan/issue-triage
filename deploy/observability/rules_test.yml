@@ -1,0 +1,73 @@
+# promtool test rules deploy/observability/rules_test.yml   (run from the repository root with the
+# rules file mounted next to it; see docs/oracle-server.md)
+rule_files:
+  - rules.yml
+evaluation_interval: 30s
+tests:
+  - interval: 30s
+    input_series:
+      - series: 'up{job="worker"}'
+        values: "1+0x4 0+0x10"
+      - series: 'up{job="api"}'
+        values: "1+0x15"
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: ProcessDown
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: ProcessDown
+        exp_alerts:
+          - exp_labels: {severity: critical, job: worker}
+            exp_annotations:
+              summary: "worker has not answered Prometheus for 1 minute (stopped, crashing or unreachable)."
+
+  - interval: 30s
+    input_series:
+      - series: 'triage_queue_depth{state="stream"}'
+        values: "5+0x4 30+0x10"
+      - series: 'triage_queue_depth{state="dead"}'
+        values: "0+0x14"
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: QueueBacklog
+        exp_alerts: []
+      - eval_time: 7m
+        alertname: QueueBacklog
+        exp_alerts:
+          - exp_labels: {severity: warning, state: stream}
+            exp_annotations:
+              summary: "30 jobs have been waiting or in flight for 3 minutes."
+      - eval_time: 7m
+        alertname: DeadLetters
+        exp_alerts: []
+
+  - interval: 30s
+    input_series:
+      - series: 'llm_cost_usd_total{provider="wiro",purpose="answer"}'
+        values: "0+0.01x30" # 0.01 per 30 s: 0.3 in 15 minutes
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: LlmDailyCost
+        exp_alerts: []
+      - eval_time: 14m
+        alertname: LlmDailyCost
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations:
+              summary: "Computed LLM cost over the last 24 hours is USD 0.2800 (budget 0.25)."
+
+  - interval: 30s
+    input_series:
+      # last successful poll at t=0, then silence
+      - series: 'triage_poller_last_success_timestamp_seconds{repo="r"}'
+        values: "0+0x40"
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: IngestStuck
+        exp_alerts: []
+      - eval_time: 9m
+        alertname: IngestStuck
+        exp_alerts:
+          - exp_labels: {severity: critical, repo: r}
+            exp_annotations:
+              summary: "The poller has had no successful poll for 9m 0s."

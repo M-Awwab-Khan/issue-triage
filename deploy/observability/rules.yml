@@ -1,8 +1,67 @@
-# Recording rules (Phase 7.2); alert rules arrive in 7.6.
+# Recording rules (Phase 7.2) and alert rules (Phase 7.6, rule O6). Alerts go to Alertmanager,
+# which posts to Discord. `deploy/observability/rules_test.yml` unit-tests every alert with
+# `promtool test rules` (run it before changing a threshold).
 groups:
   - name: triage-recording
     rules:
       # How old the newest issue we have seen is. It grows on a quiet repository, so it is shown on
-      # a dashboard but is not an error by itself (an alert uses queue age and worker liveness).
+      # a dashboard but is not an error by itself (alerts use liveness and last-success times).
       - record: triage:ingest_lag_seconds
         expr: time() - triage_newest_issue_timestamp_seconds
+
+  - name: triage-alerts
+    rules:
+      - alert: ProcessDown
+        expr: up{job=~"api|worker|poller"} == 0
+        for: 1m
+        labels: {severity: critical}
+        annotations:
+          summary: "{{ $labels.job }} has not answered Prometheus for 1 minute (stopped, crashing or unreachable)."
+
+      - alert: QueueBacklog
+        # More than 20 jobs waiting or in flight for 3 minutes: the worker cannot keep up or is stuck.
+        expr: triage_queue_depth{state="stream"} > 20
+        for: 3m
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $value | printf \"%.0f\" }} jobs have been waiting or in flight for 3 minutes."
+
+      - alert: DeadLetters
+        expr: triage_queue_depth{state="dead"} > 0
+        for: 1m
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $value | printf \"%.0f\" }} job(s) failed 3 times and were set aside (dead letter)."
+
+      - alert: WorkerErrors
+        expr: sum(increase(triage_worker_jobs_total{outcome="error"}[10m])) > 3
+        for: 0m
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $value | printf \"%.0f\" }} jobs ended in an error in the last 10 minutes."
+
+      - alert: IngestStuck
+        # The poller asks GitHub every few seconds; no successful poll for 5 minutes means it is
+        # failing (token, rate limit, network). A quiet repository does not trigger it: the metric
+        # is the time of the last successful poll, not the age of the newest issue.
+        expr: time() - triage_poller_last_success_timestamp_seconds > 300
+        for: 2m
+        labels: {severity: critical}
+        annotations:
+          summary: "The poller has had no successful poll for {{ $value | humanizeDuration }}."
+
+      - alert: ApiServerErrors
+        expr: sum(rate(triage_http_requests_total{status=~"5.."}[5m])) > 0.05
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: "The API is answering with 5xx errors ({{ $value | printf \"%.2f\" }} per second over 5 minutes)."
+
+      - alert: LlmDailyCost
+        # The model is paid per token. The cost is computed from list prices (not the invoice); the
+        # budget is USD 0.25 for the last 24 hours, about 100 times the daily cost of light use.
+        expr: sum(increase(llm_cost_usd_total[24h])) > 0.25
+        for: 0m
+        labels: {severity: warning}
+        annotations:
+          summary: "Computed LLM cost over the last 24 hours is USD {{ $value | printf \"%.4f\" }} (budget 0.25)."

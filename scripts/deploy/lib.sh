@@ -34,7 +34,17 @@ apply_tag() {
 # Monitoring (Prometheus, Grafana) is started after the app and does not decide success: a
 # monitoring failure is reported, never a reason to roll the application back.
 apply_monitoring() {
-  compose up -d tempo otel-collector prometheus grafana || return 1
+  # A changed bind-mounted config file does not make Compose recreate a container, so the services
+  # are recreated when the checksum of the observability files differs from the last deploy's.
+  local sumfile="$STATE_DIR/observability.sha" now old=""
+  now="$(find "$COMPOSE_DIR/observability" -type f -print0 | sort -z | xargs -0 sha256sum | sha256sum | cut -d' ' -f1)"
+  [ -f "$sumfile" ] && old="$(cat "$sumfile")"
+  if [ "$now" != "$old" ]; then
+    compose up -d --force-recreate alertmanager loki tempo otel-collector prometheus grafana || return 1
+    mkdir -p "$(dirname "$sumfile")" && printf '%s\n' "$now" >"$sumfile"
+  else
+    compose up -d alertmanager loki tempo otel-collector prometheus grafana || return 1
+  fi
   compose kill -s HUP prometheus >/dev/null 2>&1 || true # pick up a changed scrape config
 }
 

@@ -381,7 +381,7 @@ Alerts and SLOs:
 - Issue-volume anomaly (Phase 8).
 - Route alerts to Discord, Slack or email.
 
-**Steps (design and rules O1 to O9 in decisions.md, 2026-12-22):** 7.1 design; 7.2 metrics, Prometheus and Grafana on the server; 7.3 tracing with context through the queue (**done 2026-12-22**: O1 and O2 met; O3 overhead NOT met in its official run, +9.2%, repeat -4.8%, see results.md); 7.4 LLM tokens and cost (**done 2026-12-22**, O4 met; cost is computed from list prices); 7.5 logs with `trace_id` (Loki) and dashboards as JSON (**code done 2026-12-22**, measured after the deploy); 7.6 alerts, then results. Langfuse is not used (decision recorded). **7.2 done 2026-12-22** (O7 met, O4 met except the LLM metrics of 7.4; deployed and measured on the server).
+**Steps (design and rules O1 to O9 in decisions.md, 2026-12-22):** 7.1 design; 7.2 metrics, Prometheus and Grafana on the server; 7.3 tracing with context through the queue (**done 2026-12-22**: O1 and O2 met; O3 overhead NOT met in its official run, +9.2%, repeat -4.8%, see results.md); 7.4 LLM tokens and cost (**done 2026-12-22**, O4 met; cost is computed from list prices); 7.5 logs with `trace_id` (Loki) and dashboards as JSON (**done 2026-12-22**: logs reach Loki with trace ids, canary absent; four dashboards provisioned, panels not yet reviewed in the browser); 7.6 alerts (**code done 2026-12-22**, fired live after the deploy), then results. Langfuse is not used (decision recorded). **7.2 done 2026-12-22** (O7 met, O4 met except the LLM metrics of 7.4; deployed and measured on the server).
 
 Done when: one screenshot shows a single trace from webhook to LLM call with cost attached, dashboards are populated with live data, and one alert has fired and been received (trigger it on purpose).
 
