@@ -111,7 +111,7 @@ The raw issue data is public text from GitHub but contains usernames, emails and
 - The model judge was not shown to agree with human ratings on faithfulness, so judged scores are advisory.
 - Small samples: many injection and follow-up tests have 10 to 40 cases.
 - Third-party model and service terms (the language model service, Azure embeddings, the base models) have not been reviewed for any use beyond evaluation; check them before reusing this work. Summaries of such terms in the docs were produced by an AI assistant.
-- There is no CI workflow, deployment, authentication or monitoring yet (Phases 5.5 and 6).
+- CI (GitHub Actions) runs lint, tests and the tier 1 evaluation gate on every pull request; there is no deployment, authentication or monitoring yet (Phase 6).
 
 ## Documents
 

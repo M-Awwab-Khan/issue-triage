@@ -22,6 +22,16 @@ dependencies = [
 [tool.uv]
 default-groups = ["dev", "train", "eda"]
 
+# On Linux (the CI runner) take torch from the CPU-only index: the default wheel pulls several GB of
+# CUDA libraries that a CPU job never uses. Windows and macOS keep the default PyPI wheel.
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[tool.uv.sources]
+torch = [{ index = "pytorch-cpu", marker = "sys_platform == 'linux'" }]
+
 [project.scripts]
 triage = "triage.cli:main"
 

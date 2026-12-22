@@ -146,6 +146,60 @@ def compare(
     return res
 
 
+def baseline_changes(
+    base_release: dict[str, Any],
+    pr_release: dict[str, Any],
+    base_tol: dict[str, Any],
+    pr_tol: dict[str, Any],
+) -> list[str]:
+    """Edits a pull request makes to EXISTING entries of release.json or tolerances.yaml. Adding a
+    new metric (a new suite and its first baseline) is fine; changing, removing or relaxing an
+    existing entry would let a regression hide by moving the goalposts, so it needs an explicit
+    acceptance (the `eval-baseline-change` label in CI)."""
+    problems: list[str] = []
+    base_m = base_release.get("metrics") or {}
+    pr_m = pr_release.get("metrics") or {}
+    for key, val in sorted(base_m.items()):
+        if key not in pr_m:
+            problems.append(f"{key}: removed from release.json")
+        elif abs(float(pr_m[key]) - float(val)) > EPS:
+            problems.append(f"{key}: release value changed from {val} to {pr_m[key]}")
+    base_s = base_tol.get("metrics") or {}
+    pr_s = pr_tol.get("metrics") or {}
+    for key, spec in sorted(base_s.items()):
+        if key not in pr_s:
+            problems.append(f"{key}: tolerance removed")
+        elif pr_s[key] != spec:
+            problems.append(f"{key}: tolerance entry changed")
+    base_adv = set(base_tol.get("advisory") or [])
+    for key in sorted(set(pr_tol.get("advisory") or []) - base_adv):
+        if key in base_m:
+            problems.append(f"{key}: a gated metric was made advisory")
+    return problems
+
+
+def effective_baseline(
+    base_release: dict[str, Any],
+    pr_release: dict[str, Any],
+    base_tol: dict[str, Any],
+    pr_tol: dict[str, Any],
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """The release values and tolerances a pull request is held to: those of the base branch for
+    every metric that exists there, the pull request's own only for metrics it adds."""
+    base_m = base_release.get("metrics") or {}
+    release = {**pr_release, "metrics": {**(pr_release.get("metrics") or {}), **base_m}}
+    base_s = base_tol.get("metrics") or {}
+    adv = set(base_tol.get("advisory") or []) | {
+        k for k in (pr_tol.get("advisory") or []) if k not in base_m
+    }
+    tol = {
+        **pr_tol,
+        "metrics": {**(pr_tol.get("metrics") or {}), **base_s},
+        "advisory": sorted(adv),
+    }
+    return release, tol
+
+
 def report_required(
     changed: list[str], watch: list[str], report_path: str | list[str]
 ) -> str | None:

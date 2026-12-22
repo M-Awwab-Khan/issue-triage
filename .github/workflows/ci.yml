@@ -1,0 +1,121 @@
+# Phase 5.5: continuous integration and the evaluation gate (decisions.md, "Phase 5 design").
+#
+# Three checks, named so that branch protection can require them: lint, tests, eval-gate.
+# Nothing here receives the private data, the DVC credentials or any model key: the tests skip what
+# needs them, and the eval gate runs only the tier 1 suites (public or synthetic inputs). The
+# tier 2 and 3 results come from a report the author commits; this workflow checks that the report
+# is fresh when watched code changed and that it passes the same gate.
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  MLFLOW_DISABLE_AGENT_HINT: "1"
+  DOCS_COMMIT: a272665d44635ec24da0d73835198b3273c58053
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+      - run: uv sync --frozen --python 3.12 --no-group eda --group nn
+      - run: uv run ruff check src tests scripts
+      - run: uv run ruff format --check src tests scripts
+      - run: uv run mypy src
+
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+      - run: uv sync --frozen --python 3.12 --no-group eda --group nn
+      - run: uv run pytest -q
+
+  eval-gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # the base branch is needed to see what the pull request changed
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+      - run: uv sync --frozen --python 3.12 --no-group eda
+
+      - name: Rebuild the docs corpus from the pinned commit
+        run: |
+          mkdir -p data/external/godot-docs
+          git -C data/external/godot-docs init -q
+          git -C data/external/godot-docs remote add origin https://github.com/godotengine/godot-docs.git
+          git -C data/external/godot-docs fetch -q --depth 1 origin "$DOCS_COMMIT"
+          git -C data/external/godot-docs checkout -q FETCH_HEAD
+          uv run python scripts/phase4/build_corpus.py data/external/godot-docs
+
+      - name: Tier 1 suites
+        run: uv run triage eval ci
+
+      - name: Privacy scan and prompt record
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          uv run triage eval privacy
+          if [ "$EVENT" = "pull_request" ]; then
+            git show "origin/$BASE_REF:eval/prompt_hashes.json" > "$RUNNER_TEMP/base_prompts.json"
+            uv run triage eval prompts --base-file "$RUNNER_TEMP/base_prompts.json"
+          else
+            uv run triage eval prompts
+          fi
+
+      - name: Metric gate
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+          ACCEPT: ${{ contains(github.event.pull_request.labels.*.name, 'eval-baseline-change') }}
+        run: |
+          EXTRA=""
+          if [ "$EVENT" = "pull_request" ]; then
+            git show "origin/$BASE_REF:eval/release.json" > "$RUNNER_TEMP/base_release.json"
+            git show "origin/$BASE_REF:eval/tolerances.yaml" > "$RUNNER_TEMP/base_tolerances.yaml"
+            EXTRA="--base origin/$BASE_REF --base-release $RUNNER_TEMP/base_release.json --base-tolerances $RUNNER_TEMP/base_tolerances.yaml"
+            if [ "$ACCEPT" = "true" ]; then EXTRA="$EXTRA --accept-baseline-change"; fi
+          fi
+          rc=0
+          uv run triage eval gate --report eval/reports/ci_latest.json --summary-file "$RUNNER_TEMP/gate_ci.md" $EXTRA || rc=1
+          # the committed tier 2 and 3 report must pass the same gate (it was produced by the author)
+          uv run triage eval gate --report eval/reports/tier3_latest.json --summary-file "$RUNNER_TEMP/gate_live.md" $EXTRA || rc=1
+          exit $rc
+      - name: Job summary
+        if: always()
+        run: |
+          {
+            echo "### Tier 1 gate"; cat "$RUNNER_TEMP/gate_ci.md" 2>/dev/null || echo "(not produced)"
+            echo; echo "### Committed tier 2 and 3 report"; cat "$RUNNER_TEMP/gate_live.md" 2>/dev/null || echo "(not produced)"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: eval-report
+          path: eval/reports/ci_latest.json
+          if-no-files-found: ignore

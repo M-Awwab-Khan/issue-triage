@@ -332,3 +332,85 @@ def test_prompts_and_privacy_commands_pass_on_the_repository() -> None:
     assert main(["eval", "prompts"]) == 0
     assert main(["eval", "privacy"]) == 0
     assert main(["eval", "list"]) == 0
+
+
+# ---- a pull request cannot move the goalposts ------------------------------------------------
+
+BASE_REL = {"metrics": {"s.score": 0.8, "s.errors": 0.0}}
+BASE_TOL = {
+    "metrics": {
+        "s.score": {"tolerance": 0.02},
+        "s.errors": {"tolerance": 0.0, "direction": "lower"},
+    },
+    "advisory": [],
+}
+
+
+def test_new_metrics_are_fine_but_edits_to_existing_entries_are_flagged() -> None:
+    rel_new = {"metrics": {**BASE_REL["metrics"], "t.new": 1.0}}
+    tol_new = {"metrics": {**BASE_TOL["metrics"], "t.new": {"tolerance": 0.0}}, "advisory": []}
+    assert gate.baseline_changes(BASE_REL, rel_new, BASE_TOL, tol_new) == []
+    lowered = {"metrics": {"s.score": 0.5, "s.errors": 0.0}}
+    assert (
+        "release value changed" in gate.baseline_changes(BASE_REL, lowered, BASE_TOL, BASE_TOL)[0]
+    )
+    removed = {"metrics": {"s.score": 0.8}}
+    assert "removed" in gate.baseline_changes(BASE_REL, removed, BASE_TOL, BASE_TOL)[0]
+    looser = {"metrics": {**BASE_TOL["metrics"], "s.score": {"tolerance": 0.5}}, "advisory": []}
+    assert (
+        "tolerance entry changed" in gate.baseline_changes(BASE_REL, BASE_REL, BASE_TOL, looser)[0]
+    )
+    advisory = {**BASE_TOL, "advisory": ["s.score"]}
+    assert "made advisory" in gate.baseline_changes(BASE_REL, BASE_REL, BASE_TOL, advisory)[0]
+
+
+def test_a_pull_request_is_held_to_the_base_branch_baseline() -> None:
+    """Editing release.json to match a worse number must not make a regression pass."""
+    worse_rel = {"metrics": {"s.score": 0.5, "s.errors": 0.0}}  # the edited, lowered baseline
+    release, tol = gate.effective_baseline(BASE_REL, worse_rel, BASE_TOL, BASE_TOL)
+    assert release["metrics"]["s.score"] == 0.8
+    candidate = report({"s": ok(score=0.5, errors=0.0)})
+    assert not gate.compare(candidate, release, tol).passed  # the base baseline still applies
+    assert gate.compare(candidate, worse_rel, BASE_TOL).passed  # (what the edit alone would allow)
+
+
+def test_gate_command_blocks_an_unaccepted_baseline_edit(tmp_path: Path) -> None:
+    base_rel = write(tmp_path / "base_rel.json", BASE_REL)
+    base_tol = tmp_path / "base_tol.yaml"
+    base_tol.write_text(yaml.safe_dump(BASE_TOL))
+    pr_rel = write(tmp_path / "rel.json", {"metrics": {"s.score": 0.5, "s.errors": 0.0}})
+    pr_tol = tmp_path / "tol.yaml"
+    pr_tol.write_text(yaml.safe_dump(BASE_TOL))
+    cand = write(tmp_path / "cand.json", report({"s": ok(score=0.5, errors=0.0)}))
+    args = [
+        "eval", "gate", "--report", str(cand), "--release", str(pr_rel),
+        "--tolerances", str(pr_tol), "--base-release", str(base_rel),
+        "--base-tolerances", str(base_tol),
+    ]  # fmt: skip
+    assert main(args) == 1  # held to the base baseline, and the edit itself is reported
+    assert (
+        main([*args, "--accept-baseline-change"]) == 0
+    )  # the label: the PR's own baseline applies
+
+
+def test_the_embedding_id_in_provenance_matches_the_model_table() -> None:
+    from triage.dedup.embed import MODELS
+    from triage.evalsys.report import LOCAL_EMBEDDING_ID
+
+    assert LOCAL_EMBEDDING_ID == MODELS["bge-base"].hf_id
+
+
+def test_the_tier1_path_does_not_import_torch() -> None:
+    """The CI gate job has no torch: provenance and the tier 1 suites must work without it."""
+    import subprocess
+    import sys
+
+    code = (
+        "import sys\n"
+        "from triage.evalsys.report import REGISTRY, provenance\n"
+        "from triage.evalsys import cli, suites_tier1, suites_tier2\n"
+        "provenance()\n"
+        "assert 'torch' not in sys.modules, 'torch was imported'\n"
+    )
+    r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)  # noqa: S603
+    assert r.returncode == 0, r.stderr[-500:]

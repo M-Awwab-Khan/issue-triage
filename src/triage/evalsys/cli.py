@@ -43,6 +43,13 @@ def add_parser(sub: Any) -> None:
     g.add_argument("--require-clean", action="store_true")
     g.add_argument("--base", help="git ref: also require a tier-2 report when watched paths change")
     g.add_argument("--summary-file", type=Path, help="write the Markdown table here too")
+    g.add_argument("--base-release", type=Path, help="release.json of the base branch")
+    g.add_argument("--base-tolerances", type=Path, help="tolerances.yaml of the base branch")
+    g.add_argument(
+        "--accept-baseline-change",
+        action="store_true",
+        help="allow edits to existing release or tolerance entries (the CI label)",
+    )
     rl = es.add_parser("release", help="write the gated metrics of a report into release.json")
     rl.add_argument("--report", type=Path, required=True)
     rl.add_argument("--release", type=Path, default=RELEASE)
@@ -107,7 +114,19 @@ def run(args: argparse.Namespace) -> int:
         return 1 if bad else 0
     if cmd == "gate":
         tol = yaml.safe_load(args.tolerances.read_text(encoding="utf-8")) or {}
-        res = gate.compare(_load(args.report), _load(args.release), tol, args.require_clean)
+        release = _load(args.release)
+        notes: list[str] = []
+        if args.base_release and args.base_tolerances:
+            base_rel = _load(args.base_release)
+            base_tol = yaml.safe_load(args.base_tolerances.read_text(encoding="utf-8")) or {}
+            notes = gate.baseline_changes(base_rel, release, base_tol, tol)
+            if not args.accept_baseline_change:  # held to the base branch's baseline
+                release, tol = gate.effective_baseline(base_rel, release, base_tol, tol)
+        res = gate.compare(_load(args.report), release, tol, args.require_clean)
+        if notes and not args.accept_baseline_change:
+            res.problems += [f"baseline edited without acceptance: {n}" for n in notes]
+        elif notes:
+            print("baseline edits accepted by label:", "; ".join(notes))
         if args.base and WATCH.exists():
             watch = yaml.safe_load(WATCH.read_text(encoding="utf-8")) or {}
             why = gate.report_required(_changed(args.base), watch.get("paths") or [], TIER_REPORTS)
