@@ -247,9 +247,112 @@ def model() -> dict[str, Any]:
     return dashboard("triage-model", "Triage model: predictions and confidence", ps)
 
 
+def llm() -> dict[str, Any]:
+    ps = [
+        panel(
+            1,
+            "Cost, last 24 h (computed)",
+            [("sum(increase(llm_cost_usd_total[24h]))", "USD")],
+            0,
+            0,
+            6,
+            6,
+            unit="currencyUSD",
+            kind="stat",
+            desc="Computed from token counts and the list prices in configs/llm_prices.json; not an invoice.",
+        ),
+        panel(
+            2,
+            "Model calls, last 24 h",
+            [("sum by (outcome) (increase(llm_requests_total[24h]))", "{{outcome}}")],
+            6,
+            0,
+            6,
+            6,
+            kind="stat",
+        ),
+        panel(
+            3,
+            "Calls with no price row (cost not counted)",
+            [("sum(increase(llm_unpriced_requests_total[24h]))", "unpriced")],
+            12,
+            0,
+            6,
+            6,
+            kind="stat",
+            desc="Should be 0. A non-zero value means a model is used that has no row in the price table.",
+        ),
+        panel(
+            4,
+            "Average cost per call, last 24 h",
+            [
+                (
+                    'sum(increase(llm_cost_usd_total[24h])) / clamp_min(sum(increase(llm_requests_total{outcome="ok"}[24h])), 1)',
+                    "USD per call",
+                )
+            ],
+            18,
+            0,
+            6,
+            6,
+            unit="currencyUSD",
+            kind="stat",
+        ),
+        panel(
+            5,
+            "Cost per hour by purpose",
+            [("sum by (purpose) (increase(llm_cost_usd_total[1h]))", "{{purpose}}")],
+            0,
+            6,
+            12,
+            unit="currencyUSD",
+        ),
+        panel(
+            6,
+            "Tokens per hour by direction and purpose",
+            [
+                (
+                    "sum by (direction, purpose) (increase(llm_tokens_total[1h]))",
+                    "{{direction}} {{purpose}}",
+                )
+            ],
+            12,
+            6,
+            12,
+        ),
+        panel(
+            7,
+            "Model call latency p50 / p95 by purpose",
+            [
+                (q(0.5, "llm_request_duration_seconds", "purpose", "24h"), "p50 {{purpose}}"),
+                (q(0.95, "llm_request_duration_seconds", "purpose", "24h"), "p95 {{purpose}}"),
+            ],
+            0,
+            14,
+            12,
+            unit="s",
+            desc="Includes the client retries.",
+        ),
+        panel(
+            8,
+            "Answer requests per hour by status",
+            [
+                (
+                    'sum by (status) (increase(triage_http_requests_total{path="/ask"}[1h]))',
+                    "{{status}}",
+                )
+            ],
+            12,
+            14,
+            12,
+        ),
+    ]
+    return dashboard("triage-llm", "Triage LLM: tokens, cost and latency", ps)
+
+
 def main() -> int:
     OUT.mkdir(parents=True, exist_ok=True)
-    for name, d in {"service.json": service(), "model.json": model()}.items():
+    for name, d in {"service.json": service(), "model.json": model(), "llm.json": llm()}.items():
         (OUT / name).write_text(json.dumps(d, indent=2) + "\n", encoding="utf-8", newline="\n")
         print("wrote", OUT / name)
     return 0

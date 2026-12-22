@@ -1,0 +1,9 @@
+{
+  "_note": "List prices in US dollars per million tokens, used to COMPUTE the cost of a call from its token counts. They are not read from an invoice and the provider may change them; the cost metric says 'computed' for that reason. Source for the wiro.ai row: docs/results.md, Phase 3.10 and 3.12 notes (list price $0.06 per million input tokens, $0.36 per million output tokens).",
+  "prices": {
+    "wiro:alibaba/qwen-4-35b-a3b": {
+      "input_per_million_usd": 0.06,
+      "output_per_million_usd": 0.36
+    }
+  }
+}

@@ -34,6 +34,7 @@ from pydantic import BaseModel, Field
 from triage.serve import memory
 from triage.serve.pipeline import Llm, Pipeline
 from triage.service import health as svc_health
+from triage.service import llm_obs, tracing
 from triage.service import store as svc_store
 from triage.service.core import TriageEngine
 from triage.service.http import LimitsMiddleware, Metrics, Settings
@@ -249,7 +250,8 @@ def default_app() -> FastAPI:
         queue = JobQueue(client)
         checks["redis"] = svc_health.redis_check(client)
     watch = frozenset(r.strip() for r in os.environ.get("WATCH_REPOS", "").split(",") if r.strip())
-    return create_app(
+    tracing.setup("triage-api")
+    app = create_app(
         pipeline,
         connect,
         engine=TriageEngine.from_real(),
@@ -259,3 +261,8 @@ def default_app() -> FastAPI:
         webhook_secret=os.environ.get("WEBHOOK_SECRET") or None,
         watch_repos=watch,
     )
+    if pipeline is not None:
+        pipeline.llm = llm_obs.instrument(pipeline.llm, app.state.metrics.llm)
+        pipeline.search = llm_obs.traced_search(pipeline.search)
+    tracing.instrument_app(app)
+    return app
