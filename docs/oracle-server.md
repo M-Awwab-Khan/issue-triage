@@ -118,6 +118,18 @@ After a reboot Docker starts the containers again (`restart: unless-stopped`); C
 - **Test the rules** (no server needed): `docker run --rm --entrypoint promtool -v "$PWD/deploy/observability:/t:ro" prom/prometheus:v3.5.0 test rules /t/rules_test.yml`.
 - **Fire one on purpose:** `docker compose --env-file .env stop worker`; within about 2 minutes `ProcessDown` arrives in Discord; `docker compose --env-file .env start worker` and the RESOLVED message follows.
 
+## Live quality: the `monitor` service and the replay (Phase 8.2)
+- **What it does:** the `monitor` container (same image, `python -m triage.monitor.live`) looks every 10 minutes for Godot issues that the service triaged and that have passed their label cutoff (3 days after creation plus 1 day of slack). For each it reads the issue's label events from GitHub (read-only, the read token), rebuilds the human labels with the same function the offline dataset uses, and stores the prediction and the truth in the `live_scores` table (label names only, 180 days). It then recomputes macro-F1 for areas and types over the last 7 and 30 days and serves them as gauges on port 9103 (Prometheus job `monitor`). Dashboard: "Triage quality: live against offline".
+- **Which repositories:** the watched ones minus the ones in `GITHUB_WRITE_REPOS`. The test repository is never scored: its labels come from this project's own writer.
+- **Two sources, never mixed:** `source="live"` is what the service triaged itself; `source="replay"` is recent, already labelled issues run through the model now. Replay fills the gap until enough live issues are old enough; it is not a prospective measurement.
+- **Run a replay** (on the server, where the model is; about 4 s per issue; the issue text is read into memory and never stored):
+  ```
+  cd ~/triage/deploy
+  docker compose --env-file .env run --rm --no-deps monitor python -m triage.monitor.replay --repo godotengine/godot --start 2026-10-01 --end 2026-12-15
+  ```
+  Re-running continues where it stopped (finished issues are skipped). It stops on a GitHub rate limit.
+- **Numbers shown are withheld when the sample is small:** fewer than 30 scored issues hides the overall value, fewer than 10 true positives hides a class. A missing line means "too few", not zero.
+
 ## Limits and costs
 - Always Free means no charge within the free allowance, but Oracle can reclaim idle Always Free instances (it watches CPU, network and memory use). A running poller keeps it busy.
 - One server, no backups of Postgres, no alerting (Phase 7). Logs stay on the machine.

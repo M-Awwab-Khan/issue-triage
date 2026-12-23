@@ -112,6 +112,36 @@ services:
       redis: {condition: service_healthy}
     restart: unless-stopped
 
+  # Phase 8.2: scores matured Godot issues against the maintainers' labels (read-only) and serves
+  # the live quality gauges. It has its own small environment: no write token, no webhook secret.
+  # A failure here never rolls the application back (it is started with the monitoring services).
+  monitor:
+    image: ${IMAGE:-issue-triage}:${TAG:-local}
+    command: ["python", "-m", "triage.monitor.live"]
+    environment:
+      DATABASE_URL: postgresql://triage:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/triage
+      WATCH_REPOS: ${WATCH_REPOS:-}
+      GITHUB_TOKEN: ${GITHUB_TOKEN:-}
+      GITHUB_WRITE_REPOS: ${GITHUB_WRITE_REPOS:-} # only to leave our own test repository out
+      TRACING: ${TRACING:-on}
+      LOKI_URL: http://loki:3100
+      MONITOR_SECONDS: ${MONITOR_SECONDS:-600}
+    volumes: *app-volumes # the replay command loads the model; the live loop does not
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      test: ["CMD", "python", "-m", "triage.service.heartbeat", "check", "1800"]
+      interval: 60s
+      timeout: 5s
+      start_period: 60s
+      retries: 3
+    depends_on:
+      postgres: {condition: service_healthy}
+    restart: unless-stopped
+
   # ---- Phase 7 observability (decisions.md, "Phase 7 design") -----------------------------------
   # Prometheus scrapes the api, worker and poller by service name on the Compose network. Both
   # tools listen on 127.0.0.1 only; reach Grafana from your own PC with an SSH tunnel

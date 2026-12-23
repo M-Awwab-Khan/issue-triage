@@ -1,0 +1,365 @@
+{
+  "uid": "triage-quality",
+  "title": "Triage quality: live against offline",
+  "schemaVersion": 39,
+  "version": 1,
+  "editable": false,
+  "refresh": "30s",
+  "time": {
+    "from": "now-6h",
+    "to": "now"
+  },
+  "tags": [
+    "issue-triage"
+  ],
+  "panels": [
+    {
+      "id": 1,
+      "type": "timeseries",
+      "title": "Area macro-F1, last 30 days",
+      "description": "Agreement with the maintainers' labels at the 3-day cutoff, not truth. replay = recent labelled issues run through the model now; live = issues the service triaged itself. A line is absent when the window has fewer than 30 scored issues.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "triage_live_macro_f1{target=\"area\", window=\"30d\", stat=\"value\"}",
+          "legendFormat": "{{source}} macro-F1",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        },
+        {
+          "refId": "B",
+          "expr": "triage_live_macro_f1{target=\"area\", window=\"30d\", stat=\"low\"}",
+          "legendFormat": "{{source}} 95% low",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        },
+        {
+          "refId": "C",
+          "expr": "triage_live_macro_f1{target=\"area\", window=\"30d\", stat=\"high\"}",
+          "legendFormat": "{{source}} 95% high",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        },
+        {
+          "refId": "D",
+          "expr": "triage_offline_macro_f1{target=\"area\"}",
+          "legendFormat": "offline (test period)",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "Type macro-F1, last 30 days",
+      "description": "Agreement with the maintainers' labels at the 3-day cutoff, not truth. replay = recent labelled issues run through the model now; live = issues the service triaged itself. A line is absent when the window has fewer than 30 scored issues.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 0,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "triage_live_macro_f1{target=\"type\", window=\"30d\", stat=\"value\"}",
+          "legendFormat": "{{source}} macro-F1",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        },
+        {
+          "refId": "B",
+          "expr": "triage_live_macro_f1{target=\"type\", window=\"30d\", stat=\"low\"}",
+          "legendFormat": "{{source}} 95% low",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        },
+        {
+          "refId": "C",
+          "expr": "triage_live_macro_f1{target=\"type\", window=\"30d\", stat=\"high\"}",
+          "legendFormat": "{{source}} 95% high",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        },
+        {
+          "refId": "D",
+          "expr": "triage_offline_macro_f1{target=\"type\"}",
+          "legendFormat": "offline (test period)",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "type": "timeseries",
+      "title": "Area macro-F1, last 7 days",
+      "description": "Agreement with the maintainers' labels at the 3-day cutoff, not truth. replay = recent labelled issues run through the model now; live = issues the service triaged itself. A line is absent when the window has fewer than 30 scored issues.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 8,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "triage_live_macro_f1{target=\"area\", window=\"7d\", stat=\"value\"}",
+          "legendFormat": "{{source}} macro-F1",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        },
+        {
+          "refId": "B",
+          "expr": "triage_live_macro_f1{target=\"area\", window=\"7d\", stat=\"low\"}",
+          "legendFormat": "{{source}} 95% low",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        },
+        {
+          "refId": "C",
+          "expr": "triage_live_macro_f1{target=\"area\", window=\"7d\", stat=\"high\"}",
+          "legendFormat": "{{source}} 95% high",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        },
+        {
+          "refId": "D",
+          "expr": "triage_offline_macro_f1{target=\"area\"}",
+          "legendFormat": "offline (test period)",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "type": "timeseries",
+      "title": "Type macro-F1, last 7 days",
+      "description": "Agreement with the maintainers' labels at the 3-day cutoff, not truth. replay = recent labelled issues run through the model now; live = issues the service triaged itself. A line is absent when the window has fewer than 30 scored issues.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 8,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "triage_live_macro_f1{target=\"type\", window=\"7d\", stat=\"value\"}",
+          "legendFormat": "{{source}} macro-F1",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        },
+        {
+          "refId": "B",
+          "expr": "triage_live_macro_f1{target=\"type\", window=\"7d\", stat=\"low\"}",
+          "legendFormat": "{{source}} 95% low",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        },
+        {
+          "refId": "C",
+          "expr": "triage_live_macro_f1{target=\"type\", window=\"7d\", stat=\"high\"}",
+          "legendFormat": "{{source}} 95% high",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        },
+        {
+          "refId": "D",
+          "expr": "triage_offline_macro_f1{target=\"type\"}",
+          "legendFormat": "offline (test period)",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "Issues scored and label coverage (30 days)",
+      "description": "Coverage = share of scored issues that have a label of that kind at the cutoff.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 16,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "triage_live_scored_issues{window=\"30d\"}",
+          "legendFormat": "{{target}} {{source}} n",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        },
+        {
+          "refId": "B",
+          "expr": "triage_live_coverage{window=\"30d\"} * 100",
+          "legendFormat": "{{target}} {{source}} % labelled",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "Area precision@1 (30 days)",
+      "description": "",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 16,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "triage_live_area_precision_at_1{window=\"30d\"}",
+          "legendFormat": "{{source}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        }
+      ]
+    },
+    {
+      "id": 7,
+      "type": "bargauge",
+      "title": "Per-class F1, 30 days (classes with at least 10 true positives)",
+      "description": "",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 24,
+        "w": 24,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "triage_live_class_f1{window=\"30d\"}",
+          "legendFormat": "{{target}} {{label}} {{source}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        }
+      ]
+    }
+  ]
+}

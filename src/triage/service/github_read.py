@@ -35,6 +35,7 @@ class Issue:
     created_at: str
     updated_at: str
     state: str
+    author_type: str = ""  # "User", "Bot"; empty when unknown
 
 
 class GitHubReader:
@@ -96,6 +97,51 @@ class GitHubReader:
         issues = [to_issue(repo, d) for d in resp.json() if "pull_request" not in d]
         return issues, resp.headers.get("etag"), True
 
+    def issue_events(self, repo: str, number: int, max_pages: int = 10) -> list[dict[str, Any]]:
+        """All events of an issue (label changes among them), oldest first; read-only."""
+        events: list[dict[str, Any]] = []
+        for page in range(1, max_pages + 1):
+            resp = self._get(
+                f"/repos/{repo}/issues/{number}/events", {"per_page": 100, "page": page}, None
+            )
+            resp.raise_for_status()
+            batch = resp.json()
+            events += batch
+            if len(batch) < 100:
+                break
+        return events
+
+    def issues_created_between(
+        self, repo: str, start: str, end: str, max_pages: int = 200
+    ) -> list[Issue]:
+        """Issues (no pull requests) created in [start, end), newest first. The list endpoint
+        returns pull requests too, so a busy repository takes many pages."""
+        out: list[Issue] = []
+        for page in range(1, max_pages + 1):
+            resp = self._get(
+                f"/repos/{repo}/issues",
+                {
+                    "state": "all",
+                    "sort": "created",
+                    "direction": "desc",
+                    "per_page": 100,
+                    "page": page,
+                },
+                None,
+            )
+            resp.raise_for_status()
+            batch = resp.json()
+            if not batch:
+                break
+            for d in batch:
+                created = str(d["created_at"])
+                if created >= end or "pull_request" in d:
+                    continue
+                if created < start:
+                    return out
+                out.append(to_issue(repo, d))
+        return out
+
     def get_issue(self, repo: str, number: int) -> Issue | None:
         """The issue, or None for a pull request, a deleted issue or one that is not found."""
         resp = self._get(f"/repos/{repo}/issues/{number}", None, None)
@@ -115,4 +161,5 @@ def to_issue(repo: str, d: dict[str, Any]) -> Issue:
         created_at=str(d["created_at"]),
         updated_at=str(d["updated_at"]),
         state=str(d.get("state") or ""),
+        author_type=str((d.get("user") or {}).get("type") or ""),
     )
