@@ -10,7 +10,7 @@ fixed by the reference and the window is only counted into them.
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable
 
 import numpy as np
 import numpy.typing as npt
@@ -18,11 +18,15 @@ import pandas as pd
 from scipy import stats
 
 PSI_FLAG = 0.2
-SHARE_FLAG = 0.15  # one of the six features; 0.3 failed V2(b), see decisions.md 8.3
+SHARE_FLAG = 0.1  # one flagged feature of ten (of six in 8.3a, share 0.15); see decisions.md 8.3
 N_BINS = 10
 EPS = 1e-4
 MIN_WINDOW = 100  # no verdict on fewer issues (rule V1)
-FEATURES = ("title_chars", "body_chars", "code_blocks", "lines", "links", "template")
+STRUCTURAL = ("title_chars", "body_chars", "code_blocks", "lines", "links", "template")
+NUMERIC = (*STRUCTURAL, "type_conf", "area_conf")
+CATEGORICAL = ("pred_type", "top_area")
+FEATURES = (*NUMERIC, *CATEGORICAL)
+CAT_MIN_SHARE = 0.03
 TEMPLATE_HEADINGS = ("### Tested versions", "### System information", "### Issue description")
 _LINK = re.compile(r"https?://\S+")
 
@@ -69,18 +73,53 @@ def ks(ref: npt.ArrayLike, cur: npt.ArrayLike) -> float:
     return float(stats.ks_2samp(np.asarray(ref), np.asarray(cur)).statistic)
 
 
-def compare(ref: pd.DataFrame, cur: pd.DataFrame) -> dict[str, object]:
-    """Per-feature PSI and KS, the flagged features and the dataset verdict for one window."""
-    per: dict[str, dict[str, float]] = {}
-    for f in FEATURES:
-        per[f] = {"psi": psi(ref[f], cur[f]), "ks": ks(ref[f], cur[f])}
-    flagged = [f for f, v in per.items() if v["psi"] >= PSI_FLAG]
-    share = len(flagged) / len(FEATURES)
+def build_profile(ref: pd.DataFrame, features: tuple[str, ...] = FEATURES) -> dict[str, object]:
+    """What the monitor needs from the reference, aggregates only: bin edges and shares of each
+    numeric feature, the categories (at least CAT_MIN_SHARE, the rest pooled) and shares of each
+    categorical one."""
+    num: dict[str, dict[str, list[float]]] = {}
+    cat: dict[str, dict[str, object]] = {}
+    for f in features:
+        if f in CATEGORICAL:
+            share = ref[f].value_counts(normalize=True)
+            keep = [str(c) for c, v in share.items() if v >= CAT_MIN_SHARE]
+            other = 1.0 - float(share[share.index.isin(keep)].sum())
+            cat[f] = {"categories": keep, "shares": [float(share[c]) for c in keep] + [other]}
+        else:
+            e = bin_edges(ref[f])
+            num[f] = {"edges": [float(v) for v in e], "shares": _shares(ref[f], e).tolist()}
+    return {"n": len(ref), "numeric": num, "categorical": cat}
+
+
+def _cat_shares(x: pd.Series, categories: list[str]) -> npt.NDArray[np.float64]:
+    code = x.astype(str).map({c: i for i, c in enumerate(categories)}).fillna(len(categories))
+    counts = np.bincount(code.to_numpy(dtype=int), minlength=len(categories) + 1).astype(float)
+    return np.asarray(np.clip(counts / counts.sum(), EPS, None), dtype=np.float64)
+
+
+def compare_profile(profile: dict[str, object], cur: pd.DataFrame) -> dict[str, object]:
+    """Per-feature PSI of a window against the profile, the flagged features, the verdict."""
+    per: dict[str, float] = {}
+    num: dict[str, dict[str, list[float]]] = profile["numeric"]  # type: ignore[assignment]
+    cat: dict[str, dict[str, list[float]]] = profile["categorical"]  # type: ignore[assignment]
+    for f, d in num.items():
+        r = np.clip(np.asarray(d["shares"]), EPS, None)
+        c = _shares(cur[f], np.asarray(d["edges"]))
+        per[f] = float(np.sum((c - r) * np.log(c / r)))
+    for f, d in cat.items():
+        r = np.clip(np.asarray(d["shares"]), EPS, None)
+        c = _cat_shares(cur[f], list(d["categories"]))  # type: ignore[arg-type]
+        per[f] = float(np.sum((c - r) * np.log(c / r)))
+    flagged = [f for f, v in per.items() if v >= PSI_FLAG]
+    share = len(flagged) / len(per)
     return {
-        "n": len(cur), "per_feature": per, "flagged": flagged, "share": share,
+        "n": len(cur), "psi": per, "flagged": flagged, "share": share,
         "dataset_drift": len(cur) >= MIN_WINDOW and share >= SHARE_FLAG,
     }  # fmt: skip
 
 
-def table_psi(per: Mapping[str, Mapping[str, float]]) -> dict[str, float]:
-    return {f: v["psi"] for f, v in per.items()}
+def compare(
+    ref: pd.DataFrame, cur: pd.DataFrame, features: tuple[str, ...] = FEATURES
+) -> dict[str, object]:
+    """`compare_profile` with the profile built from `ref` (offline tests and history)."""
+    return compare_profile(build_profile(ref, features), cur)

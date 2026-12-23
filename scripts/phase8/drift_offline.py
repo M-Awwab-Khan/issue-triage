@@ -34,16 +34,16 @@ def v2(ref: pd.DataFrame, old: pd.DataFrame) -> dict[str, object]:
     for _ in range(N_REP):
         idx = rng.permutation(len(ref))
         win, rest = ref.iloc[idx[:N_WIN]], ref.iloc[idx[N_WIN:]]
-        null.append(bool(drift.compare(rest, win)["dataset_drift"]))
+        null.append(bool(drift.compare(rest, win, drift.STRUCTURAL)["dataset_drift"]))
         h = ref.iloc[rng.choice(len(ref), N_WIN, replace=False)].copy()
         h["body_chars"] = h["body_chars"] / 2
-        halved.append(bool(drift.compare(ref, h)["dataset_drift"]))
+        halved.append(bool(drift.compare(ref, h, drift.STRUCTURAL)["dataset_drift"]))
         k = int(0.4 * N_WIN)
         m = pd.concat(
             [ref.iloc[rng.choice(len(ref), N_WIN - k, replace=False)],
              old.iloc[rng.choice(len(old), k, replace=False)]]
         )  # fmt: skip
-        mixed.append(bool(drift.compare(ref, m)["dataset_drift"]))
+        mixed.append(bool(drift.compare(ref, m, drift.STRUCTURAL)["dataset_drift"]))
     return {
         "null_false_alarm_rate": rate(null), "null_pass_le_0.05": rate(null) <= 0.05,
         "body_halved_detect_rate": rate(halved), "body_halved_pass_ge_0.90": rate(halved) >= 0.9,
@@ -60,11 +60,11 @@ def monthly(ref: pd.DataFrame, d: pd.DataFrame, feats: pd.DataFrame, months: lis
         cur = feats[ym == m]
         if len(cur) == 0:
             continue
-        r = drift.compare(ref, cur)
+        r = drift.compare(ref, cur, drift.STRUCTURAL)
         out.append({
             "month": m, "n": r["n"], "dataset_drift": r["dataset_drift"],
             "flagged": r["flagged"], "share": r["share"],
-            "psi": {f: round(v, 3) for f, v in drift.table_psi(r["per_feature"]).items()},  # type: ignore[arg-type]
+            "psi": {f: round(v, 3) for f, v in r["psi"].items()},  # type: ignore[attr-defined]
         })  # fmt: skip
     return out
 
@@ -84,7 +84,7 @@ def main() -> int:
     months = [m for m in months if m <= "2026-11"]
     res = {
         "dataset_md5_of_file": hashlib.md5(a.data.read_bytes()).hexdigest(),  # noqa: S324
-        "features": list(drift.FEATURES), "n_reference_2024": len(ref),
+        "features": list(drift.STRUCTURAL), "n_reference_2024": len(ref),
         "psi_flag": drift.PSI_FLAG, "share_flag": drift.SHARE_FLAG,
         "v2": v2(ref, old),
         "v3_monthly_vs_2024": monthly(ref, d, f, months),

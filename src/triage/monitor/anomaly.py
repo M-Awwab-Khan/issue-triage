@@ -27,6 +27,9 @@ def _mean_sd(x: Arr, window: int) -> tuple[Arr, Arr]:
     return r.mean().to_numpy(), r.std().to_numpy()
 
 
+mean_sd = _mean_sd
+
+
 def m0(x: Arr, k: float) -> npt.NDArray[np.bool_]:
     mu, sd = _mean_sd(x, 28)
     out = x > mu + k * np.maximum(sd, 1.0)

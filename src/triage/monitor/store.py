@@ -8,10 +8,11 @@ request, deleted) so that it is not fetched again on every pass.
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from typing import Any
 
 import psycopg
+import psycopg.types.json
 
 from triage.monitor.scoring import ScoredIssue
 
@@ -33,6 +34,25 @@ CREATE TABLE IF NOT EXISTS live_scores (
     UNIQUE (repo, issue_number, source, model_version)
 );
 CREATE INDEX IF NOT EXISTS live_scores_created ON live_scores (source, issue_created_at);
+"""
+
+SCHEMA += """
+CREATE TABLE IF NOT EXISTS drift_features (
+    repo         text NOT NULL,
+    issue_number integer NOT NULL,
+    created_at   timestamptz NOT NULL,
+    features     jsonb NOT NULL,
+    PRIMARY KEY (repo, issue_number)
+);
+CREATE INDEX IF NOT EXISTS drift_features_created ON drift_features (repo, created_at);
+CREATE TABLE IF NOT EXISTS drift_daily (
+    repo    text NOT NULL,
+    day     date NOT NULL,
+    drifted boolean NOT NULL,
+    share   real NOT NULL,
+    n       integer NOT NULL,
+    PRIMARY KEY (repo, day)
+);
 """
 
 RETENTION_DAYS = 180
@@ -79,3 +99,48 @@ def purge_older_than(conn: Conn, days: int = RETENTION_DAYS) -> int:
     )
     conn.commit()
     return cur.rowcount
+
+
+def save_features(
+    conn: Conn, repo: str, number: int, created_at: datetime, features: dict[str, Any]
+) -> None:
+    """Counts and labels only (decisions.md, amendment 8.3b): never text."""
+    conn.execute(
+        "INSERT INTO drift_features (repo, issue_number, created_at, features) "
+        "VALUES (%s, %s, %s, %s) ON CONFLICT DO NOTHING",
+        (repo, number, created_at, psycopg.types.json.Jsonb(features)),
+    )
+    conn.commit()
+
+
+def feature_rows(conn: Conn, repo: str, since: datetime) -> list[dict[str, Any]]:
+    rows = conn.execute(
+        "SELECT features FROM drift_features WHERE repo = %s AND created_at >= %s", (repo, since)
+    ).fetchall()
+    return [r[0] for r in rows]
+
+
+def save_day(conn: Conn, repo: str, day: date, drifted: bool, share: float, n: int) -> None:
+    conn.execute(
+        "INSERT INTO drift_daily (repo, day, drifted, share, n) VALUES (%s, %s, %s, %s, %s) "
+        "ON CONFLICT (repo, day) DO UPDATE SET drifted = EXCLUDED.drifted, "
+        "share = EXCLUDED.share, n = EXCLUDED.n",
+        (repo, day, drifted, share, n),
+    )
+    conn.commit()
+
+
+def consecutive_drift_days(conn: Conn, repo: str, today: date) -> int:
+    """Days in a row, ending today, with a dataset-drift verdict (a missing day breaks it)."""
+    rows = conn.execute(
+        "SELECT day, drifted FROM drift_daily WHERE repo = %s AND day <= %s ORDER BY day DESC "
+        "LIMIT 30",
+        (repo, today),
+    ).fetchall()
+    n, expect = 0, today
+    for day, drifted in rows:
+        if day != expect or not drifted:
+            break
+        n += 1
+        expect = day - timedelta(days=1)
+    return n
