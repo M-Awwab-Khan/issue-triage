@@ -60,7 +60,7 @@ There are two pools of data. **Validation** is where choices get made, and its n
 Before a run that decides something, its pass rule is written into `decisions.md` and committed. Then the result is reported against that rule, whatever it is. This blocks the two usual ways evaluations go wrong: reporting the lucky seed, and moving the bar once you've seen the number.
 
 <div class="grid-3">
-  <Stat label="Pre-registered rules (Phases 1–7)" value={String(RULES.length)} />
+  <Stat label="Pre-registered rules (Phases 1–8)" value={String(RULES.length)} />
   <Stat label="Passed or adopted" value={String(RULES.filter((r) => r.verdict === "met" || r.verdict === "adopted").length)} tone="good" />
   <Stat label="Failed, missed or dropped" value={String(RULES.filter((r) => !["met", "adopted", "pending"].includes(r.verdict)).length)} tone="bad" />
 </div>
@@ -92,6 +92,10 @@ Before a run that decides something, its pass rule is written into `decisions.md
 ### Phase 7
 
 {RULES.filter((r) => r.phase === "Phase 7").map((r) => <RuleCard id={r.id} title={r.title} verdict={r.verdict} rule={r.rule} outcome={r.outcome} date={r.date} />)}
+
+### Phase 8
+
+{RULES.filter((r) => r.phase === "Phase 8").map((r) => <RuleCard id={r.id} title={r.title} verdict={r.verdict} rule={r.rule} outcome={r.outcome} date={r.date} />)}
 
 <Callout kind="honest" title="The rule that was changed after the measurement">
 The CPU latency budget is the one case where the bar moved. The Phase 2 target was a p95 under 100 ms. The measured int8 model came in at 868 ms (4 threads), so the budget was relaxed to 1,000 ms for <em>asynchronous</em> triage (about 15 issues a day, queued). The decision log says it plainly: <em>"the new number was chosen after the measurement … so 'meets the budget' is by construction."</em> It shows the model is cheap enough for this volume. It is not evidence of interactive speed.

@@ -1,0 +1,302 @@
+---
+layout: ../layouts/Chapter.astro
+title: Phase 9 · Write-up and CV lines
+eyebrow: Phase 9 · Dec 24
+lede: The last phase turns the record into something a reader can use. The README was refreshed for Phases 6 to 8, and twelve CV lines were written from results.md, each with its source and the caveat to say out loud. Several template lines in the plan turned out to be false, and they were removed.
+status: "Done 2026-12-24 (README and CV lines; the vault note and posts are not in this repository)"
+files: ["README.md", "docs/cv-lines.md"]
+tldr:
+  - "<strong>What Phase 9 asked for:</strong> a README, a project note for the personal site, posts, and CV lines filled only from <code>results.md</code>."
+  - "<strong>What this repository holds:</strong> the README refreshed for Phases 6 to 8 (9.1) and <code>docs/cv-lines.md</code> with twelve CV lines (9.4)."
+  - "<strong>Not in this repository:</strong> the vault note (<code>projects/issue-triage.md</code> for mawwabkhan.com) and the posts. This site makes no claim about them."
+  - "<strong>Six template lines from the plan were false or unsupported</strong> (a live-issue count, a hand-annotated NER result, a reranker gain, Langfuse and live accuracy, STL/Isolation Forest in production, shadow-then-canary rollout). They are listed below with what replaced them."
+---
+import Callout from "../components/Callout.astro";
+import Verdict from "../components/Verdict.astro";
+import Source from "../components/Source.astro";
+
+export const lines = [
+  {
+    n: 1,
+    text: "Built an end-to-end ML system that triages GitHub issues for godotengine/godot in shadow mode (read-only on the target, writes only to a sandbox repository): data pipeline, models, a retrieval-based answer service, deployment on an arm64 server through GitHub Actions, observability and monitoring.",
+    source: "README, Phases 0 to 8.",
+    caveat: "It has triaged a sandbox repository and a replay of Godot issues; there is no prospective quality number on Godot yet (first live scores from 2026-12-26).",
+    href: "/architecture/",
+  },
+  {
+    n: 2,
+    text: "Fine-tuned ModernBERT-base as a multi-head classifier (area, type, flags) and raised area macro-F1 from 0.635 (balanced logistic regression) to 0.670 on a time-based test split of 9,034 issues (paired difference +0.035, 95% interval [+0.025, +0.045]).",
+    source: "Phase 2 final entry.",
+    caveat: "The type head (macro-F1 0.371) did not clearly beat its baseline (0.360); three seeds, mean 0.667, sd 0.005.",
+    href: "/phase-2-deep-learning/",
+  },
+  {
+    n: 3,
+    text: "Compared full fine-tuning with LoRA (rank 16, 3.4M of 149M parameters, 2.3%): LoRA scored 0.016 lower on area macro-F1 (0.653 against 0.670, interval [-0.025, -0.007]), so the full model was kept.",
+    source: "Phase 2 final entry.",
+    caveat: "One LoRA seed; this is a negative result and should be presented as one.",
+    href: "/phase-2-deep-learning/",
+  },
+  {
+    n: 4,
+    text: "Fine-tuned a MiniLM first stage for duplicate-issue retrieval (MRR 0.416 to 0.496 on 700 held-out queries) and evaluated two zero-shot cross-encoder rerankers (ms-marco-MiniLM, bge-reranker-base), none of which improved MRR (paired differences from -0.165 to -0.004), so they were rejected.",
+    source: "Phase 3 entries (duplicates, rerank test).",
+    caveat: "One repository, held-out 2025 queries; only marked duplicates are known, so recalls are lower bounds.",
+    href: "/phase-3-duplicates/",
+  },
+  {
+    n: 5,
+    text: "Built a retrieval-augmented answer pipeline over the Godot docs with an abstain gate and a programmatic citation check: it answered 75.5% of answerable held-out questions and declined 98.6% (71 of 72) of questions the docs cannot answer.",
+    source: "Phase 4 entries.",
+    caveat: "Answer quality is model-judged, no human rated it; on real bug reports it answers 23% and retrieval is the bottleneck.",
+    href: "/phase-4-rag/",
+  },
+  {
+    n: 6,
+    text: "Built a LangGraph agent and an MCP server (five read-only tools); evaluated the agent against the plain pipeline and rejected it (answer rate 0.687 against 0.755, about 9 times slower). Tested prompt-injection defences at four layers.",
+    source: "Phase 4 entries.",
+    caveat: "Injection test samples are 10 to 40 cases, so zero observed hits still leaves an upper bound of about 7% to 26%; a rule-based guard let 11 of 40 attacks through a model that obeys every instruction.",
+    href: "/phase-4-agent-service-mcp/",
+  },
+  {
+    n: 7,
+    text: "Built an evaluation system (golden sets, written metric tolerances, prompt versioning) wired into CI so that a pull request that regresses a gated metric cannot merge.",
+    source: "Phase 5 entries.",
+    caveat: "Model-judged metrics are advisory because the judge was not shown to agree with people.",
+    href: "/phase-5-evaluation/",
+  },
+  {
+    n: 8,
+    text: "Deployed the service (queue, worker, poller, signed webhook) on an Oracle arm64 server with a CI-built image and an automatic deploy on push to main; on a sandbox repository a new issue was triaged in a median of 5 seconds (p95 6 s, 12 synthetic issues).",
+    source: "Phase 6.8 entry.",
+    caveat: "Synthetic issues from one author; no Godot latency number; the automatic restore after a failed deploy was shown on local Docker only.",
+    href: "/phase-6-serving/",
+  },
+  {
+    n: 9,
+    text: "Instrumented the service with OpenTelemetry, Prometheus, Loki, Tempo and Grafana (four dashboards, one trace from webhook to GitHub write, no issue text in telemetry in the canary runs) and verified alert delivery: stopping the worker reached the chat channel after 80 seconds.",
+    source: "Phase 7 roll-up.",
+    caveat: "The tracing-overhead rule was not met in its official run (+9.2%; later runs -4.8% and +4.9%).",
+    href: "/phase-7-observability/",
+  },
+  {
+    n: 10,
+    text: "Added live quality monitoring that scores the served model against the maintainers' delayed labels (it reproduces the offline score exactly on 9,034 issues) with a same-size offline reference range, plus drift checks and a burst alert; a plain 28-day mean + 2 sd rule caught 7 of 7 real events in 2025 to 2026 at 1.28 false alarms a month, and no learned detector beat it.",
+    source: "Phase 8.2, 8.3b, 8.4a entries.",
+    caveat: "Seven real events; the live scores, drift verdict and alerts have not been seen firing live yet; the drift test misses a surge in one rare area.",
+    href: "/phase-8-monitoring/",
+  },
+  {
+    n: 11,
+    text: "Ran one champion/challenger retraining cycle with the decision rule fixed beforehand: the challenger was not promoted (area macro-F1 +0.014 [-0.011, +0.035] on 797 later issues, below the rule's bar).",
+    source: "Phase 8.6 entry.",
+    caveat: "One seed each; the sample could not resolve gains below about 0.05; there was no shadow run, canary or scheduler.",
+    href: "/phase-8-monitoring/",
+  },
+  {
+    n: 12,
+    text: "Had the project owner blind-label 100 issues to measure label noise: the model and the maintainers each disagreed with the owner by similar amounts (area micro-F1 0.752 and 0.775).",
+    source: "Phase 8.5 entry.",
+    caveat: "One rater, 100 issues, intervals about 10 points wide.",
+    href: "/phase-8-monitoring/",
+  },
+];
+
+<style>{`
+  .cv { background: var(--surface); border: 1px solid var(--rule); border-left: 3px solid var(--accent); border-radius: 0 var(--radius) var(--radius) 0; padding: 0.8rem 1rem 0.75rem; margin: 0 0 0.9rem; box-shadow: var(--shadow); }
+  .cv-n { font-family: var(--font-mono); font-size: 0.72rem; color: var(--accent); letter-spacing: 0.08em; }
+  .cv-text { font-family: var(--font-display); font-size: 1.04rem; line-height: 1.45; margin: 0.2rem 0 0.5rem; }
+  .cv dl { margin: 0; font-size: 0.86rem; display: grid; grid-template-columns: 5.5rem 1fr; gap: 0.2rem 0.6rem; }
+  .cv dt { font-family: var(--font-mono); font-size: 0.66rem; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); padding-top: 0.15rem; }
+  .cv dd { margin: 0; color: var(--ink-2); }
+  @media (max-width: 560px) { .cv dl { grid-template-columns: 1fr; } }
+`}</style>
+
+## What Phase 9 asked for, and what exists
+
+`docs/PLAN.md` §7 lists four things for the write-up:
+
+<div class="table-wrap">
+<table>
+<thead><tr><th>Asked for</th><th>In this repository</th><th>Status</th></tr></thead>
+<tbody>
+<tr><td><code>README.md</code>: what it does, architecture diagram, how to run it, results table, screenshots</td><td>Refreshed for Phases 6 to 8 in step 9.1 (commit <code>05f90c0</code>): what is in here, results in short, architecture, quick start, the evaluation system, layout, data and privacy, limits</td><td><Verdict v="met" size="sm" /></td></tr>
+<tr><td>A project note in the vault (<code>projects/issue-triage.md</code>) so it appears on mawwabkhan.com</td><td>Not recorded here: the vault is a separate repository</td><td>No claim made</td></tr>
+<tr><td>Posts, one per finding worth telling</td><td>Not recorded here</td><td>No claim made</td></tr>
+<tr><td>CV lines, filled in only with numbers that exist</td><td><code>docs/cv-lines.md</code>, step 9.4 (commit <code>d9340ad</code>): twelve lines, each with its source entry and a caveat</td><td><Verdict v="met" size="sm" /></td></tr>
+</tbody>
+</table>
+</div>
+
+<Callout kind="caveat" title="What this site does not know">
+The vault note and the posts may exist elsewhere, but nothing in this repository records them, so this site says nothing about them. The same rule as everywhere else applies: no claim without a record.
+</Callout>
+
+## The twelve CV lines
+
+Copied from `docs/cv-lines.md`. Use a line only as written, or shorter; do not add a stronger claim. Each line has a caveat that you should be ready to state if asked. The number in the line is the claim; the caveat is the honest qualifier an interviewer will probe.
+
+{lines.map((l) => (
+  <div class="cv">
+    <div class="cv-n">LINE {l.n}</div>
+    <p class="cv-text">{l.text}</p>
+    <dl>
+      <dt>Source</dt><dd>{l.source} <a href={l.href}>→ the chapter</a></dd>
+      <dt>Caveat</dt><dd>{l.caveat}</dd>
+    </dl>
+  </div>
+))}
+
+<Callout kind="note" title="Where line 3's 2.3% comes from">
+3,406,884 trainable LoRA parameters against 149,041,956 for the full fine-tune (Phase 2 final entry) is 2.3%. That share is computed from the two recorded counts.
+</Callout>
+
+## What was removed from the plan's templates, and why
+
+PLAN.md §10 held template CV lines written before the work. Filling them in honestly showed that several would have been false.
+
+<div class="table-wrap">
+<table>
+<thead><tr><th>Template line</th><th>Why it can't be used</th><th>What replaced it</th></tr></thead>
+<tbody>
+<tr><td>"processing [N] live issues a day"</td><td>No live issue count exists to report. Godot receives about 13 issues a day; the system does not yet have a day-by-day live record.</td><td>Line 1, which says shadow mode and a sandbox repository</td></tr>
+<tr><td>"Trained an NER model on template-derived silver labels reaching [F1] entity F1 on a hand-annotated gold set"</td><td>The trained tagger (0.776 exact micro-F1) did not beat the rules (0.829), and the reference labels were made by a model and read through, not hand-annotated.</td><td>Not used. If NER comes up, say the rules won</td></tr>
+<tr><td>"Added a cross-encoder reranker … improving recall@5"</td><td>False: neither reranker improved MRR, and recall@5 did not improve reliably.</td><td>Line 4</td></tr>
+<tr><td>"Instrumented … Langfuse … tracking … live accuracy"</td><td>Langfuse was not used, and live accuracy has no prospective number yet.</td><td>Line 9</td></tr>
+<tr><td>"Detected issue-volume anomalies with STL residuals and Isolation Forest, catching k of n"</td><td>Both kinds were tested and neither is what runs: the baseline M0 ships.</td><td>Line 10</td></tr>
+<tr><td>"Automated retraining with champion/challenger evaluation and shadow-then-canary rollout through the MLflow registry"</td><td>No shadow run, no canary and no scheduler were built, and the cycle ended "not promoted".</td><td>Line 11</td></tr>
+</tbody>
+</table>
+</div>
+
+## Before you send a CV
+
+- Check each number against `docs/results.md` again; that file is the source, not this page.
+- Add the live numbers only after they exist (first live scores expected from 2026-12-26, first drift verdict about 2026-12-29), and only from a new `results.md` entry.
+
+## How to use this on a CV and in an interview
+
+Pick the lead line by the role. Keep the caveat ready as one sentence you can say without being asked.
+
+<div class="table-wrap">
+<table>
+<thead><tr><th>Role</th><th>Lead with</th><th>Then</th><th>The caveat to say out loud</th></tr></thead>
+<tbody>
+<tr><td>ML engineer (modelling)</td><td>Line 2 (ModernBERT +0.035 over a real baseline)</td><td>Lines 3, 4, 12</td><td>"The type head didn't clearly beat its baseline, and part of the remaining area error is label noise: I measured that with a blind rating."</td></tr>
+<tr><td>MLOps / ML platform</td><td>Line 7 (a regression can't merge) or line 8 (deployed, push to main deploys)</td><td>Lines 9, 10, 11</td><td>"The live monitoring is built and reproduces the offline score exactly, but the first prospective live scores arrive after 2026-12-26, so today it shows a replay."</td></tr>
+<tr><td>Applied NLP / LLM engineer</td><td>Line 5 (cited RAG with an abstain gate)</td><td>Lines 6, 4, 1</td><td>"Answer quality is model-judged, not human-rated, and on real bug reports retrieval is the bottleneck: it answers 23%."</td></tr>
+</tbody>
+</table>
+</div>
+
+### Never say
+
+Gathered from every phase's "may not claim" side in `results.md` and the decision log. If a sentence below comes out of your mouth, correct it.
+
+- That the **ensemble** (0.684) is the deployed model's score, that **LoRA matches** full fine-tuning, or that the classifier runs at **interactive speed** (Phase 2).
+- Any **judge faithfulness score** as a quality number; NER numbers without "**model-labelled gold**"; any **duplicate recall as product accuracy**; that **reranking improved** retrieval (Phase 3).
+- That RAG answers are **correct or useful as judged by a human**; that the **agent improves** answers; that **prompt injection is solved or rare** (Phase 4).
+- That tier 2 and 3 results are **verified by CI**; a **cost per live run** (Phase 5).
+- **Any latency for live Godot issues**; that the applied labels are **correct**; that the service is **production-hardened** or uses a **GitHub App** (Phase 6).
+- That **tracing overhead is under 5%** (Phase 7).
+- A **prospective live quality number**; a **live drift verdict or alert**; **Discord delivery** of the Phase 8 alerts; **confidence from seven events**; **automated retraining** with shadow or canary rollout (Phase 8).
+
+## The project in numbers
+
+One headline per phase, each from the entry named next to it. These are the numbers to have ready; the chapter behind each link explains how it was produced and what it doesn't show.
+
+<div class="table-wrap">
+<table>
+<thead><tr><th>Phase</th><th>Headline</th><th>Source entry in results.md</th></tr></thead>
+<tbody>
+<tr><td><a href="/phase-0-data/">0 · Data</a></td><td>64,806 godotengine/godot issues kept in the cleaned, DVC-versioned layer</td><td>Phase 0 · cleaned layer built</td></tr>
+<tr><td><a href="/phase-1-baselines/">1 · Baselines</a></td><td>Balanced TF-IDF logistic regression, area macro-F1 0.635 [0.621, 0.646] on the test period</td><td>Phase 1 · TEST SET, area task</td></tr>
+<tr><td><a href="/phase-2-deep-learning/">2 · Fine-tuning</a></td><td>ModernBERT multi-head 0.670 [0.657, 0.680], paired +0.035 [+0.025, +0.045]</td><td>Phase 2 · FINAL</td></tr>
+<tr><td><a href="/phase-3-duplicates/">3 · NLP extras</a></td><td>Duplicate MRR 0.416 → 0.496; widened rules 0.829; summaries 4.63 faithful (owner, n = 30)</td><td>Phase 3 CLOSED</td></tr>
+<tr><td><a href="/phase-4-rag/">4 · RAG</a></td><td>Answered 0.755 of answerable, declined 0.986 of should-abstain (held-out)</td><td>Phase 4 CLOSED</td></tr>
+<tr><td><a href="/phase-5-evaluation/">5 · Evaluation</a></td><td>A deliberately worsened PR (#98) blocked by the gate; 18 gated metrics</td><td>Phase 5 CLOSED</td></tr>
+<tr><td><a href="/phase-6-serving/">6 · Serving</a></td><td>New issue to labels and comment: median 5 s, p95 6 s (n = 12, test repository)</td><td>Phase 6.8</td></tr>
+<tr><td><a href="/phase-7-observability/">7 · Observability</a></td><td>13 of 13 complete traces; stopped worker alerted after 80 s; overhead rule not met (+9.2%)</td><td>Phase 7.6 and Phase 7 roll-up</td></tr>
+<tr><td><a href="/phase-8-monitoring/">8 · Monitoring</a></td><td>Live scoring exact (difference 0.0); replay 0.6715; M0 caught 7 of 7 events; challenger not promoted</td><td>Phase 8 roll-up (8.7)</td></tr>
+</tbody>
+</table>
+</div>
+
+<Source entry='Phase 8 roll-up (8.7): all three "done when" items met, two of them with stated caveats; nothing Phase 8 has fired live yet' />
+
+## Interview questions about the write-up
+
+<details class="qa">
+<summary>Why did you remove the reranker line from your CV?</summary>
+<div>
+
+Because it was false. The plan's template promised "a cross-encoder reranker improving recall@5". Both zero-shot rerankers I tested lowered MRR (paired differences from −0.165 to −0.004), and recall@5 didn't improve reliably. The true line is the fine-tuned first stage (MRR 0.416 to 0.496) plus "rerankers evaluated and rejected". That's a better interview story anyway: I can explain why rerankers trained on web search don't transfer to issue-to-issue matching.
+
+</div>
+</details>
+
+<details class="qa">
+<summary>What's your biggest negative result?</summary>
+<div>
+
+Pick one per audience. For modelling: the NER tagger trained on my rules' labels couldn't beat the rules (0.776 against 0.829), which taught me that a student can't learn past its teacher's label definition. For LLM systems: the LLM judge didn't agree with human faithfulness ratings (Spearman 0.24), so its scores stay advisory. For MLOps: the retraining cycle didn't promote the challenger because its gain's interval included zero. In each case the rule was written first and I didn't change it after seeing the result.
+
+</div>
+</details>
+
+<details class="qa">
+<summary>Why is there no "live issues a day" number on your CV?</summary>
+<div>
+
+Because no live record exists to report it from yet. Godot gets about 13 new issues a day and the poller watches it, but the first prospective live scores are expected from 2026-12-26. Until then the monitoring shows a replay of 939 recent issues, and a CV line saying "processing N live issues a day" would be a projection, not a measurement.
+
+</div>
+</details>
+
+<details class="qa">
+<summary>Your CV says "shadow mode". Why not label the real repository?</summary>
+<div>
+
+Because it isn't mine. The project rule is never to write to a repository I don't own, and it's enforced in code: an allowlist plus an owner check before any request, tested with writes aimed at godotengine/godot that make zero requests. The full write path (labels and one comment) is shown on my own test repository. Shadow mode is also what makes live evaluation possible: maintainers keep labelling as usual, and those labels become the ground truth.
+
+</div>
+</details>
+
+<details class="qa">
+<summary>How do you know every number on your CV is right?</summary>
+<div>
+
+Each line names the `results.md` entry it comes from, and each entry names the split, the sample size, the dataset hash, the commit and, for trained models, the MLflow run. This site's own build runs a check that every number on its pages appears in the record. Before sending a CV I check each number against `results.md` again, because that file is the source, not the CV.
+
+</div>
+</details>
+
+<details class="qa">
+<summary>What would you build next?</summary>
+<div>
+
+First, read the first live numbers when they arrive and record how the label reconstruction compares with the dataset build. Then a second retraining cycle with a larger window and more than one seed per model, rules written first, so a gain the size of the first one (+0.014) can actually be resolved. Then fix the drift check's blind spot for a surge in one rare area with a new per-area rule. The full list is on the open-items page.
+
+<a class="qa-link" href="/roadmap/">→ Open items and next steps</a>
+
+</div>
+</details>
+
+<details class="qa">
+<summary>If you had to describe the project in one sentence?</summary>
+<div>
+
+"An ML system that triages GitHub issues for the Godot engine, built from data to monitored deployment, where every pass rule was written before the run and every failure stayed in the record next to its baseline."
+
+</div>
+</details>
+
+<style>{`
+  details.qa { background: var(--surface); border: 1px solid var(--rule); border-radius: var(--radius); margin: 0 0 0.6rem; padding: 0; }
+  details.qa > summary { cursor: pointer; padding: 0.7rem 1rem; font-weight: 500; list-style: none; display: flex; gap: 0.6rem; align-items: baseline; }
+  details.qa > summary::-webkit-details-marker { display: none; }
+  details.qa > summary::before { content: "Q"; font-family: var(--font-mono); font-size: 0.72rem; color: var(--accent); border: 1px solid var(--accent); border-radius: 4px; padding: 0 0.3rem; flex-shrink: 0; }
+  details.qa[open] > summary { border-bottom: 1px dashed var(--rule); }
+  details.qa > div { padding: 0.75rem 1rem 0.4rem; font-size: 0.95rem; }
+  .qa-link { font-size: 0.8rem; font-family: var(--font-mono); }
+`}</style>

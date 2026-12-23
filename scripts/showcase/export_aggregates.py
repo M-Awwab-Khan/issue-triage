@@ -66,6 +66,15 @@ SOURCES: dict[str, str] = {
     "obs_o3_o5_overhead": "eval/reports/o3_o5_overhead.json",
     "obs_o4_server_run": "eval/reports/o4_server_run.json",
     "obs_o9_logs_run": "eval/reports/o9_logs_run.json",
+    # Phase 8 (committed monitoring, drift, anomaly and retraining reports)
+    "mon_l1_full": "eval/reports/l1_full.json",
+    "mon_drift_offline": "eval/reports/drift_offline.json",
+    "mon_drift_full": "eval/reports/drift_full.json",
+    "mon_anomaly_held": "eval/reports/anomaly_held.json",
+    "mon_anomaly_params": "eval/reports/anomaly_params.json",
+    "mon_burst_replay": "eval/reports/burst_replay.json",
+    "mon_cycle1": "eval/reports/cycle1.json",
+    "eval_tier2_latest": "eval/reports/tier2_latest.json",
 }
 
 # Keys that would mean per-issue or personal content slipped into an aggregate.

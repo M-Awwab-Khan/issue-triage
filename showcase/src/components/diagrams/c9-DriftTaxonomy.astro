@@ -1,0 +1,34 @@
+---
+// Four things that get called "drift", what each needs to be seen, and this project's evidence.
+const CELLS = [
+  { k: "Input drift", f: "P(x) changes", needs: "Only the inputs. Can be watched from day one.", here: "Body length drifted from 2026-09 (PSI 0.266, then 0.221, 0.333); quality did not move.", tone: "s1" },
+  { k: "Prediction drift", f: "P(ŷ) changes", needs: "Only the model's outputs. Also immediate.", here: "Top type probability shifted in 2026-10 (PSI 0.209): the first sign on the output side.", tone: "s3" },
+  { k: "Concept drift", f: "P(y | x) changes", needs: "True labels. The same issue text now deserves a different label.", here: "Not measured directly; it would only show up as a quality drop once labels arrive.", tone: "s2" },
+  { k: "Measured quality drop", f: "live F1 < offline range", needs: "Delayed labels, enough matured issues, and an interval.", here: "Replay window 0.6715 sits inside the offline 30-day range 0.614 to 0.755; no prospective number yet.", tone: "s5" },
+];
+---
+<figure class="dt" aria-label="Four kinds of drift">
+  {CELLS.map((c, i) => (
+    <div class="cell" style={`--c: var(--${c.tone})`}>
+      <div class="hd"><span class="n mono">{i + 1}</span><span class="k">{c.k}</span></div>
+      <div class="f mono">{c.f}</div>
+      <div class="lbl">Needs</div>
+      <div class="t">{c.needs}</div>
+      <div class="lbl">Here</div>
+      <div class="t">{c.here}</div>
+    </div>
+  ))}
+  <figcaption>Left to right the signal gets more useful and arrives later: inputs are visible at once, a quality drop only after the labels have settled. Drift in the first two is a reason to look, not proof that the model got worse.</figcaption>
+</figure>
+
+<style>
+  .dt { display: grid; grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr)); gap: 0.8rem; margin: 0 0 1.6rem; max-width: var(--measure); }
+  .cell { background: var(--surface); border: 1px solid var(--rule); border-top: 3px solid var(--c); border-radius: 0 0 var(--radius) var(--radius); padding: 0.7rem 0.85rem 0.8rem; box-shadow: var(--shadow); }
+  .hd { display: flex; gap: 0.45rem; align-items: baseline; }
+  .n { font-size: 0.7rem; color: var(--muted); }
+  .k { font-family: var(--font-display); font-weight: 600; font-size: 1.02rem; }
+  .f { font-size: 0.78rem; color: var(--ink-2); margin: 0.15rem 0 0.4rem; }
+  .lbl { font-family: var(--font-mono); font-size: 0.62rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); margin-top: 0.35rem; }
+  .t { font-size: 0.84rem; color: var(--ink-2); line-height: 1.45; }
+  figcaption { grid-column: 1 / -1; font-size: 0.78rem; color: var(--muted); }
+</style>

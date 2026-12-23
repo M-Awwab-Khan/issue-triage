@@ -1,0 +1,409 @@
+---
+layout: ../layouts/Chapter.astro
+title: "Phase 8 · Monitoring, drift, anomalies and retraining"
+eyebrow: "Phase 8 · Dec 23–24"
+lede: "Closing the loop: knowing when the served model gets worse even though its labels arrive days later, noticing when incoming issues change or spike, letting a human correct it, and retraining it under a rule written before the result. All three 'done when' items are met, two with caveats, and nothing new has fired live yet."
+status: "Done 2026-12-24 (live scores and live alerts not seen yet, stated below)"
+files:
+  - src/triage/monitor/
+  - src/triage/feedback/
+  - deploy/observability/rules.yml
+  - scripts/phase8/
+  - eval/anomaly_events.yaml
+tldr:
+  - "<strong>Delayed labels become free ground truth:</strong> maintainers label issues within days (91.5% of areas within 3 days), so every prediction is scored against the labels as they stood 3 days after creation. The live scoring code reproduces the offline score <strong>exactly</strong> on 9,034 issues (L1, difference 0.0)."
+  - "<strong>The live panel shows real numbers, but from a replay:</strong> 939 recent Godot issues give a 30-day area macro-F1 of 0.6715 [0.559, 0.706], inside what the model scored offline on 30-day windows (0.614 to 0.755). On 2026-12-24 there were 0 prospective live rows; the first were expected from 2026-12-26."
+  - "<strong>Drift:</strong> ten features, PSI against a 2025-H1 reference. No false alarms and two synthetic shifts caught, but a 20% surge into one area was caught only 0.56 of the time (bar 0.90, V2 failed). Real history: body length drifted from 2026-09 with no quality loss (Spearman −0.002)."
+  - "<strong>Bursts:</strong> a plain 28-day mean + 2 sd rule (M0) caught 7 of 7 real events at 1.28 false alarms a month; neither a seasonal z-score nor an Isolation Forest beat it by the required margin, so the baseline ships (A3 not met)."
+  - "<strong>Humans and retraining:</strong> a blind rating of 100 issues shows the maintainers' labels are noisy (owner vs maintainers 0.775, owner vs model 0.752). One retraining cycle ran end to end; the challenger was <strong>not promoted</strong> (area +0.014 [−0.011, +0.035], R2 not met)."
+---
+import Callout from "../components/Callout.astro";
+import RuleCard from "../components/RuleCard.astro";
+import Stat from "../components/Stat.astro";
+import Source from "../components/Source.astro";
+import CodeExcerpt from "../components/CodeExcerpt.astro";
+import Flow from "../components/diagrams/Flow.astro";
+import Lines from "../components/charts/Lines.tsx";
+import Bars from "../components/charts/Bars.tsx";
+import Columns from "../components/charts/Columns.tsx";
+import Forest from "../components/charts/Forest.tsx";
+import { RULES } from "../data/rules";
+import l1 from "../data/generated/mon_l1_full.json";
+import driftFull from "../data/generated/mon_drift_full.json";
+import driftOff from "../data/generated/mon_drift_offline.json";
+import anomaly from "../data/generated/mon_anomaly_held.json";
+import burst from "../data/generated/mon_burst_replay.json";
+import cycle from "../data/generated/mon_cycle1.json";
+
+export const MONTHS = Array.from({ length: 24 }, (_, i) => `${2025 + Math.floor(i / 12)}-${String((i % 12) + 1).padStart(2, "0")}`);
+export const monthIdx = (m) => MONTHS.indexOf(m) + 1;
+export const monthLabels = Object.fromEntries(MONTHS.map((m, i) => [i + 1, i % 3 === 0 ? m : ""]));
+export const bodyVs2024 = driftOff.v3_monthly_vs_2024.map((m) => ({ x: monthIdx(m.month), y: m.psi.body_chars }));
+export const bodyVsH1 = driftFull.v3_monthly.map((m) => ({ x: monthIdx(m.month), y: m.psi.body_chars }));
+export const typeConfVsH1 = driftFull.v3_monthly.map((m) => ({ x: monthIdx(m.month), y: m.psi.type_conf }));
+export const d = cycle.difference_challenger_minus_champion;
+export const syn = anomaly.synthetic_bursts;
+
+## The problem
+
+By the end of Phase 7 the service ran, was traced and alerted when a process died. None of that says whether **the model** is still right. Offline, ModernBERT scored area macro-F1 0.670 on the 2025+ test period. Is it still that good on the issues arriving now? You can't know at prediction time, because the truth (the maintainers' labels) arrives later.
+
+Phase 8's "done when" in PLAN.md has three parts:
+
+1. The live-metric panel shows real numbers.
+2. An anomaly caught on historical data is documented.
+3. One retraining cycle has run end to end and its decision (promote or not) is recorded.
+
+<Callout kind="definition" title="Three different things that all get called 'drift'">
+**Input drift:** the issues look different from the ones the model was built on (longer bodies, a new template). Measurable immediately.
+**Prediction drift:** the model's outputs look different (more low-confidence types, a different mix of areas). Also measurable immediately.
+**A measured drop in quality:** its outputs disagree with the maintainers more than before. Measurable only after the labels arrive.
+
+The first two are warnings. Only the third is evidence that the model got worse, and this phase measures all three separately. Even the third is agreement with the maintainers' labels, not truth: Phase 1 found about half of the confident type errors were label noise.
+</Callout>
+
+All rules below were written in `decisions.md` ("Phase 8 design", 2026-12-23) before any code or measurement, and amended in writing before each step's numbers existed.
+
+## Step 8.2: live quality from labels that arrive late
+
+### Why late labels are a gift
+
+Shadow mode means the system predicts and the maintainers keep labelling as usual. Phase 0 measured how late those labels come: area labels have a median latency of 1.9 h, p90 52.5 h, and 91.5% arrive within 3 days. So every prediction eventually gets a free, independent ground truth. Live accuracy becomes a scheduled job rather than an annotation project.
+
+<Flow label="Delayed-label loop" steps={[
+  { kind: "source", title: "New issue triaged", body: "The worker stores the model's first result for the issue (labels and scores, no text).", code: "triage_results" },
+  { kind: "process", title: "Wait for maturity", body: "Truth = human labels as they stood at creation + 3 days; scored at 4 days old (one day of slack for polling and API lag).", code: "truth_for" },
+  { kind: "process", title: "Score", body: "Rebuild the labels from GitHub's label events with the offline labels_at function; bots dropped, deleted accounts kept.", code: "monitor.live" },
+  { kind: "store", title: "live_scores", body: "Label names and numbers only, 180 days, with source = live or replay.", code: "monitor.store" },
+  { kind: "record", title: "30-day gauge", body: "Area macro-F1 with a bootstrap 95% interval, only when the window has at least 30 scored issues.", code: "monitor.metrics" },
+  { kind: "process", title: "LiveQualityDrop", body: "Fires when the interval's upper end is below the offline range's 2.5th percentile minus 0.02, held 24 h. Reads the live source only.", code: "rules.yml" },
+]} />
+
+The truth function is deliberately the same code the offline dataset was built with:
+
+<CodeExcerpt file="src/triage/monitor/truth.py" symbol="truth_for" title="truth = the labels at created_at + 3 days, through the offline labels_at" notes={[
+  { at: "cutoff = ... ground_truth_days", text: "The same 3-day window as the training labels (amendment 8.2 changed the design's 7 days to match the offline definition)." },
+  { at: "labels_at(...)", text: "Replays the issue's label events up to the cutoff, ignoring bot actors, so live and offline truth are the same quantity." },
+  { at: "type=types[0] if len(types) == 1", text: "Two type labels give no type truth, exactly as offline." },
+]} />
+
+<Callout kind="why" title="Amendment 8.2: 3 days, not 7">
+The design said "score an issue at 7 days old against the labels it has then". Reading the offline code before any number existed showed the training targets are the labels at creation + 3 days from human actors. Scoring live at 7 days would have measured a different quantity (more late labels, more removed ones) and made live and offline incomparable. So truth became "labels at created_at + 3 days", the maturity age became 4 days, and that moved the first live scores to an expected 2026-12-26.
+</Callout>
+
+### L1: the live code must reproduce the offline number exactly
+
+Before showing any live number, the live scoring path was fed the offline test predictions and labels and had to reproduce the Phase 2 scores to 1e-9.
+
+<div class="grid-3">
+  <Stat label="Area macro-F1, offline vs live path" value={l1.live_path.area_macro_f1.toFixed(4)} note={`n = ${l1.area_labelled.toLocaleString("en-US")} · difference ${l1.abs_difference.area_macro_f1}`} tone="good" />
+  <Stat label="Type macro-F1, offline vs live path" value={l1.live_path.type_macro_f1.toFixed(4)} note={`n = ${l1.type_labelled.toLocaleString("en-US")} · difference ${l1.abs_difference.type_macro_f1}`} tone="good" />
+  <Stat label="Largest difference (tolerance 1e-9)" value="0.0" note="L1 met on the full test period" tone="good" />
+</div>
+
+These are the 0.670 and 0.371 from Phase 2. L1 rules out the most common monitoring bug, where the dashboard and the offline evaluation silently compute different metrics, so that a "drop" is really two definitions disagreeing. The 500-issue check before it (8.2 part 1) also matched the Phase 5 release baseline exactly (0.814, 0.742, 0.658, 0.340), which shows that serving one issue at a time decides the same as the batch path.
+
+<Source entry="Phase 8.2 (part 2) · L1 met on the full test period" />
+
+### How big is normal? The same-size offline range
+
+A 30-day window holds a few hundred issues, so one window's macro-F1 swings a lot. To know whether a live number is unusual, the model's own test period was cut into every 30-day (4-week) and 7-day window and scored. That gives 99 and 101 windows.
+
+<div class="table-wrap">
+<table>
+<thead><tr><th>Window</th><th class="num">Windows</th><th class="num">Median labelled issues</th><th class="num">Area macro-F1 mean</th><th class="num">2.5th–97.5th percentile</th><th class="num">Type macro-F1 range</th></tr></thead>
+<tbody>
+<tr><td>30 days (4 weeks)</td><td class="num">99</td><td class="num">337</td><td class="num">0.686</td><td class="num">0.614 to 0.755</td><td class="num">0.246 to 0.493</td></tr>
+<tr><td>7 days (1 week)</td><td class="num">101</td><td class="num">86</td><td class="num">0.699</td><td class="num">0.596 to 0.809</td><td class="num">0.230 to 0.569</td></tr>
+</tbody>
+</table>
+</div>
+
+<Callout kind="honest" title="My 'biased low' assumption was wrong">
+I had written that a small window's macro-F1 is biased low. Measured, it isn't: window means sit slightly <em>above</em> the whole-period 0.670, because macro-F1 leaves out areas absent from the window. The real property is a wide spread, so one live window must be read against the range above, not against 0.670. The alert threshold was then derived from it (amendment 8.2b): the live 30-day interval's upper end below 0.6136 − 0.02.
+</Callout>
+
+### The panel today: a replay, not live
+
+<Bars client:load title="30-day area macro-F1: the replay against the model's own normal range" subtitle="Replay: 181 area-scored Godot issues (window ending 2026-12-19). Reference: 2.5th–97.5th percentile of 99 offline 30-day windows." domain={[0.5, 0.85]} rows={[
+  { label: "Replay, 30-day (95% interval)", value: 0.6715, lo: 0.559, hi: 0.706, color: "s1", note: "source = replay, not prospective" },
+  { label: "Offline 30-day windows (median, range)", value: 0.685, lo: 0.614, hi: 0.755, color: "base", note: "range is the spread of windows, not a confidence interval" },
+]} digits={3} note="The whiskers mean different things: the replay's is a bootstrap interval; the reference's is the 2.5th–97.5th percentile of window scores." />
+
+The replay ran the served model (fp32 ONNX) on the 939 Godot issues created 2026-10-01 to 2026-12-15, scored against the labels at 3 days, in about 33 minutes (about 2 s per issue). Area: 0.6715 on 181 issues, coverage 0.846, precision@1 0.8011, **inside** the normal range. Type: 0.2407 on 168 issues, just below the 2.5th percentile 0.2455 of offline 30-day windows: at the bottom of what the model has done before, not clearly outside it. Type has no alert by design.
+
+<Callout kind="caveat" title="Why a replay is not live evidence (rule L5)">
+The replay's model outputs were computed after the fact, on issues that already had labels. A prospective live number needs issues triaged by the running service <em>before</em> anyone labelled them. The two sources are stored with <code>source="replay"</code> and <code>source="live"</code> and are never mixed. <code>LiveQualityDrop</code> reads only the live source, and a unit test proves a replayed series cannot fire it. On 2026-12-24 the server held 939 replay rows and <strong>0 live rows</strong>. The first live scores were expected from 2026-12-26, and a first live 30-day gauge (30 scored issues) about a week after that. These are expectations, not results. The type interval (0.010 wide, far narrower than the offline spread) is unverified.
+</Callout>
+
+<Source entry="Phase 8.2 (part 3) · deployed; first replay of 939 recent Godot issues (replay, not live)" />
+
+## Step 8.3: drift (are the issues changing?)
+
+### PSI and KS, from first principles
+
+**Population stability index.** Cut the reference distribution of a feature into 10 bins at its deciles, so each holds a tenth of the reference. Count what share of the current window falls in each bin. With reference share $r_b$ and current share $c_b$:
+
+$$
+\mathrm{PSI} = \sum_{b=1}^{10} (c_b - r_b)\,\ln\frac{c_b}{r_b}
+$$
+
+Each term is zero when the shares agree and grows when they move apart in either direction. A feature is flagged at PSI of at least 0.2.
+
+**Toy example.** Say two bins swap roles: one goes from a quarter of the issues to a half, another from a half to a quarter, and the rest are unchanged. Both terms equal $\tfrac14 \ln 2$, so PSI $= \tfrac12 \ln 2$, a bit over a third. That is well above the 0.2 flag.
+
+**Kolmogorov–Smirnov** is the largest vertical gap between the two empirical CDFs. It is computed and stored, but the verdict uses PSI.
+
+<CodeExcerpt file="src/triage/monitor/drift.py" symbol="psi" title="PSI over reference-quantile bins" />
+
+The **dataset-drift verdict** for a window: drift when at least a set share of the features is flagged. The window is the trailing 14 days (about 180 issues), and there is no verdict under 100 issues. `InputDrift` fires after 3 consecutive daily drift verdicts.
+
+<Flow label="Drift pipeline" steps={[
+  { kind: "source", title: "Ten features per issue", body: "Six structure counts (title and body length, code blocks, lines, links, template) and four from the model's output (top type and top area probability, predicted type, top area). Counts and labels only.", code: "watch.stored_features" },
+  { kind: "store", title: "Reference profile", body: "Decile bins and category shares from 2025-01 to 2025-06 (3,240 issues), aggregates only.", code: "drift_reference.json" },
+  { kind: "process", title: "14-day window", body: "No verdict under 100 issues; categories under 3% of the reference pooled into 'other'.", code: "evaluate_drift" },
+  { kind: "process", title: "PSI per feature", body: "Flag at PSI 0.2; drift when one feature of ten is flagged (share 0.10).", code: "drift.compare" },
+  { kind: "record", title: "InputDrift", body: "Three consecutive daily drift verdicts.", code: "rules.yml" },
+]} />
+
+<Callout kind="why" title="Why the reference is 2025-H1, not the training years">
+Two choices, both forced by data. (1) Against all training years 2016–2024, every month of 2025–2026 is flagged, because the issue template didn't exist in the early years and normal 2025 issues read as drift. (2) The model was trained on 2024, so its confidences on 2024 are inflated, and every real issue would look like prediction drift. 2025-H1 is the first out-of-sample half-year, and the only one with stored logits. Two planned features (top-1 similarity, extracted-field count) were dropped because they'd need the retrieval index and extractor run on every reference issue.
+</Callout>
+
+### V2: does the detector stay quiet, and can it see real shifts?
+
+The design rule: on random 180-issue windows from the reference, drift fires in at most 5% of 200 draws (null). Three synthetic shifts must each be caught in at least 90% of 200 draws. One threshold change was allowed, on synthetic data only.
+
+<Bars client:load title="V2 on ten features: detection rate per test (200 repetitions, window 180)" subtitle="Null should be near 0; each shift should reach the 0.90 bar" domain={[0, 1.05]} ref1={{ value: 0.9, label: "0.90 bar" }} rows={[
+  { label: "Null (no shift): false alarms", value: driftFull.v2.null_false_alarm_rate, color: "good", note: "rule: at most 0.05" },
+  { label: "Body length halved", value: driftFull.v2.body_halved_detect_rate, color: "s1" },
+  { label: "40% given 2016–2018 structure", value: driftFull.v2.old_structure_40pct_detect_rate, color: "s1" },
+  { label: "20% of top areas moved to one area", value: driftFull.v2.top_area_20pct_moved_detect_rate, color: "bad", note: "FAIL" },
+]} digits={2} />
+
+The history matters here. On the first six-feature run (8.3a), halving body length was detected 0 of 200 times. One feature of six is a share of 0.167, so a 30% share rule could never fire on a single-feature shift. The one allowed change set the share to one flagged feature. On ten features the share is 0.10, already at its floor. When the third shift failed (0.56), there was nothing left to change without touching the per-feature PSI or the pooling, which would be fitting after seeing the failure. So the failure stands.
+
+<Callout kind="honest" title="What the drift verdict cannot see">
+A diagnostic run (40 draws per target area, not a tuning step) explains the 0.56. Moving 20% of issues into an area that holds 3% to 12% of the reference is caught 83% to 100% of the time. Moving them into a rare area (pooled into "other") is caught 22% to 55% of the time, and into the dominant area (editor) 18%. So **a surge of one rare area, or a change inside the dominant one, is mostly missed.** This limit is part of the claim. A fix (an extra rare-area share feature) would be a new design step, not made.
+</Callout>
+
+### V3: what real history shows
+
+<Lines client:load title="Body-length PSI by month" subtitle="Against 2024 (six structure features, 8.3a) and against 2025-H1 (ten features, 8.3b); 0.2 is the flag" series={[
+  { name: "body length vs 2024", color: "s2", points: bodyVs2024 },
+  { name: "body length vs 2025-H1", color: "s1", points: bodyVsH1 },
+  { name: "type confidence vs 2025-H1", color: "s3", points: typeConfVsH1, dashed: true },
+]} xLabels={monthLabels} hline={{ y: 0.2, label: "flag 0.2" }} yDomain={[0, 1]} xLabel="month (2025-01 to 2026-12; December 2026 is partial, to the 13th)" note="Values read from eval/reports/drift_offline.json and drift_full.json. 2026-12 holds 137 issues." />
+
+Against 2025-H1, no month was flagged from 2025-07 to 2026-08. Then 2026-09 was flagged on body length (0.266), 2026-10 on body length (0.221) and top type probability (0.209), and 2026-11 on title length (0.230), body length (0.333) and lines (0.216). The partial December reached body-length PSI 0.912. The type-probability shift in October is the first sign on the **model's** side.
+
+**Did it hurt quality?** Offline monthly area macro-F1 over 2026-07 to 2026-11 was 0.671, 0.656, 0.687, 0.690, 0.702, with no downward move. The Spearman correlation between monthly body-length PSI and monthly area macro-F1 over 23 months is −0.002 (p = 0.99). Input drift did not coincide with lower quality here. The cause of the longer issues was not investigated. The Godot 4.0 release month (2023-03) showed no input drift against 2022 (no feature above PSI 0.025).
+
+**V4 (Evidently comparison): dropped.** PSI is checked against a direct computation and KS against scipy. **V5 (`InputDrift` live): not seen.** On 2026-12-24 the drift table held 32 issues and 100 are needed for a first verdict.
+
+<Source entry="Phase 8.3b + 8.4b · live drift check and live burst watch built; drift detector fails one power check; A4 replay passes" />
+
+## Step 8.4: anomaly detection (is something happening?)
+
+Godot gets a median of 13 issues a day (p10 8, p90 20, max 51). A broken release produces a burst of similar reports. The question: does a simple rule catch real events, and does anything learned do better?
+
+**Rule A1 came first:** the event list (`eval/anomaly_events.yaml`) was committed before any detector existed. It holds 20 stable releases (3-day windows) and 7 duplicate bursts (at least 8 issues with similarity at least 0.85 on bge-base vectors, within 48 h). Development period 2014–2024, held-out 2025-01-01 to 2026-12-12 (710 days), scored once. Real held-out events: **7** (5 releases, 2 bursts). Power came from 40 injected synthetic bursts (14 at 2x, 13 at 3x, 13 at 5x).
+
+<div class="table-wrap">
+<table>
+<thead><tr><th>Method</th><th>How it works</th><th class="num">Real events caught</th><th class="num">False alarms / month</th></tr></thead>
+<tbody>
+<tr><td><strong>M0 baseline</strong> (k = 2)</td><td>Today's count above the 28-day mean + 2 sd.</td><td class="num">7 / 7</td><td class="num">1.28</td></tr>
+<tr><td>M1 seasonal robust z (k = 2)</td><td>Same-weekday median over 8 weeks, MAD scale over 56 days. Causal, so not STL, which looks at both sides of a day and can't run live.</td><td class="num">7 / 7</td><td class="num">1.16</td></tr>
+<tr><td>M2 Isolation Forest (contamination 0.1)</td><td>Isolation trees on window features; anomalies are isolated in few splits.</td><td class="num">6 / 7</td><td class="num">0.90</td></tr>
+</tbody>
+</table>
+</div>
+
+<Columns client:load title="Recall on injected synthetic bursts (held-out)" subtitle="Share of bursts caught by each method; 14 bursts at 2x, 13 at 3x and 5x" categories={["2x", "3x", "5x"]} series={[
+  { name: "M0 baseline", color: "base", values: [syn.M0["2x"].recall, syn.M0["3x"].recall, syn.M0["5x"].recall] },
+  { name: "M1 seasonal z", color: "s1", values: [syn.M1["2x"].recall, syn.M1["3x"].recall, syn.M1["5x"].recall] },
+  { name: "M2 Isolation Forest", color: "s2", values: [syn.M2["2x"].recall, syn.M2["3x"].recall, syn.M2["5x"].recall] },
+]} digits={2} note="Each recall comes from 13 to 14 bursts, so each has an uncertainty of about 10 to 25 points." />
+
+**A3 adoption rule:** a learned method replaces M0 only if it catches at least 60% of real events, raises at most 2 false alarms a month, **and** beats M0 by at least 15 points of recall at 3x. M0 already caught 13 of 13 3x bursts, so nothing could beat it by 15 points (M1 was 8 points lower, M2 equal). **A3 not met: the live job ships M0, labelled as the baseline.**
+
+<CodeExcerpt file="src/triage/monitor/anomaly.py" symbol="m0" title="M0: the baseline that shipped" />
+
+<Callout kind="caveat" title="What 7 of 7 does not prove">
+Seven real events cannot support a confidence claim. With about 1.3 false alarms a month, a 3-day release window is hit by chance roughly one time in eight, so 7 of 7 is encouraging, not proof. The held-out false alarms (dates are in the JSON) were not inspected, so how many were real unlisted bursts is unknown. Real duplicate bursts here are small (8 to 34 issues against a daily mean of 13). Per-area detection was not evaluated.
+</Callout>
+
+### A4: the alert must carry context, never text
+
+The live `IssueBurst` alert states the repository, the observed and expected count, and up to 5 issue links, with no titles. It was replayed through the same `BurstWatcher` class the monitor runs:
+
+<div class="table-wrap">
+<table>
+<thead><tr><th>Day</th><th class="num">Issues</th><th class="num">Threshold</th><th>Fired</th><th>Title text in message</th></tr></thead>
+<tbody>
+{burst.map((b) => <tr><td class="mono">{b.day}</td><td class="num">{b.count}</td><td class="num">{b.threshold}</td><td>{b.fired ? "yes" : "no"}</td><td>{b.title_text_in_message ? "yes" : "none"}</td></tr>)}
+</tbody>
+</table>
+</div>
+
+It fired on both held-out bursts (2026-01-27 and 2026-07-12) and not on the other three days. That shows the message content works. **Delivery of `IssueBurst` to Discord has not been seen live.**
+
+<CodeExcerpt file="src/triage/monitor/watch.py" symbol="Burst" title="the alert message: counts and links only" />
+
+<Source entry="Phase 8.4a · burst detection offline: no method passes the adoption rule; the baseline M0 is what would ship" />
+
+## Step 8.5: feedback, and how noisy the labels really are
+
+**F1, the feedback page.** It is plain HTML forms, not the planned FastAPI + HTMX (amendment 8.5): no JavaScript and no new dependency, and every piece of issue text passes through one escaping function. It is reachable only through the SSH tunnel (Caddy still forwards only the webhook and health paths). Every POST needs a per-process CSRF token. The Host header must be `localhost:8090` or `127.0.0.1:8090`, so a web page in the same browser can't post through the open tunnel. Only known label names are accepted, and the form size is capped. A test posts a title with a `script` tag and a prompt-injection sentence and checks that no executable markup comes out. The page never calls a language model.
+
+<CodeExcerpt file="src/triage/feedback/app.py" symbol="esc" title="the one function every piece of issue text passes through" />
+
+**F2, corrections table.** It stores the issue, target, corrected labels, action, reviewer and time, never text. There is one reviewer, so the claim is not that feedback alone improves the model.
+
+**F3, the blind rating.** The owner labelled 100 issues (seed 42 from the replayed pool, each with at least one maintainer area label) from the title and body alone, before seeing any model or maintainer label. All 100 were rated.
+
+<Bars client:load title="Area micro-F1 between each pair of labellers (100 issues, 95% intervals)" domain={[0.5, 0.9]} rows={[
+  { label: "Owner vs maintainers", value: 0.775, lo: 0.729, hi: 0.818, color: "s1" },
+  { label: "Owner vs model", value: 0.752, lo: 0.701, hi: 0.806, color: "s2" },
+  { label: "Model vs maintainers", value: 0.714, lo: 0.640, hi: 0.783, color: "base" },
+]} note="Intervals are about 10 points wide; differences smaller than that are not resolved." />
+
+<Callout kind="takeaway" title="Part of the offline error is label noise">
+A careful human who knows Godot disagrees with the maintainers about as much as the model does (0.775 against 0.714, intervals overlapping). So area labels are noisy even between people, and part of the gap between 0.670 and a perfect score is not the model's fault. Type accuracy is high for every pair (0.943 to 0.98) because most issues are bugs. That says nothing about the weak type macro-F1.
+
+Limits: one rater who knows the model; only issues a maintainer already labelled could be drawn; replayed issues, not prospective ones.
+</Callout>
+
+<Source entry="Phase 8.5 · blind rating of 100 Godot issues: the model agrees with the owner about as well as the maintainers do" />
+
+## Step 8.6: one champion/challenger retraining cycle
+
+<Flow label="Retraining cycle" steps={[
+  { kind: "store", title: "Same dataset hash", body: "The cleaned dataset already ran to 2026-12-13 at md5 fb077d87…, so no refresh was needed.", code: "amendment 8.6" },
+  { kind: "model", title: "Train the challenger", body: "Phase 2 recipe (ModernBERT-base full fine-tune, 5 epochs, seed 42) on issues before 2026-10-01; Kaggle 2 × T4, 13,555 s.", code: "c1-modernbert-s42" },
+  { kind: "process", title: "Score both", body: "On 797 later issues (2026-10-01 to 2026-12-05): 681 area-labelled, 618 type-labelled. Paired week bootstrap.", code: "cycle_compare.py" },
+  { kind: "record", title: "Rule R2", body: "Promote to shadow only if area macro-F1 gains ≥ 0.01 with the lower bound above 0, and type is not worse by more than 0.01.", code: "decisions.md" },
+  { kind: "record", title: "Decision", body: "Not promoted. Shadow (R3) and alias change with rollback rehearsal (R4) not run; R5 met because the decision is recorded.", code: "results.md 8.6" },
+]} />
+
+<Forest client:load title="Challenger minus champion (paired, 95% interval)" subtitle="681 area-labelled and 618 type-labelled issues; R2 uses only the first and last rows" rows={[
+  { label: "Area macro-F1 (rule)", diff: d.area_macro_f1.value, lo: d.area_macro_f1.low, hi: d.area_macro_f1.high, note: "gain met, lower bound not: R2 area not met" },
+  { label: "Area precision@1 (not in rule)", diff: d.area_p_at_1.value, lo: d.area_p_at_1.low, hi: d.area_p_at_1.high },
+  { label: "Area micro-F1 (not in rule)", diff: d.area_micro_f1.value, lo: d.area_micro_f1.low, hi: d.area_micro_f1.high },
+  { label: "Type macro-F1 (rule)", diff: d.type_macro_f1.value, lo: d.type_macro_f1.low, hi: d.type_macro_f1.high, note: "worse by more than 0.01: R2 type not met" },
+]} />
+
+Champion area macro-F1 was 0.698 [0.624, 0.727] and challenger 0.712 [0.635, 0.747]. Type: 0.294 against 0.265.
+
+<Callout kind="honest" title="Why not promote a model that ranks areas better?">
+The challenger probably does rank areas better: precision@1 +0.037 and micro-F1 +0.022 both have intervals above 0. But the rule named area macro-F1, which weights rare areas equally, and that gain isn't resolved at 681 issues. Its type point estimate is also lower. Switching to precision@1 after seeing it come out well would be choosing the metric that won. **Not promoted.** The honest next step is a second cycle with a larger window and its rules written first, and it is not scheduled.
+</Callout>
+
+<Callout kind="caveat" title="What this cycle can and cannot resolve">
+There was one seed per model. The Phase 2 seed spread (sd 0.005) gives a two-seed difference with sd of about 0.007, so +0.014 is about 2 of those, and the intervals include issue resampling only, not seed variance. With 681 and 618 issues the intervals are about 0.10 and 0.07 wide, so gains below about 0.05 can't be resolved. The champion's type score here (0.294) is below its offline 0.371, on a different period and size, which is not a regression claim. There was no scheduler, shadow run or canary: training needs a GPU the project doesn't own, so a nightly schedule would be pretend automation (R5).
+</Callout>
+
+<Source entry="Phase 8.6 · retraining cycle 1: challenger NOT promoted (rule R2 not met on either condition)" />
+
+## The rules, and what happened
+
+{RULES.filter((r) => r.phase === "Phase 8").map((r) => <RuleCard id={r.id} title={r.title} verdict={r.verdict} rule={r.rule} outcome={r.outcome} date={r.date} />)}
+
+## The alert rules on the server
+
+<CodeExcerpt file="deploy/observability/rules.yml" start={60} end={92} lang="yaml" title="LiveQualityDrop, InputDrift and IssueBurst" />
+
+**State of the server on 2026-12-24 (read-only check):** all services healthy. None of `LiveQualityDrop`, `InputDrift` or `IssueBurst` had fired. In the previous two days `LlmDailyCost` and `ProcessDown` (worker) had fired, both from the Phase 7 alert work, and their cause was not traced in this step. The drift table held 32 issues (100 needed). 470 triage results were stored.
+
+## "Done when", plainly
+
+<div class="table-wrap">
+<table>
+<thead><tr><th>PLAN.md item</th><th>Status</th><th>Evidence and caveat</th></tr></thead>
+<tbody>
+<tr><td>The live-metric panel shows real numbers</td><td>Met, with a caveat</td><td>Real model outputs on 939 real recent issues (area 0.6715 [0.559, 0.706]), but a replay computed afterwards, not prospective. 0 live rows on 2026-12-24.</td></tr>
+<tr><td>An anomaly caught on historical data is documented</td><td>Met</td><td>M0 caught 7 of 7 held-out events at 1.28 false alarms a month and fired on both held-out bursts when replayed through the live code. Seven events can't support a confidence claim.</td></tr>
+<tr><td>One retraining cycle end to end, decision recorded</td><td>Met</td><td>Challenger not promoted under rule R2.</td></tr>
+</tbody>
+</table>
+</div>
+
+## What Phase 8 does not show
+
+- No prospective live quality number yet.
+- No live drift verdict, no live drift or burst alert, and no Discord delivery of the two new alerts.
+- Drift is blind to a surge in one rare area.
+- The anomaly evidence is seven real events.
+- Label correctness was rated by one person on 100 issues.
+- The retraining cycle compared one seed per model and can't resolve differences below about 0.05 on area macro-F1.
+- The replay's type interval is unverified.
+
+**What to watch next (expectations, not results):** first `source="live"` scores from 2026-12-26; the first live 30-day gauge about a week later (30 scored issues); the first drift verdict around 2026-12-29 (100 issues in the 14-day window). If any of the three Phase 8 alerts fires, it and its Discord delivery go into `results.md`.
+
+<Source entry='Phase 8 roll-up (8.7): all three "done when" items met, two of them with stated caveats; nothing Phase 8 has fired live yet' />
+
+## Interview questions for this phase
+
+<details>
+<summary>How would you know the model got worse in production when labels arrive late?</summary>
+
+Use the lateness. Maintainers label 91.5% of issues within 3 days, so every prediction is scored against the labels as they stood at creation + 3 days, using the same code that built the training labels. A 30-day area macro-F1 gauge with a bootstrap interval sits next to the model's own normal range on 30-day windows (0.614 to 0.755). The alert fires only when the interval's upper end falls below that range minus 0.02 for 24 hours. Before trusting any of it, L1 showed the live code reproduces the offline score exactly (difference 0.0 on 9,034 issues). Until the labels arrive, input and prediction drift are the early warnings, but only the label comparison is evidence of a drop.
+
+</details>
+
+<details>
+<summary>Input drift vs concept drift, with an example from this data.</summary>
+
+Input drift is the inputs changing: from 2026-09 Godot issues got longer (body-length PSI 0.266, then 0.333 in November, 0.912 in partial December). Concept drift is the relationship between input and label changing, which you only see as a quality drop. Here the input drift came with **no** quality drop: monthly area macro-F1 stayed at 0.69 to 0.70, and the correlation between body-length PSI and quality over 23 months was −0.002. So the drift alarm was real but harmless, which is exactly why it isn't treated as evidence that the model got worse.
+
+</details>
+
+<details>
+<summary>Why is the live panel showing a replay, and isn't that cheating?</summary>
+
+It's labelled, not hidden. A replay runs the served model now on recent issues that already have labels. It shows the pipeline works on real data, but it isn't prospective: the outputs weren't produced at issue time. Replay and live rows are stored with different <code>source</code> values, never mixed, and the quality alert reads only the live source. A unit test proves a replayed series can't fire it. On 2026-12-24 there were 939 replay rows and 0 live; the first live scores were expected from 2026-12-26.
+
+</details>
+
+<details>
+<summary>Why did you compare a live window against a range instead of the test-set score?</summary>
+
+Because one 30-day window has a few hundred issues and macro-F1 over 28 areas swings a lot. Measured on 99 four-week windows of the test period, the model's own scores ran from 0.614 to 0.755 (2.5th to 97.5th percentile). Comparing a live window with the single number 0.670 would raise false alarms. I'd also assumed small windows were biased low; measured, they aren't (mean 0.686), so I corrected that in the record.
+
+</details>
+
+<details>
+<summary>Your drift detector failed one of its own power tests. Why ship it?</summary>
+
+Because the failure is specific and stated. It catches body-length and template-structure shifts (1.00 each) and stays quiet on the null (0.01). It misses a 20% surge into one area (0.56 against 0.90), and the diagnostic shows when: rare areas are caught 22% to 55% of the time, the dominant area 18%. Tuning PSI or the pooling after seeing that would be fitting to the test. So it ships with that limit in the claim, and the fix (a rare-area share feature) is a new design step.
+
+</details>
+
+<details>
+<summary>Why did the simplest anomaly detector win?</summary>
+
+The adoption rule said a learned method must beat M0 by 15 points of recall at 3x bursts. M0 already caught 13 of 13 of those, so there was no headroom. M1 (seasonal robust z) and M2 (Isolation Forest) matched it on real events (7 and 6 of 7) with slightly fewer false alarms, but not by enough to justify the complexity. Seven real events can't separate them anyway, so the honest call is the baseline, labelled as one.
+
+</details>
+
+<details>
+<summary>What did the blind rating tell you that the test set couldn't?</summary>
+
+How much of the error is the labels. The owner, labelling blind, agreed with the maintainers at micro-F1 0.775 and with the model at 0.752; the model and the maintainers agreed at 0.714. A careful human disagrees with the maintainers about as much as the model does, so part of the gap to a perfect score is label noise. That changes how you read 0.670: it isn't 33 points of model failure.
+
+</details>
+
+<details>
+<summary>The challenger had better precision@1 with an interval above zero. Why not promote it?</summary>
+
+Because the rule, written before training, said area macro-F1 with a lower bound above 0 and type not worse than −0.01. Area macro-F1 was +0.014 [−0.011, +0.035] and type −0.029. Promoting on precision@1 after seeing it come out well is picking the winning metric after the fact. With 681 issues and one seed per model, the cycle can't resolve gains below about 0.05 anyway. The right move is a larger second cycle with its rules written first.
+
+</details>
+
+<details>
+<summary>How do you keep a feedback page from becoming a security hole?</summary>
+
+It's reachable only through an SSH tunnel and never exposed by the proxy. Every piece of issue text goes through one escaping function, and there is no JavaScript. Every POST needs a CSRF token, and the Host header must be the tunnel's localhost address so another site in the same browser can't post through it. Only known label names are accepted and the form size is capped. A test feeds a `script` tag and a prompt-injection sentence and checks the output. The page never calls an LLM, so injection has nothing to steer.
+
+</details>

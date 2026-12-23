@@ -1,108 +1,97 @@
 ---
 layout: ../layouts/Chapter.astro
-title: Roadmap (Phases 8–9)
-eyebrow: What comes next · planned, not built
-lede: Phases 0–7 built and evaluated the models, the RAG answer pipeline, an evaluation system that gates every pull request, a queue-based service deployed by CI to a server, and its observability (traces, metrics, logs, dashboards, alerts). Phases 8–9 add live quality monitoring and retraining, and the write-up. Nothing in the Phase 8–9 sections exists yet. Each phase is listed with its goal, the skills it adds, its "done when" criteria, and what it inherits.
+title: Open items and next steps
+eyebrow: The record · what is still open, all nine phases built
+lede: All nine phases of the plan are built. This page keeps the honest list of what is still open, what each phase handed to the next, what I would do next, and the final state of the skills the project set out to cover. Future dates are expectations, not results.
 tldr:
-  - "<strong>Phases 4 to 7 are done</strong> (see their chapters); this page starts with what each hands over."
-  - "<strong>One Phase 6 item is still open</strong>: a live latency number for new Godot issues. The push-triggered deploy is now recorded (7.3)."
-  - "<strong>Phase 7 hands over</strong>: no quality gauge yet, labels never rated for correctness, a tracing-overhead rule that failed its official run, and alert thresholds not tuned on real traffic."
-  - "<strong>Phase 8</strong>: live accuracy from maintainers' delayed labels, drift, issue-volume anomaly detection, a feedback UI and champion/challenger retraining."
-  - "If time runs short, the minimum path that still tells the whole story is <strong>0 → 1 → 2 → 6 → 7</strong>, then 8."
+  - "<strong>Built:</strong> data, baselines, a fine-tuned classifier, duplicates, extraction, summaries, a cited RAG answer pipeline, an eval gate in CI, a deployed queue-based service, observability, live-quality and drift monitoring, a burst watch, a feedback page and one retraining cycle, plus the README and CV lines."
+  - "<strong>Still open:</strong> no prospective live quality number yet (first live scores expected from 2026-12-26), no live drift verdict, none of the Phase 8 alerts seen firing live, and no live Godot end-to-end latency."
+  - "<strong>Known weak spots, recorded:</strong> drift is blind to a surge in one rare area; the anomaly evidence is seven events; labels were rated by one person on 100 issues; the retraining cycle could not resolve gains below about 0.05."
+  - "<strong>Next:</strong> watch the first live scores and the first drift verdict, run a second retraining cycle with a larger window and its rules written first, and add backups."
 ---
 import Callout from "../components/Callout.astro";
 import Verdict from "../components/Verdict.astro";
 
-<Callout kind="caveat" title="Planned, not built">
-Phases 8–9 below come from <code>docs/PLAN.md</code>. Neither is implemented, and no number in those sections is a result. The hand-over tables quote recorded results. The architecture diagram on the <a href="/architecture/">Architecture</a> page shades these parts as planned. Per the project rule, a line goes on a CV only once the thing is built.
+<Callout kind="caveat" title="Expectations are not results">
+The dates below (2026-12-26, about 2026-12-29) are when the record says the first live numbers should appear. They are not numbers yet. When they exist, they go into <code>docs/results.md</code> first and only then onto this site.
 </Callout>
 
-## What Phase 3 handed over (for reference)
+## What each phase handed over
 
-| Carried forward | Status at the end of Phase 3 | What the next phases must do |
+A compact history. Each row is what one phase passed to the next and what it left open at the time; the row's last column says whether a later phase closed it.
+
+| Phase | Handed over | Left open at the time | Closed later? |
+|---|---|---|---|
+| 3 · NLP extras | Fine-tuned MiniLM duplicate first stage (MRR 0.496); widened rule extractor (exact micro-F1 0.829); advisory summaries | ANN and CPU latency for the fine-tuned vectors; a human-labelled NER check; a fresh injection set | Injection was re-tested at four layers in Phase 4; the human NER check is still open |
+| 4 · RAG, agent, MCP | The 4.5 answer pipeline (answered 0.755, declined 0.986); FastAPI with SSE and memory; read-only MCP server | A human rating of answers; deployment and login; an MCP check from Claude Code | Deployment done in Phase 6; the human answer rating is still open |
+| 5 · Evaluation | Three-tier eval with a release baseline of 18 gated metrics and a CI gate behind branch protection | The cost of a live tier-3 run; tier-2 and 3 reports are committed, not re-run by CI | Still open |
+| 6 · Serving | Queue-based service on an arm64 server, deployed by CI, writes only to the test repository | Push-triggered deploy; a live Godot latency number; backups; a GitHub App | Push-triggered deploy shown in 7.3 <Verdict v="met" size="sm" />; the rest still open |
+| 7 · Observability | One trace per issue, metrics with LLM cost, Loki logs, four dashboards, seven alerts to Discord | A quality gauge and drift; QueueBacklog not fired live; tracing overhead not shown under 5% | Quality gauge and drift built in Phase 8; the rest still open |
+| 8 · Monitoring | Live scoring (L1 exact), a same-size offline range, drift profile, the M0 burst watch, a feedback page, one retraining cycle (not promoted) | Everything in the open-items table below | — |
+| 9 · Write-up | README refreshed for phases 6 to 8; <a href="/phase-9-write-up/">CV lines</a> with sources and caveats | The vault note and the posts are not recorded in this repository | — |
+
+## Everything still open
+
+Gathered from the roll-ups and later entries in `results.md`. Bold rows are the ones an interviewer is most likely to ask about.
+
+| Open item | Where it comes from | Status on 2026-12-24 |
 |---|---|---|
-| Fine-tuned MiniLM (seed 42) as the duplicate first stage | MRR 0.496 on 700 test queries | Re-measure ANN (pgvector) and CPU latency **for the fine-tuned vectors**, which weren't re-measured. Retrain on all pairs up to the deployment date |
-| No reranker in the duplicate path | Both zero-shot cross-encoders lowered MRR | Reranking over *documents* in Phase 4 is a different task and is decided separately |
-| Widened rule extractor for six entity types | Exact micro-F1 0.829 on 150 fresh, model-labelled issues | OS precision (0.71) is the weakest label. An independent human-labelled check is still open |
-| Thread summarizer (Qwen4 35B-A3B via wiro.ai) | Advisory text with citations; injection 5 of 20 after hardening (development number) | Never drives an action. A fresh injection set and a stronger defence before any claim |
-| ModernBERT int8 ONNX classifier | p95 868 ms at 4 threads; budget 1,000 ms asynchronous | Re-check latency in the real container (cold start, queueing, concurrency). Refit temperatures on validation or shadow data |
+| **A prospective live quality number** | Phase 8 roll-up | 939 replay rows, **0 live rows**; the first `source="live"` scores are expected from 2026-12-26, and the first live 30-day gauge needs 30 scored issues (about a week after that) |
+| **A live drift verdict** | Phase 8 roll-up | The drift table held 32 issues; 100 are needed, expected about 2026-12-29 at the current intake |
+| **LiveQualityDrop, InputDrift and IssueBurst firing live, and their Discord delivery** | Phase 8 roll-up | None has fired; all three are promtool-tested, and the burst message was checked on replay only |
+| **A live end-to-end latency for new Godot issues** | Phases 6.8, 7, 8 | No number yet; the `triage_e2e_seconds` series for Godot accumulates on the server |
+| Drift is blind to a surge in one rare area | Phase 8.3b (V2 third shift) | Detected 0.56 against a 0.90 bar; the threshold was deliberately not tuned further |
+| Anomaly evidence rests on seven real events; held-out false alarms not inspected | Phase 8.4a | Stated as a limit; no confidence claim |
+| The type interval of the replay (0.010 wide) | Phase 8.2 (part 3) | Unverified |
+| Label correctness rated by one person on 100 issues | Phase 8.5 | Intervals about 10 points wide |
+| R3 shadow run and R4 registry change and rollback rehearsal | Phase 8.6 | Not run, because the challenger was not promoted; no scheduler exists |
+| A second retraining cycle with a larger window and its rules written first | Phase 8.6 reading | The honest next step; not scheduled |
+| `QueueBacklog` fired live; unit tests for `WorkerErrors` and `ApiServerErrors` | Phase 7.6 | Unit test only for QueueBacklog; the other two have no tests |
+| The poller trace path seen live | Phase 7.3 | Unit test only (the webhook won every race) |
+| Tracing overhead shown under 5% | Phase 7 (O3) | Not met in the official run (+9.2%); noise as large as the effect |
+| Two alerts fired in the two days before 2026-12-24 (`LlmDailyCost`, `ProcessDown` for the worker) | Phase 8 roll-up | Cause not traced in that step |
+| Backups | Phase 6.8 limits | None exist |
+| A GitHub App instead of the fine-grained token | Phase 6.4 limits | Still a fine-grained token |
+| Image size | Phase 6.5 | 2970 MB; trimming not done |
+| A human rating of a sample of RAG answers | Phases 4 and 5 | None; every answer-quality number is model-judged |
+| An independent human-labelled NER check | Phase 3 | Not done; the gold sets are model-labelled |
+| The vault note for the personal site and the posts | Phase 9 plan | Not recorded in this repository; the site makes no claim about them |
 
-## What Phase 4 hands over
+## What I would do next
 
-Phase 4 is done: see <a href="/phase-4-rag/">RAG answers</a> and <a href="/phase-4-agent-service-mcp/">Agent, API, MCP</a>. From `results.md` "Phase 4 CLOSED":
+1. **Read the first live numbers when they arrive** and record them, including how the label reconstruction from GitHub events compares with the dataset build on real data. That is the real test of the Phase 8 design.
+2. **Run a second retraining cycle** with a larger comparison window and more than one seed per model, rules written first, so a gain the size of the first cycle's (+0.014) can actually be resolved.
+3. **Fix the drift detector's blind spot** with a per-area check written as a new rule and tested on fresh synthetic shifts, rather than re-tuning the existing threshold on the shift it failed.
+4. **Get human ratings where only model judgements exist**: a sample of RAG answers, and an independent NER check.
+5. **Operational basics:** backups of Postgres, a GitHub App with the narrowest scopes, and a smaller image.
 
-| Carried forward | Status at the end of Phase 4 | Open items |
+## What changes at 100× the volume
+
+Godot gets about 13 new issues a day; on 2 ARM cores one worker spends about 3.8 s in the engine on a real Godot issue, so it handles about 15 real issues a minute (a Phase 7.3 estimate, not measured on a burst of real text). At 100× the volume:
+
+- **Workers scale horizontally** behind the Redis Stream (the consumer group already hands each job to one worker), and the GitHub write, 65% of a job on the test repository, becomes the thing to batch or rate-limit.
+- **The classifier** would be batched (int8 at batch 16 and 12 threads was 609 ms p95 per issue) or replaced by a smaller encoder, whose accuracy cost would have to be measured first.
+- **Monitoring gets easier, not harder:** the live 30-day window would fill in a day instead of weeks, so intervals narrow and the retraining comparison could resolve much smaller gains.
+- **Drift and bursts** would need per-area checks, because a surge in one area is exactly what the current verdict misses.
+
+## The skills map: final state
+
+The project exists to close specific gaps from AI/ML job postings (PLAN.md §1). Final state after all nine phases:
+
+| Gap from the postings | Status | Evidence |
 |---|---|---|
-| The 4.5 answer pipeline + the policy module (allowlist, budget, guard) as the serving path | Held-out: answered 0.755 of answerable questions (target 0.80, not met), declined 0.986 of should-abstain | A human rating of a sample of answers (every quality number so far is model-judged) |
-| bge-base (local) as the docs retriever; no fusion; closed issues not adopted as a source | Real-issue page MRR about 0.2 | Retrieval on real bug reports is the bottleneck |
-| The 4.7 FastAPI service (SSE progress events, Postgres memory, 30-day retention) | All six rules met; localhost only, no login | Authentication, rate limiting and deployment (Phase 6) |
-| The 4.8 read-only MCP server (five tools over stdio) | T1–T5 met with the official Python client | An owner check from Claude Code; cold-start and memory measurements |
-| Prompt-injection tests at four layers | 0 reached a user in held-out tests, wide upper bounds; strict rules not met | A fresh injection set with forms the guard was never tuned on |
-| — | — | The README, and deleting the private data under `data/interim/` (30-day retention policy) |
+| Trained classification, NER, summarization models | <Verdict v="kept" size="sm" /> built | Classifier trained and evaluated; NER tagger trained but did not beat the rules; summaries via an LLM API, evaluated (<a href="/phase-2-deep-learning/">Phase 2</a>, <a href="/phase-3-ner/">NER</a>, <a href="/phase-3-summarization/">Summaries</a>) |
+| Fine-tuning with defensible numbers (LoRA, before/after metrics) | <Verdict v="kept" size="sm" /> built | Full fine-tune vs LoRA r16 vs baseline with paired intervals; a second fine-tune in the retraining cycle (<a href="/phase-2-deep-learning/">Phase 2</a>, <a href="/phase-8-monitoring/">Phase 8</a>) |
+| Reranking in a RAG pipeline | Partly | RAG pipeline built; rerankers tested and <Verdict v="dropped" size="sm" />; hybrid fusion tested and not adopted (<a href="/phase-3-duplicates/">Duplicates</a>, <a href="/phase-4-rag/">Phase 4</a>) |
+| Experiment tracking and LLMOps tools | <Verdict v="kept" size="sm" /> built | MLflow tracking and registry; versioned, hashed prompts; LLM tokens and computed cost as metrics; Langfuse not used (<a href="/methodology/">Methodology</a>, <a href="/phase-5-evaluation/">Phase 5</a>, <a href="/phase-7-observability/">Phase 7</a>) |
+| Monitoring beyond logs: dashboards, alerts, owned cost/latency/quality metrics | <Verdict v="kept" size="sm" /> built | Traces, metrics, logs, four dashboards, alerts delivered to Discord; a live-quality gauge with a same-size offline range (live values still to come) (<a href="/phase-7-observability/">Phase 7</a>, <a href="/phase-8-monitoring/">Phase 8</a>) |
+| Anomaly detection | <Verdict v="kept" size="sm" /> built | Three detectors scored on events written first; the baseline M0 ships because no learned detector beat it; drift profile with a power check (<a href="/phase-8-monitoring/">Phase 8</a>) |
+| A real MCP server | <Verdict v="kept" size="sm" /> built | Read-only stdio server, five tools, tested from the official Python client (<a href="/phase-4-agent-service-mcp/">Phase 4</a>) |
+| Agent evaluation and human feedback loops | <Verdict v="kept" size="sm" /> built | Agent evaluated and rejected on pre-registered rules; LLM-judge validation; a feedback page and a blind rating of 100 issues (<a href="/phase-4-agent-service-mcp/">Phase 4</a>, <a href="/phase-8-monitoring/">Phase 8</a>) |
+| Streaming, memory and guardrails in a named project | <Verdict v="kept" size="sm" /> built | SSE progress events, Postgres memory with retention, allowlist, budget, output guards, injection tests at four layers (<a href="/phase-4-agent-service-mcp/">Phase 4</a>) |
+| Deployment, CI/CD, containers | <Verdict v="kept" size="sm" /> built | Non-root image checked in CI, GHCR by commit, a push to <code>main</code> deploys with a health-gated rollback, on an arm64 server (<a href="/phase-6-serving/">Phase 6</a>) |
+| Retraining automation (champion/challenger, shadow, canary) | Partly | One cycle run with its rule fixed first, challenger not promoted; no scheduler, shadow run or canary (<a href="/phase-8-monitoring/">Phase 8</a>) |
 
-The LangGraph agent is **not** carried forward as the serving path. It stays as code and as an injection test harness.
-
-## What Phases 5 and 6 hand over
-
-Phase 5 is closed ("Phase 5 CLOSED" in `results.md`); see <a href="/phase-5-evaluation/">Eval gates in CI</a>. Phase 6 runs on a server, deployed by CI (entries 6.2 to 6.8); see <a href="/phase-6-serving/">Serving &amp; deploy</a>. Phase 6 has no "CLOSED" roll-up; of its two open "done when" items, the push-triggered deploy is now recorded (7.3) and the Godot latency is still open.
-
-| Carried forward | Status | Open items |
-|---|---|---|
-| `triage eval` with three tiers, 13 suites, a release baseline of 18 gated metrics, and a CI gate behind branch protection | E5 met: a worsened pull request (#98) was blocked; editing the baseline to hide it also failed | The cost of a live (tier 3) run was not recorded; tier 2 and 3 reports are committed by the author and cannot be re-run by CI |
-| The LLM judge's metric kept advisory | Judge vs owner Spearman 0.24, below the rule | A human rating of a sample of RAG answers (still none) |
-| A queue-based service: `api`, `worker`, `poller`, Postgres, Redis, in one image and one Compose stack | D1 to D8 met; on the Oracle arm64 server, live webhook median 5 s, p95 6 s (n = 12) on the test repository | **A live latency number for new Godot issues**: the poller watches Godot read-only, but no new issue had arrived when 6.8 was written |
-| CI image build, GHCR push by commit, guarded deploy job, health-gated rollback | The deploy job ran for real from `workflow_dispatch` on `main` (6.8); then the merge of release PR #119, a push to `main` (run 51111825243), deployed tag `8898564` (7.3) | <Verdict v="met" size="sm" /> **done**: a push to `main` deploys; the GHCR "unknown blob" push error needed a re-run twice |
-| The writer: allowlist + owner check, labels and one comment on the test repository only | Labels matched the model on 12 of 12 test issues, one comment each | Labels not rated for correctness; a GitHub App instead of the fine-grained token |
-| — | — | No backups (alerts now exist, Phase 7); the image is 2.9 GB (trimming not done); one server, synthetic issues from one author |
-
-## What Phase 7 hands over
-
-Phase 7 is done; see <a href="/phase-7-observability/">Observability</a>. From `results.md` "Phase 7.6 and Phase 7 roll-up":
-
-| Carried forward | Status at the end of Phase 7 | Open items |
-|---|---|---|
-| OpenTelemetry tracing across the webhook, the Redis queue, the worker and the GitHub write; collector and Tempo on the server | O1 met: 13 of 13 complete traces | **The poller trace path was not seen live** (the webhook won every race; unit test only) |
-| Prometheus metrics with an allowlisted label set; LLM tokens and computed cost | O4 met; three `/ask` requests cost $0.00069 computed | Cost is computed from list prices, not compared with the invoice |
-| Logs with trace ids shipped to Loki (7-day retention); four Grafana dashboards as code | O8 met: 27 of 28 panel queries return data | The trace-to-logs button was checked through Grafana's API, not clicked |
-| Seven alert rules, Alertmanager, Discord delivery | O6 met: a stopped worker alerted after 80 s, all four messages received | **`QueueBacklog` not fired live**; **`WorkerErrors` and `ApiServerErrors` have no unit tests**; **thresholds are not tuned on real traffic** |
-| Canary privacy checks across spans, metrics and logs | O2 met on the runs made (0 hits) | Error paths with real exceptions on the server and older logs were not scanned |
-| Tracing-overhead measurement | **O3 not met** in its official run (+9.2%); later runs -4.8% and +4.9% | The noise is as large as the effect; a longer, quieter benchmark would be needed to claim a number |
-| — | — | **No quality gauge or drift** (Phase 8); **label correctness never rated**; **Godot end-to-end latency still has no number** (the series accumulates on the server) |
-
-## Phase 8 · Monitoring, anomalies, feedback, retraining
-
-**Goal:** close the loop. Know when the model degrades, notice unusual events, learn from corrections.
-
-- **Delayed ground truth**: join predictions with the human labels that arrive later, using the 3-day window from Phase 0. Rolling 7- and 30-day macro-F1 next to the offline test score.
-- **Drift** with Evidently: text statistics, embedding drift, prediction and confidence distributions. Keep input drift, prediction drift and a measured drop in live accuracy separate.
-- **Anomaly detection** on daily new-issue counts, overall and per predicted area, comparing a rolling z-score on STL residuals with an Isolation Forest, evaluated on marked historical events. Phase 0 found stable releases lift weekly volume by a median of about 28% (4.x about 45%), so release dates are a known regressor, not anomalies.
-- **Feedback UI** (approve / correct / flag), with corrections stored as training and evaluation data.
-- **Retraining**: refresh → retrain → challenger vs champion on the latest labelled window → register only if it wins by a margin. Then shadow → canary → promote through the MLflow registry, with rollback as a registry stage change.
-
-*Adds:* anomaly detection, human feedback loops, retraining automation.
-*Done when:* the live-metric panel shows real numbers, an anomaly caught on historical data is documented, and one retraining cycle has run end to end with its decision recorded.
-
-## Phase 9 · Write-up
-
-README with the architecture, how to run it, a results table and screenshots. A project note for the personal site. Posts, one per finding worth telling (likely: why random splits lie for issue data, full fine-tuning vs LoRA on a small budget, what a reranker actually bought, monitoring with labels that arrive late). CV lines filled only from `results.md`.
-
-## The skills map: built vs planned
-
-The project exists to close specific gaps from AI/ML job postings (PLAN.md §1). Status after Phase 7:
-
-| Gap from the postings | Where | Status |
-|---|---|---|
-| Trained classification, NER, summarization models | Phases 1–3 | <Verdict v="kept" size="sm" /> classifier trained and evaluated; NER tagger trained (did not beat rules); summaries via an LLM API, evaluated |
-| Fine-tuning with defensible numbers (LoRA, before/after metrics) | Phase 2 | <Verdict v="kept" size="sm" /> full fine-tune vs LoRA r16 vs baseline, paired intervals |
-| Reranking in a RAG pipeline | Phases 3, 4 | <Verdict v="kept" size="sm" /> RAG pipeline built (retrieval, abstain gate, citations); duplicate reranking tested and <Verdict v="dropped" size="sm" />; hybrid fusion tested and not adopted |
-| Experiment tracking and LLMOps tools (MLflow, LangSmith/Langfuse, W&B) | Phases 1, 2, 5, 7 | <Verdict v="kept" size="sm" /> MLflow tracking + registry; versioned, hashed prompts and an eval harness with provenance (Phase 5); LLM tokens, computed cost and latency as metrics and span attributes (Phase 7); Langfuse not adopted |
-| Monitoring beyond logs: dashboards, alerts, owned metrics | Phases 7, 8 | <Verdict v="kept" size="sm" /> OpenTelemetry traces, Prometheus metrics, Loki logs, four Grafana dashboards and seven alerts delivered to Discord, on the server (Phase 7); owned cost and latency metrics; live quality metrics planned (Phase 8) |
-| Anomaly detection | Phase 8 | Planned (drift and anomaly detection are not built) |
-| A real MCP server | Phase 4 | <Verdict v="kept" size="sm" /> read-only stdio server, five tools, tested from the official Python client (Claude Code check open) |
-| Agent evaluation and human feedback loops | Phases 4, 5, 8 | LangGraph agent evaluated against the pipeline on pre-registered rules and rejected (Phase 4); LLM-judge validation against human ratings done (Phase 3) and enforced as a gating rule (Phase 5); <Verdict v="kept" size="sm" /> eval gates in CI; feedback UI planned |
-| Streaming, memory and guardrails in a named project | Phase 4 | <Verdict v="kept" size="sm" /> SSE progress events, Postgres conversation memory with retention, allowlist, budget and output guards, injection tests at four layers |
-| Deployment, CI/CD, containers | Phases 5, 6 | <Verdict v="kept" size="sm" /> one non-root image checked in CI, Compose stack, GHCR images by commit, guarded SSH deploy with health-gated rollback, running on an arm64 server; a push to `main` deploys (recorded in 7.3) |
-
-<Callout kind="interview" title="How to talk about unfinished phases">
-"The models, the RAG pipeline, the evaluation gate, the deployed service and its observability are built and evaluated. Live quality monitoring and retraining are designed but not built: here's the plan and the criteria I'll judge them by." That's a stronger answer than vague claims, and it shows you know what "done" means for each part.
+<Callout kind="interview" title="How to talk about what's still open">
+"Everything in the plan is built and evaluated. What I don't have yet is a prospective live quality number, because the first live labels mature on 2026-12-26; until then the monitoring shows a replay, and I say so." Naming the open items yourself is stronger than being asked about them.
 </Callout>

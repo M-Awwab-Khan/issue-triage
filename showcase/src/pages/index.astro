@@ -20,12 +20,14 @@ const phases = [
   { tag: "P5", name: "Evaluation as a system", date: "Dec 21–22", href: "/phase-5-evaluation/", done: true, line: "Golden sets, a metric gate with tolerances, versioned prompts and branch protection: a pull request that lowers a tracked metric cannot merge (shown on purpose)." },
   { tag: "P6", name: "Serving & deployment", date: "Dec 22", href: "/phase-6-serving/", done: true, line: "Queue-based service in Docker on an arm64 server, deployed by CI; shadow mode on Godot, labels and a comment only on the owner's test repo, median 5 s." },
   { tag: "P7", name: "Observability", date: "Dec 22–23", href: "/phase-7-observability/", done: true, line: "One OpenTelemetry trace per issue from webhook to GitHub write, Prometheus metrics with LLM cost, logs in Loki, four Grafana dashboards, alerts delivered to Discord." },
-  { tag: "P8–9", name: "Monitoring → retraining", date: "next", href: "/roadmap/", done: false, line: "Delayed-label live accuracy, drift and anomaly detection, a feedback UI, champion/challenger retraining, the write-up." },
+  { tag: "P8", name: "Monitoring & retraining", date: "Dec 23–24", href: "/phase-8-monitoring/", done: true, line: "Live quality from maintainers' late labels (scoring reproduces offline exactly), drift checks, a burst alert, a blind rating of 100 issues, one retraining cycle (challenger not promoted)." },
+  { tag: "P9", name: "Write-up & CV lines", date: "Dec 24", href: "/phase-9-write-up/", done: true, line: "README refreshed and twelve CV lines written only from results.md, with the template lines that would have been false removed." },
+  { tag: "→", name: "Open items", date: "watching", href: "/roadmap/", done: false, line: "First prospective live scores and drift verdict are expected in late December; Godot end-to-end latency still has no number." },
 ];
 ---
 <Base title="Overview" wide>
   <section class="hero">
-    <div class="eyebrow reveal">Portfolio project · Muhammad Awwab Khan · Phases 0–7 complete</div>
+    <div class="eyebrow reveal">Portfolio project · Muhammad Awwab Khan · All nine phases complete</div>
     <h1 class="reveal reveal-2">An ML system that triages GitHub issues, <em>with every number defended</em>.</h1>
     <p class="lede reveal reveal-3">
       For each new issue on <code>godotengine/godot</code> it predicts labels, extracts structured fields, finds earlier duplicates
@@ -63,6 +65,9 @@ const phases = [
     <Stat label="Issues with one complete trace, webhook → GitHub write" value="13 of 13" note="18 to 19 spans across api and worker · OpenTelemetry + Tempo" tone="good" />
     <Stat label="Stopped worker → alert in Alertmanager" value="80 s" note="rule: within 3 min · firing and resolved messages received on Discord" tone="good" />
     <Stat label="Tracing overhead on job time (official run)" value="+9.2%" note="rule ≤ 5% NOT met; repeats −4.8% and +4.9%: noise as large as the effect" tone="bad" />
+    <Stat label="Blind rating of 100 issues: owner vs model, area micro-F1" value="0.752" note="owner vs maintainers 0.775 · the model disagrees about as much as the maintainers do" tone="good" />
+    <Stat label="Burst detector on held-out history (28-day mean + 2 sd)" value="7 of 7" note="real events caught · 1.28 false alarms a month · no learned method beat it" tone="good" />
+    <Stat label="Retraining cycle 1: challenger vs champion, area macro-F1" value="+0.014" note="[-0.011, +0.035] · rule R2 not met, so NOT promoted" tone="bad" />
   </div>
 
   <h2 id="scoreboard">The scoreboard: rules fixed before the results</h2>

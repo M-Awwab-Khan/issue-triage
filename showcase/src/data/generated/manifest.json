@@ -157,6 +157,38 @@
   "obs_o9_logs_run": {
    "source": "eval/reports/o9_logs_run.json",
    "sha256": "7ec9a3a125e3e261ad25a7b434b0599ff466c151920accd087559c28a1216af4"
+  },
+  "mon_l1_full": {
+   "source": "eval/reports/l1_full.json",
+   "sha256": "08ee7889cd447ce1a8afbcfe8f984af5cf9f03cf9d12e99b4425049693efe9c0"
+  },
+  "mon_drift_offline": {
+   "source": "eval/reports/drift_offline.json",
+   "sha256": "11c1e12548e8c4302d9bab82c2c871603ea0f723dc879c635d884566f07f9063"
+  },
+  "mon_drift_full": {
+   "source": "eval/reports/drift_full.json",
+   "sha256": "1d8a59ae89f72adaf00e2aa793f5d477264f857ccbbafc908ed3d37321f489b0"
+  },
+  "mon_anomaly_held": {
+   "source": "eval/reports/anomaly_held.json",
+   "sha256": "497ce30e826ba42dbb828d7841226b2fd9e91f996cbdcd131fb2d03583cffb6d"
+  },
+  "mon_anomaly_params": {
+   "source": "eval/reports/anomaly_params.json",
+   "sha256": "3249af5694de7d34ee50af8a867c54ce5898b6fb09dfa12e329770ee2473ac84"
+  },
+  "mon_burst_replay": {
+   "source": "eval/reports/burst_replay.json",
+   "sha256": "f41f2df2c3ed61ae06c35c5ae18251180131272301b2e3aea0d6c063b561f6d2"
+  },
+  "mon_cycle1": {
+   "source": "eval/reports/cycle1.json",
+   "sha256": "38a222dcda15fef548460934b8a2bf97777d05cdc0403919a07b1b9c26194701"
+  },
+  "eval_tier2_latest": {
+   "source": "eval/reports/tier2_latest.json",
+   "sha256": "a98a330f316ea2657c786af9f4268334105dbfc47a670e349449363c1b473839"
   }
  }
 }
