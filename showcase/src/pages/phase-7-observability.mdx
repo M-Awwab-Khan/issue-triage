@@ -1,0 +1,377 @@
+---
+layout: ../layouts/Chapter.astro
+title: "Phase 7 · Observability"
+eyebrow: "Phase 7 · Dec 22–23"
+lede: "For any issue the server handles, you can now see what happened, how long each step took, what an LLM call cost, and get told when something breaks: traces, metrics, logs and alerts on the same small ARM server, with no issue text in any of them."
+status: "Done 2026-12-23 (O3 not met in its official run, stated below)"
+files:
+  - src/triage/service/tracing.py
+  - src/triage/service/obs.py
+  - src/triage/service/logs.py
+  - src/triage/service/llm_obs.py
+  - deploy/observability/
+  - scripts/phase7/
+tldr:
+  - "<strong>One trace per issue:</strong> OpenTelemetry spans from the signed webhook, across the Redis queue (the trace context rides inside the job), through the worker's classify, extract and duplicate-search steps, to the GitHub write. 13 of 13 live issues had a complete trace (O1)."
+  - "<strong>Where the time goes:</strong> in the screenshot trace (18 spans, 2.95 s) the GitHub write is 1,913 ms, <strong>65%</strong> of the job; the models take 240 ms (classify) and 179 ms (duplicate search)."
+  - "<strong>Metrics, logs, cost:</strong> Prometheus metrics for predictions, queue, jobs and LLM tokens; LLM cost <em>computed</em> from list prices ($0.00069 for three answer requests); every log line carries its trace id in Loki; four dashboards provisioned from JSON (O4, O8)."
+  - "<strong>Alerts reach a human:</strong> stopping the worker put <code>ProcessDown</code> into Alertmanager after 80 s and the owner received the Discord messages (O6). No issue text in 80 traces, 849 label values or any log line (O2)."
+  - "<strong>Not met, reported:</strong> the tracing-overhead rule failed in its official run (+9.2% against a 5% allowance); repeats gave −4.8% and +4.9%, so the noise is as large as the effect (O3)."
+---
+import Callout from "../components/Callout.astro";
+import RuleCard from "../components/RuleCard.astro";
+import Stat from "../components/Stat.astro";
+import Source from "../components/Source.astro";
+import CodeExcerpt from "../components/CodeExcerpt.astro";
+import Flow from "../components/diagrams/Flow.astro";
+import Telemetry from "../components/diagrams/p7-telemetry.astro";
+import Lines from "../components/charts/Lines.tsx";
+import Bars from "../components/charts/Bars.tsx";
+import { RULES } from "../data/rules";
+import o1 from "../data/generated/obs_o1_server_run.json";
+import o4 from "../data/generated/obs_o4_server_run.json";
+import o9 from "../data/generated/obs_o9_logs_run.json";
+
+## The problem
+
+After Phase 6 the system ran on a server, but it was a black box. If a new issue took 20 seconds instead of 5, nothing said whether GitHub was slow, the model was slow, or a job sat in the queue. If the worker died, nobody would know until someone looked. And the plan's last two phases (live accuracy, drift, retraining) need somewhere to put their numbers.
+
+Phase 7's "done when" is concrete: **one screenshot of a single trace from webhook to the stored result with timings (and, for an answer request, down to the LLM call with tokens and cost), dashboards with live data, and one alert fired on purpose and received.**
+
+Two constraints from earlier phases carry over and shape everything:
+
+- **No issue text anywhere** (privacy rule D8 from Phase 6). Spans, metric labels and logs may hold ids, sizes, timings, model and prompt versions, label names and counts. Never titles, bodies, comments or user names.
+- **Telemetry must never hurt the service.** Exporting is asynchronous and bounded; a down collector must not slow or fail a job.
+
+## The three pillars, and what each one answers
+
+<div class="grid-3">
+  <div class="card">
+    <h4>Traces · "where did the time go?"</h4>
+    <p class="small">A <strong>trace</strong> is the story of one request: a tree of <strong>spans</strong>, each a named, timed step with attributes. One trace id ties together work done in different processes, here the API and the worker.</p>
+  </div>
+  <div class="card">
+    <h4>Metrics · "how is it doing overall?"</h4>
+    <p class="small">Numbers aggregated over time: counters (predictions made), gauges (queue depth now), histograms (distribution of job times). Cheap to keep for weeks, good for dashboards and alerts. They cannot tell you about one issue.</p>
+  </div>
+  <div class="card">
+    <h4>Logs · "what exactly happened?"</h4>
+    <p class="small">Lines of text, one per event. Here every line carries the trace id, so from a slow span you can jump to the log lines written during it, and back.</p>
+  </div>
+</div>
+
+<Telemetry />
+
+Everything runs in the same Docker Compose stack as the app on the Oracle Always Free machine, bound to `127.0.0.1`. Grafana is reached through an SSH tunnel (`ssh -L 3000:127.0.0.1:3000`), so no new public port and no new login page exists.
+
+<Callout kind="why" title="Why self-hosted Tempo, Prometheus, Loki and Grafana, and not Langfuse or Grafana Cloud">
+The plan named Langfuse for LLM traces and cost. Self-hosted it needs ClickHouse and more services, too heavy for this machine; the hosted version would send issue content to a third party. Grafana Cloud's free tier would also move data off the server. Tempo was chosen over Jaeger because it plugs into Grafana and links directly to Loki. The collector sits between the app and Tempo because it is the standard seam: the app speaks OTLP and does not care where traces end up.
+</Callout>
+
+<Source entry="Phase 7 design: traces, metrics, logs and alerts on the Oracle server, no issue text anywhere, rules fixed before any code" file="decisions" />
+
+## Traces: one story per issue
+
+### How a trace crosses the queue
+
+The hard part of tracing this system is the Redis queue. The webhook handler runs in the `api` container; the work happens later in the `worker` container. An HTTP call carries trace context in a header automatically, but a message on a queue doesn't. So the job itself carries it: when the API enqueues a job it adds the W3C `traceparent` (trace id and parent span id) and the enqueue time; the worker reads them back, starts its spans as children of the webhook span, and records a `queue.wait` span covering the time the job sat in Redis.
+
+<CodeExcerpt file="src/triage/service/tracing.py" symbol="inject" title="the API side: put the current span's identity into the job" />
+
+<CodeExcerpt file="src/triage/service/tracing.py" symbol="record_queue_wait" title="the worker side: a queue.wait span from the enqueue time" notes={[
+  { at: "start_time=start", text: "The span starts at the moment the API enqueued the job, not when the worker picked it up, so its length is the real waiting time." },
+  { at: "context=ctx", text: "Parent is the context extracted from the job, which is what makes the API and worker spans one trace." },
+]} />
+
+Three deliberate deviations from the plan, recorded before the measurements:
+
+- **Redis is not auto-instrumented.** The worker blocks on Redis about once a second, which would make about 86,000 spans a day with no information. The queue hop is traced by hand instead.
+- **The poller's list calls are not traced.** Almost every poll is `304 Not Modified`; a root trace starts only for an issue that is actually queued.
+- **One `dup.search` span**, not separate embed and rerank spans: the duplicate search embeds and searches in one call, and the reranker was dropped in Phase 3.
+
+Exceptions are recorded by type name only, because an exception message can quote issue text.
+
+### The headline trace
+
+This is the screenshot the plan asked for, taken by the owner in Grafana (Tempo): one new issue on the test repository, from the signed webhook to the GitHub write.
+
+<figure class="shot">
+  <img src="/figures/trace-webhook-to-github.png" alt="Grafana trace view of one webhook request: 18 spans in 2.95 s across triage-api and triage-worker; worker.job contains ingest.fetch, triage.classify, triage.extract, dup.search, an INSERT and github.write, which is made of two GET and two POST calls and is the longest bar." width="100%" loading="lazy" />
+  <figcaption>One trace, 18 spans, 2.95 s, across two services (<code>triage-api</code>, <code>triage-worker</code>). The longest bar is <code>github.write</code>. Screenshot: <code>docs/img/trace-webhook-to-github.png</code>.</figcaption>
+</figure>
+
+Reading it top to bottom, with the values the run recorded (the screenshot's own labels show the same numbers):
+
+<div class="table-wrap">
+<table>
+<thead><tr><th>Span</th><th>Service</th><th class="num">Time</th><th>What it is</th></tr></thead>
+<tbody>
+<tr><td><code>webhook.receive</code></td><td>api</td><td class="num">2.1 ms</td><td>Signature checked, job queued. Exists only for an accepted new issue.</td></tr>
+<tr><td><code>queue.wait</code></td><td>worker</td><td class="num">under 1 ms</td><td>Time in Redis before the worker took the job.</td></tr>
+<tr><td><code>worker.job</code></td><td>worker</td><td class="num">2.94 s</td><td>The whole job; the parent of everything below.</td></tr>
+<tr><td><code>ingest.fetch</code></td><td>worker</td><td class="num">597 ms</td><td>Fetch the issue text from GitHub (one GET).</td></tr>
+<tr><td><code>triage.classify</code></td><td>worker</td><td class="num">240 ms</td><td>ONNX label model (areas, type, flags).</td></tr>
+<tr><td><code>triage.extract</code></td><td>worker</td><td class="num">0.6 ms</td><td>Widened rule extractor.</td></tr>
+<tr><td><code>dup.search</code></td><td>worker</td><td class="num">179 ms</td><td>Embed and search the similar-issue index.</td></tr>
+<tr><td><code>INSERT</code></td><td>worker</td><td class="num">1.2 ms</td><td>Store the result row (auto-instrumented psycopg).</td></tr>
+<tr class="hl"><td><code>github.write</code></td><td>worker</td><td class="num">1,913 ms</td><td>Labels and the comment: four HTTP calls, <strong>65%</strong> of the job.</td></tr>
+</tbody>
+</table>
+</div>
+
+The same trace as text, exported by `scripts/phase7/trace_tree.py`, with each span's attributes:
+
+<CodeExcerpt file="eval/reports/o9_trace_issue.txt" start={1} end={20} lang="text" title="the issue path, span by span" />
+
+<Callout kind="takeaway" title="What one trace told us that no benchmark had">
+On the owner's short synthetic issues a job is about 2.2 s on the server and **65% of it is the GitHub write** (four calls of 252 to 734 ms each). The models are not the bottleneck. On real Godot issues, with long bodies and pasted logs, the engine takes about 3.8 s against 0.44 s on synthetic ones, so on 2 ARM cores one worker handles about 15 real issues a minute. That last figure is an estimate from the engine time, not a measurement on a real burst.
+</Callout>
+
+### The answer path, down to the LLM call
+
+The second half of the headline artefact is an `/ask` request. There the trace shows the follow-up rewrite call, retrieval, and the answer call, each LLM span carrying the provider, prompt version, token counts and a **computed** cost:
+
+<CodeExcerpt file="eval/reports/o9_trace_ask.txt" start={1} end={21} lang="text" title="an answer request: rewrite, retrieve, answer" />
+
+The rewrite call took 169 input and 115 output tokens in 3.1 s; retrieval 151 ms (5 chunks, top score 0.7554); the answer call 2,389 input and 338 output tokens in 6.8 s.
+
+<Callout kind="caveat">
+This half of the O9 rule rests on text, not a picture: the screenshot covers the issue path; the model call with tokens and cost is shown as the exported span list above.
+</Callout>
+
+<Source entry="Phase 7.3 and 7.4 · tracing and LLM cost on the server · O1 met, O2 met, O4 met, O5 met on failures, O3 NOT met in its official run (+9.2%)" />
+
+## Metrics: Prometheus
+
+The worker, the poller and the API each expose a `/metrics` endpoint (worker and poller on ports 9101 and 9102 inside the Compose network). Prometheus scrapes them and keeps 15 days.
+
+### Counters, gauges, histograms
+
+- A **counter** only goes up: `triage_predictions_total{target, label}`, `triage_worker_jobs_total{outcome}`, `llm_tokens_total`. You look at its rate or its increase over a window.
+- A **gauge** is a value now: `triage_queue_depth{state}` (stream, pending, dead).
+- A **histogram** counts observations into buckets: `triage_job_duration_seconds`, `triage_confidence`, `triage_e2e_seconds{repo}`. Quantiles are estimated from the buckets, which is why the dashboard's median end-to-end time was **7.5 s** (bucket estimate) while the exact median from GitHub's timestamps for the same 12 issues was **6 s**. The histogram is for trends and alerts; exact numbers come from the source system.
+
+### What exists after a run (rule O4)
+
+After a live run of 12 synthetic issues (median 6 s, p95 9 s, max 24 s end to end), Prometheus held: the HTTP request duration histogram (250 requests, mostly the scrapes themselves); `triage_predictions_total` (13 area labels and 12 type labels for 12 issues); `triage_confidence`; `triage_abstentions_total{target="area"}` (value 0, every issue got an area); three `triage_queue_depth` series, all 0 after the run; `triage_job_duration_seconds` and `triage_e2e_seconds` with count 12; ingest-lag series for Godot and the test repository. 180 series with the `triage_` prefix in all. The LLM metrics arrived with 7.4: after 3 real `/ask` requests (5 model calls), `llm_tokens_total` showed 6,714 input and 656 output tokens for answers, 169 and 115 for rewrites.
+
+<Callout kind="why" title="Why ingest lag became a timestamp">
+The plan's `ingest_lag_seconds` ("now minus the newest issue time") grows without limit on a quiet repository, so it would page someone every night for nothing. It is stored instead as the timestamp of the newest issue seen (`triage_newest_issue_timestamp_seconds`), shown as a dashboard line, and never alerted on. Stuck ingestion is detected from the poller's last successful poll.
+</Callout>
+
+### Label allowlist and cardinality
+
+Every distinct combination of label values is a separate time series. Put an issue number or a user name in a label and the series count grows without bound, and issue text could leak into Prometheus. So the label names are a fixed allowlist, and a test fails if any series carries another:
+
+<CodeExcerpt file="src/triage/service/obs.py" start={32} end={37} title="the only label names a series may carry (rule O2)" />
+
+### LLM tokens and computed cost
+
+The model is paid per token, so every call records its tokens and a cost computed from a price table in the repository (`configs/llm_prices.json`, the wiro.ai list prices: $0.06 per million input and $0.36 per million output tokens):
+
+$$
+\text{cost} = \frac{n_\text{in}\cdot p_\text{in} + n_\text{out}\cdot p_\text{out}}{10^{6}}
+$$
+
+<CodeExcerpt file="src/triage/service/llm_obs.py" symbol="cost_usd" title="cost from token counts; None for a model without a price row" />
+
+The three `/ask` requests cost **$0.00069 computed** ($0.000639 for answers plus $0.0000515 for the rewrite), checked by hand against the token counts. A model without a price row is counted in `llm_unpriced_requests_total` instead of silently counting as free. The cost is computed from list prices, not billed; the provider's invoice was not compared. Cost per issue on the queue path is zero, because the worker does not call the model.
+
+<Source entry="Phase 7.2 · metrics, Prometheus and Grafana on the server · O4 met except the LLM metrics (7.4), O7 met, O2 tested" />
+
+## Logs: trace ids in Loki
+
+Every log line of the api, worker and poller carries `trace_id=<32 hex>` (or `-` outside a span), on stdout and in Loki. Loki keeps 7 days. Labels are only `service` and `level`; the trace id stays in the line, because a label with millions of values would blow up Loki's index.
+
+The lines get to Loki through a small handler of our own that POSTs to Loki's push API from a bounded background queue, not through the OpenTelemetry logs SDK. SDK 1.46 has no logging handler any more (the module is deprecated), and a standard-library handler is easier to defend and to test.
+
+<CodeExcerpt file="src/triage/service/logs.py" symbol="LokiHandler.emit" title="never block, never raise, never ship a traceback" notes={[
+  { at: "exc_info: None", text: "The line is formatted without its traceback: a traceback can quote the input that failed. Only the exception's type name is appended." },
+  { at: "put_nowait", text: "The job's thread only appends to a bounded queue. If it is full the line is dropped and counted, so a slow or dead Loki never slows a job." },
+]} />
+
+In the 30 minutes after the deploy Loki held 135 lines (api 13, worker 100, poller 22); 113 carried a real trace id. Searching Loki for the canary issue's trace id returned 16 lines from `triage-api` and `triage-worker`.
+
+<Source entry="Phase 7.5 · logs with trace ids in Loki, four dashboards · O2 met for logs, O8 provisioned (not yet looked at), O3 re-run +4.9%" />
+
+## Dashboards as code
+
+Four dashboards are committed as JSON in `deploy/observability/dashboards/` and provisioned into Grafana on start: **service/API**, **ingest** (queue, jobs and latency), **model** (predictions and confidence) and **LLM** (tokens, cost, latency). Two panels show logs. The owner opened all four in Grafana over the SSH tunnel and they loaded correctly; separately, every panel's query was run on the server for the last 6 hours and **27 of 28 return data**. The empty one is "Warnings and errors", a log panel with nothing to show because nothing warned or errored in that window, so that panel is not shown to work with data.
+
+The end-to-end latency on the test repository across the three Phase 7 server runs, each 12 synthetic issues:
+
+<Lines client:load title="New issue to labels + comment, per issue, on the server" subtitle="Seconds, from GitHub's own timestamps; 12 synthetic issues per run" series={[
+  { name: "7.2 run", color: "s2", points: o4.rows.map((r, i) => ({ x: i + 1, y: r.latency_s })) },
+  { name: "7.3 run", color: "s1", points: o1.rows.map((r, i) => ({ x: i + 1, y: r.latency_s })) },
+  { name: "7.5 run", color: "s3", points: o9.rows.map((r, i) => ({ x: i + 1, y: r.latency_s })) },
+]} yDigits={0} xLabel="issue (creation order)" hline={{ y: 30, label: "D5: median must be ≤ 30 s" }} note="Medians 6 s, 5.5 s and 5 s. The first issue of a run is often the slowest (an idle worker). All runs are synthetic issues from one author." />
+
+## Alerts that reach a human
+
+Seven alert rules are plain Prometheus YAML in the repository, evaluated by Prometheus and sent by Alertmanager (v0.28.1) to a Discord channel webhook. The webhook URL lives only in the server's `.env` and in memory inside the container; it is in no file in the repository and in no alert text. Messages carry the alert name and a numeric summary only.
+
+<div class="table-wrap">
+<table>
+<thead><tr><th>Alert</th><th>Fires when</th><th>Severity</th><th>Tested</th></tr></thead>
+<tbody>
+<tr><td><code>ProcessDown</code></td><td>api, worker or poller unreachable for 1 min</td><td>critical</td><td>unit test + live</td></tr>
+<tr><td><code>QueueBacklog</code></td><td>more than 20 jobs waiting for 3 min</td><td>warning</td><td>unit test only</td></tr>
+<tr><td><code>DeadLetters</code></td><td>any dead-lettered job</td><td>warning</td><td>unit test</td></tr>
+<tr><td><code>WorkerErrors</code></td><td>more than 3 failed jobs in 10 min</td><td>warning</td><td>none</td></tr>
+<tr><td><code>IngestStuck</code></td><td>no successful poll for 5 min (last-success time, so a quiet repository does not alert)</td><td>critical</td><td>unit test</td></tr>
+<tr><td><code>ApiServerErrors</code></td><td>5xx above 0.05 per second for 5 min</td><td>warning</td><td>none</td></tr>
+<tr><td><code>LlmDailyCost</code></td><td>computed cost over 24 h above USD 0.25</td><td>warning</td><td>unit test + live</td></tr>
+</tbody>
+</table>
+</div>
+
+`promtool test rules` covers 5 of the 7 alerts; `WorkerErrors` and `ApiServerErrors` have no unit test.
+
+<CodeExcerpt file="deploy/observability/rules.yml" start={14} end={27} lang="yaml" title="two of the rules: 'for' is how long the condition must hold" />
+
+### The live test
+
+<Flow label="ProcessDown live test" steps={[
+  { kind: "process", title: "19:00:25 UTC", body: "Worker stopped on purpose." },
+  { kind: "record", title: "+80 s", body: "ProcessDown in Alertmanager (design allows about 2 min: 1 min 'for', 30 s evaluation, 10 s grouping)." },
+  { kind: "source", title: "Discord", body: "Firing message received by the owner." },
+  { kind: "process", title: "19:02:28 UTC", body: "Worker restarted." },
+  { kind: "record", title: "Resolved", body: "Resolved notice sent and received. The 3-minute limit of O6 held with 100 s to spare." },
+]} />
+
+The second alert, `LlmDailyCost`, was fired by temporarily lowering its threshold from 0.25 to 0.0005 USD: it reached Alertmanager after **20 s** (the 24-hour computed increase was 0.00087 USD) and resolved when the threshold was restored. In total **4 notifications sent, 0 failed**, and the owner confirmed all four messages arrived, with no issue text.
+
+<Callout kind="honest" title="Two failed attempts, and why">
+The cost alert did not fire on the first two tries. The rules file had been edited on the server with `sed -i`, which writes a new file; the container's single-file bind mount still pointed at the old copy, so Prometheus never saw the change. Found by checking the file inside the container. The real threshold (0.25) was restored and Prometheus recreated to re-bind it. Also stated: the alert tested live for O6 is `ProcessDown`, not the queue-depth rule. `QueueBacklog` needs a backlog of more than 20 jobs and is covered by its unit test only.
+</Callout>
+
+### Nothing exposed
+
+From outside, ports 3000, 3100 (Loki), 3200, 4317, 4318, 5432, 6379, 8000, 9090, 9093 (Alertmanager), 9101 and 9102 time out; only 22 and 443 answer (rule O7, checked again after Loki and Alertmanager were added).
+
+<Source entry="Phase 7.6 and Phase 7 roll-up · alerts fired live and received · O6 met; O8 and O9 amended below" />
+
+## Privacy: the canary method (O2)
+
+How do you prove issue text never reaches telemetry? Plant a unique string and search for it everywhere. The canary `CANARY-7f3a9c` was put in the title and body of a test issue, which was triaged normally (its trace is one of the 13). Afterwards the full text of all 80 traces Tempo held for the previous 50 minutes, 849 Prometheus label values and every log line of six containers were searched: **0 matches**. The 7.5 run repeated it for logs with `CANARY-b81d44`: 0 matches in all 135 Loki lines and in the docker logs. A unit test also fails if any metric label name falls outside the allowlist.
+
+<Callout kind="caveat">
+Not covered: logs rotated before the scan, error paths with the canary on the live server (unit-tested only), and the Postgres rows (they hold no text by design D8, not rechecked here).
+</Callout>
+
+## Does tracing slow the service? (O3, O5)
+
+The rule, fixed before measuring: median job time with tracing on is at most **5% or 50 ms, whichever is larger**, above tracing off; at least 30 jobs each, alternating. Method: 8 blocks alternating on and off (32 jobs per mode), one job at a time on existing test-repo issues, job time from the worker's duration histogram, three unmeasured warm-up jobs after each restart.
+
+<Bars client:load title="Tracing on minus off, median job time" subtitle="Percent; the same protocol run several times. Allowance: 5% (or 50 ms if larger)" domain={[-15, 12]} digits={1} unit="%" ref1={{ value: 5, label: "5% allowance" }} rows={[
+  { label: "Official run (O3)", value: 9.2, color: "bad", note: "on 2,405 ms, off 2,203 ms: +202 ms against an allowance of 110 ms" },
+  { label: "Repeat", value: -4.8, color: "s1", note: "on 2,037 ms, off 2,139 ms: −102 ms; the sign flipped" },
+  { label: "Repeat with logs (7.5)", value: 4.9, color: "s1", note: "on 2,039 ms, off 1,945 ms: +94 ms against 97 ms allowed, inside by 3 ms" },
+  { label: "Godot, read-only (exploratory)", value: 0.1, color: "base", note: "on 4,086 ms, off 4,082 ms; no GitHub write; not part of the rule" },
+  { label: "O5: exporter failing vs normal", value: -12.6, color: "base", note: "1,987 ms vs 2,273 ms; 0 failed jobs; read as noise" },
+]} note="Engine time (the three model steps) moved by at most 17 ms between modes in every run. The differences are on the GitHub-write path, where single calls range from 252 to 734 ms." />
+
+<Callout kind="honest" title="Why +9.2% stays 'not met'">
+The rule was written before the run and the official run failed it. A repeat of the identical protocol gave −4.8%, so part of the +9.2% is run-to-run noise: block means differ by up to about 470 ms in both directions. But "the second run passed" is not how a pre-registered rule works; you don't get to keep re-rolling until one passes. What the evidence supports: no run showed an engine-time cost (engine medians within 17 ms), and the Godot run with no GitHub write showed +0.1%. What it does not support: a claim that the true overhead is below 5%.
+</Callout>
+
+**O5, isolation.** The collector wasn't stopped (CI had started it); instead the worker's exporter was pointed at a closed port, so every export failed with connection refused. 16 jobs per mode: **0 failed jobs**; the median with exports failing was 12.6% *faster*. That is outside a literal "within 10%" band in the direction that shows no slowdown, so it is read as noise. Met on failures; the timing clause is not cleanly met. The lost spans were not counted.
+
+## The rules, and what happened
+
+{RULES.filter((r) => r.phase === "Phase 7").map((r) => <RuleCard id={r.id} title={r.title} verdict={r.verdict} rule={r.rule} outcome={r.outcome} date={r.date} />)}
+
+## Done-when check
+
+<div class="table-wrap">
+<table>
+<thead><tr><th>PLAN.md asks for</th><th>Status</th><th>Evidence</th></tr></thead>
+<tbody>
+<tr><td>A single trace from webhook to LLM call with cost attached</td><td>met, half as a picture</td><td>Grafana screenshot of the issue path; the LLM call with tokens and cost as exported text</td></tr>
+<tr><td>Dashboards populated with live data</td><td>met</td><td>owner opened all four; 27 of 28 panel queries return data</td></tr>
+<tr><td>One alert fired on purpose and received</td><td>met</td><td>ProcessDown after 80 s and LlmDailyCost after 20 s; 4 messages received</td></tr>
+</tbody>
+</table>
+</div>
+
+<div class="grid-3">
+  <Stat label="Complete traces on live issues" value="13 of 13" note="webhook path; poller path unit-tested only" tone="good" />
+  <Stat label="Canary hits across traces, metrics, logs" value="0" note="80 traces, 849 label values, all log lines" tone="good" />
+  <Stat label="Monitoring stack memory" value="~1 GiB" note="of the server's 11.7 GiB; 2.1 GiB used in total after Loki" />
+</div>
+
+## What Phase 7 did not do
+
+- **Quality gauges and drift** (live macro-F1 against maintainers' delayed labels, input drift) belong to Phase 8.
+- **Label correctness has never been rated**; the dashboards show what the model predicts, not whether it is right.
+- **No Godot end-to-end latency number yet.** The `triage_e2e_seconds{repo="godotengine/godot"}` series accumulates on the server's poller.
+- **LLM cost so far under 0.002 USD computed**, from list prices, not billed.
+
+<Callout kind="caveat" title="Limits">
+Synthetic test-repo issues from one author, one server, short windows. Alert thresholds are the owner's choices, not tuned on real traffic. Cost is computed from list prices, not billed. The trace-to-logs buttons in Grafana are provisioned, but in 7.5 they were checked through Grafana's API, not clicked.
+</Callout>
+
+## Interview questions for this phase
+
+<details>
+<summary>How would you debug a slow request from one trace?</summary>
+
+Open the trace and look at the widest bar under `worker.job`. In our headline trace that is `github.write` at 1,913 ms of 2,946 ms, split into four HTTP calls, so the fix would be on the GitHub side (fewer calls, or batching labels and comment), not the model. If `queue.wait` were wide, the worker was busy or down (check the queue-depth gauge). If `triage.classify` were wide, compare with the model dashboard: on real Godot text the engine is about 3.8 s against 0.44 s on synthetic issues. Then jump from the span to its log lines with the trace id.
+
+</details>
+
+<details>
+<summary>How does one trace cover two containers and a queue?</summary>
+
+HTTP calls propagate context in headers, but a Redis message doesn't. So the API writes the W3C `traceparent` and the enqueue time into the job; the worker extracts it, makes its spans children of the webhook span, and creates a `queue.wait` span starting at the enqueue time. 13 of 13 live issues had one complete trace across `triage-api` and `triage-worker`.
+
+</details>
+
+<details>
+<summary>Why did you report +9.2% as not met when later runs passed?</summary>
+
+Because the rule was fixed before the run and the official run failed it. Re-running until a run passes is the same mistake as tuning on a test set. I report all runs: +9.2%, −4.8%, +4.9%, and +0.1% on read-only Godot. The honest reading is that the noise between identical runs (about ±5%) is as large as the effect, so I can't claim the overhead is under 5%. I can say the model steps showed no measurable cost (engine medians within 17 ms).
+
+</details>
+
+<details>
+<summary>How do you know no issue text reaches your telemetry?</summary>
+
+A canary: a unique string in the title and body of a real test issue, then a search of every exported span, every Prometheus label value and every log line. 0 hits in 80 traces, 849 label values and all container logs, in two runs with two canaries. Plus structural guards: a label-name allowlist enforced by a test, exceptions recorded by type name only, and the log handler strips tracebacks.
+
+</details>
+
+<details>
+<summary>Counter, gauge or histogram: which did you use where?</summary>
+
+Counters for things that only increase (predictions, jobs by outcome, tokens, cost); a gauge for the queue depth right now; histograms for distributions (job time, confidence, end-to-end latency). Histogram quantiles are bucket estimates: the dashboard said a median of 7.5 s where GitHub's timestamps gave exactly 6 s for the same issues. Exact numbers come from the source; histograms are for trends and alerts.
+
+</details>
+
+<details>
+<summary>Why not put the issue number or repository in every metric label?</summary>
+
+Cardinality. Every distinct label combination is a separate time series, so an issue-number label grows without bound and makes Prometheus slow and expensive, and labels are also a privacy leak path. Labels come from a fixed allowlist; `repo` is allowed only because it is the small configured list of watched repositories.
+
+</details>
+
+<details>
+<summary>What does an alert need to be useful, and how did you test yours?</summary>
+
+It must fire on a real problem, not on normal quiet (that's why stuck ingestion uses the last successful poll, not the age of the newest issue), and it must reach a person. Each rule is YAML in the repo with `promtool` unit tests (5 of 7). Live: I stopped the worker and `ProcessDown` reached Alertmanager in 80 s, inside the 3-minute rule; the cost alert fired in 20 s with a temporarily lowered threshold; the owner received all four Discord messages.
+
+</details>
+
+<details>
+<summary>How would you know the model got worse in production, when labels arrive days later?</summary>
+
+Phase 7 gives the plumbing but not the answer. Today the model dashboard shows prediction mix and confidence, which can reveal prediction drift but not accuracy. Phase 8 adds a job that joins stored predictions with the maintainers' labels once they settle (90%+ of bug labels within 3 days from the Phase 0 latency analysis) and exports rolling live macro-F1 as a gauge next to the offline test score, with an alert on a drop.
+
+</details>
+
+<details>
+<summary>Why build your own log handler instead of using OpenTelemetry for logs?</summary>
+
+The SDK version in use (1.46) no longer ships a logging handler; that module is deprecated. A small standard-library handler that pushes to Loki from a bounded queue is easy to test for the two properties that matter: it never blocks a job (a full queue drops and counts) and it never ships a traceback (type name only).
+
+</details>

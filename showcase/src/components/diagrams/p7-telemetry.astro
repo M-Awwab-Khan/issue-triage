@@ -1,0 +1,87 @@
+---
+// Phase 7 telemetry on the server: three signals out of the app, one Grafana in front, alerts to Discord.
+// Everything except Caddy's two paths is bound to 127.0.0.1 and reached over an SSH tunnel.
+---
+<figure class="p7t" aria-label="Telemetry topology on the server">
+  <div class="wrap">
+    <svg viewBox="0 0 940 470" role="img" aria-label="api, worker and poller send spans to the collector and Tempo, expose metrics to Prometheus, and push logs to Loki; Grafana reads all three; Prometheus rules go to Alertmanager and Discord">
+      <defs>
+        <marker id="p7a" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="var(--ink-2)" /></marker>
+        <marker id="p7b" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="var(--accent)" /></marker>
+      </defs>
+
+      <rect x="10" y="10" width="920" height="400" rx="12" class="zone" />
+      <text x="24" y="32" class="zl">ORACLE A1 SERVER · DOCKER COMPOSE · MONITORING BOUND TO 127.0.0.1</text>
+
+      <!-- app services -->
+      <g class="app">
+        <rect x="34" y="60" width="170" height="54" rx="8" /><text x="48" y="83" class="t">api</text><text x="48" y="101" class="s">webhook.receive · /ask</text>
+        <rect x="34" y="140" width="170" height="54" rx="8" /><text x="48" y="163" class="t">worker</text><text x="48" y="181" class="s">worker.job and child spans</text>
+        <rect x="34" y="220" width="170" height="54" rx="8" /><text x="48" y="243" class="t">poller</text><text x="48" y="261" class="s">poller.enqueue (queued only)</text>
+      </g>
+      <rect x="34" y="300" width="170" height="40" rx="8" class="redis" /><text x="48" y="325" class="s">Redis job: traceparent + enqueue time</text>
+      <path d="M120,114 L120,140" class="hop" marker-end="url(#p7a)" />
+      <text x="128" y="132" class="m">queue.wait</text>
+
+      <!-- signals -->
+      <rect x="300" y="60" width="170" height="54" rx="8" class="sig" /><text x="314" y="83" class="t">OTel Collector</text><text x="314" y="101" class="s">OTLP in, batches out</text>
+      <rect x="540" y="60" width="150" height="54" rx="8" class="store" /><text x="554" y="83" class="t">Tempo</text><text x="554" y="101" class="s">traces · 7 days</text>
+      <rect x="300" y="150" width="170" height="54" rx="8" class="sig" /><text x="314" y="173" class="t">Prometheus</text><text x="314" y="191" class="s">scrapes /metrics · 15 days</text>
+      <rect x="300" y="240" width="170" height="54" rx="8" class="sig" /><text x="314" y="263" class="t">LokiHandler (own)</text><text x="314" y="281" class="s">bounded queue, never waits</text>
+      <rect x="540" y="240" width="150" height="54" rx="8" class="store" /><text x="554" y="263" class="t">Loki</text><text x="554" y="281" class="s">logs · 7 days</text>
+
+      <path d="M204,87 L300,87" class="hop" marker-end="url(#p7a)" />
+      <path d="M204,167 L300,92" class="hop" marker-end="url(#p7a)" />
+      <path d="M204,247 L300,97" class="hop" marker-end="url(#p7a)" />
+      <text x="222" y="78" class="m">spans</text>
+      <path d="M470,87 L540,87" class="hop" marker-end="url(#p7a)" />
+      <path d="M300,177 L204,177" class="hop dashed" marker-end="url(#p7a)" />
+      <text x="222" y="210" class="m">scrape</text>
+      <path d="M204,262 L300,267" class="hop" marker-end="url(#p7a)" />
+      <text x="222" y="290" class="m">log lines with trace_id</text>
+      <path d="M470,267 L540,267" class="hop" marker-end="url(#p7a)" />
+
+      <!-- grafana -->
+      <rect x="740" y="140" width="170" height="74" rx="8" class="graf" /><text x="754" y="166" class="t">Grafana</text><text x="754" y="184" class="s">4 dashboards (JSON)</text><text x="754" y="200" class="s">trace ↔ logs links</text>
+      <path d="M690,87 L790,140" class="hop" marker-end="url(#p7a)" />
+      <path d="M470,177 L740,177" class="hop" marker-end="url(#p7a)" />
+      <path d="M690,267 L790,214" class="hop" marker-end="url(#p7a)" />
+
+      <!-- alerts -->
+      <rect x="300" y="330" width="170" height="54" rx="8" class="alert" /><text x="314" y="353" class="t">Alertmanager</text><text x="314" y="371" class="s">7 rules · grouping 10 s</text>
+      <path d="M385,204 L385,330" class="alarm" marker-end="url(#p7b)" />
+      <text x="392" y="300" class="m acc">rules fire</text>
+      <path d="M470,357 L760,440" class="alarm" marker-end="url(#p7b)" />
+
+      <!-- outside -->
+      <rect x="760" y="420" width="160" height="40" rx="8" class="ext" /><text x="774" y="445" class="s">Discord channel (owner)</text>
+      <rect x="560" y="420" width="170" height="40" rx="8" class="ext" /><text x="574" y="445" class="s">Owner's PC: ssh -L tunnel</text>
+      <path d="M680,420 L800,214" class="hop dashed" marker-end="url(#p7a)" />
+    </svg>
+  </div>
+  <figcaption>Three signals, one viewer. Spans and logs share the trace id, so Grafana jumps from a slow span to its log lines and back. Alerts are the only arrow that leaves the server (vermilion). From outside only ports 22 and 443 answer.</figcaption>
+</figure>
+
+<style>
+  .p7t { margin: 0.6rem 0 1.6rem; }
+  .wrap { overflow-x: auto; background: var(--surface); border: 1px solid var(--rule); border-radius: var(--radius); padding: 0.5rem; box-shadow: var(--shadow); }
+  svg { min-width: 640px; width: 100%; height: auto; display: block; font-family: var(--font-body); }
+  .zone { fill: none; stroke: var(--rule-strong); stroke-dasharray: 5 4; }
+  .zl { font-family: var(--font-mono); font-size: 10px; fill: var(--muted); letter-spacing: 0.06em; }
+  rect { fill: var(--surface-2); stroke: var(--ink-2); stroke-width: 1.3; }
+  .app rect { stroke: var(--ink); }
+  .redis { stroke: var(--s3); }
+  .sig { stroke: var(--s1); }
+  .store { stroke: var(--s1); fill: color-mix(in srgb, var(--s1) 8%, var(--surface-2)); }
+  .graf { stroke: var(--s4); stroke-width: 2; }
+  .alert { stroke: var(--accent); }
+  .ext { fill: transparent; stroke: var(--muted); stroke-dasharray: 4 3; }
+  .t { font-size: 13.5px; font-weight: 600; fill: var(--ink); }
+  .s { font-size: 10.5px; fill: var(--ink-2); font-family: var(--font-mono); }
+  .m { font-size: 10px; fill: var(--muted); font-family: var(--font-mono); }
+  .acc { fill: var(--accent); }
+  .hop { stroke: var(--ink-2); stroke-width: 1.3; fill: none; }
+  .dashed { stroke-dasharray: 4 3; }
+  .alarm { stroke: var(--accent); stroke-width: 1.8; fill: none; }
+  figcaption { font-size: 0.8rem; color: var(--muted); margin-top: 0.45rem; }
+</style>

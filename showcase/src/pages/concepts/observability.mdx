@@ -1,0 +1,543 @@
+---
+layout: ../../layouts/Chapter.astro
+title: Observability & monitoring
+eyebrow: "Concept library · C8"
+lede: "How a running ML service tells you what it is doing: traces for one request, metrics for trends, logs for detail, alerts that wake a human, and dashboards. Each concept covers how it works, how Phase 7 used it on the Oracle server, and what it bought, including the measurements that did not pass."
+tldr:
+  - "<strong>One trace per issue</strong>, from the GitHub webhook through the Redis queue to the GitHub write, across two services: 13 of 13 test issues had every required span (rule O1)."
+  - "<strong>The trace context rides inside the queued job</strong> (a W3C <code>traceparent</code> field), so a worker running later in another process continues the same trace."
+  - "<strong>No issue text in telemetry</strong>: a canary string planted in an issue was found 0 times in 80 traces, 849 label values, 135 Loki lines and all container logs (O2)."
+  - "<strong>Alerts were fired on purpose and received</strong>: a stopped worker reached Alertmanager after 80 s; the owner got all four Discord messages (O6)."
+  - "<strong>Honest overhead</strong>: the official tracing-overhead run came out +9.2% against a 5% rule, so O3 stays <em>not met</em>, even though later runs gave -4.8% and +4.9%."
+---
+import ConceptMeta from "../../components/ConceptMeta.astro";
+import Callout from "../../components/Callout.astro";
+import CodeExcerpt from "../../components/CodeExcerpt.astro";
+import Source from "../../components/Source.astro";
+import Flow from "../../components/diagrams/Flow.astro";
+import AlertTimeline from "../../components/diagrams/c8-AlertTimeline.astro";
+import Bars from "../../components/charts/Bars.tsx";
+
+Phase 6 put the triage service on a server. Phase 7 answered the next question: **when it runs unattended, how do you know what happened to one issue, whether it is getting slower or more expensive, and who finds out when it breaks?** This page explains each observability mechanism from first principles, then shows how this project used it and what it bought, with numbers from `results.md` (Phase 7 entries, 2026-12-22 and 2026-12-23).
+
+## The three pillars: traces, metrics, logs
+
+<ConceptMeta
+  oneLiner="Traces show one request's path and timings, metrics show counts and distributions over time, logs show the detail of individual events. Each answers a different question."
+  used={[{ label: "Phase 7", href: "/phase-7-observability/" }]}
+  outcome="All three run on the server and link to each other: every log line carries the trace id, and Grafana reads Tempo (traces), Prometheus (metrics) and Loki (logs)."
+  verdict="adopted"
+  code={["src/triage/service/tracing.py", "src/triage/service/obs.py", "src/triage/service/logs.py"]}
+/>
+
+### How it works
+
+Picture one slow issue. A **metric** tells you that the 95th-percentile job time went up this hour: cheap to store, aggregated, good for alerts and trends, but it can't tell you *which* issue was slow. A **trace** is the full timing tree of one request: where those seconds went. A **log** line is a timestamped event with detail ("job done", with ids, a character count and the outcome). You alert on metrics, investigate with traces, and read logs for the specifics.
+
+<Flow label="From an alert to the cause" steps={[
+  { kind: "source", title: "Metric", body: "Job duration histogram shows p95 rising; an alert or a dashboard panel turns red.", code: "Prometheus" },
+  { kind: "process", title: "Trace", body: "Open a slow trace: the span tree shows which step took the time (here usually github.write).", code: "Tempo" },
+  { kind: "record", title: "Log", body: "Jump from the trace id to its log lines for the event details (ids, sizes, outcome).", code: "Loki" },
+]} />
+
+### How we used it
+
+Prometheus (15-day retention) scrapes the API, worker and poller; an OpenTelemetry collector forwards spans to Tempo; a small handler of our own ships log lines to Loki (7-day retention). Grafana shows all three. Everything binds to `127.0.0.1` on the server and is reached over an SSH tunnel.
+
+### What it bought us
+
+The headline artefact of the plan: one Grafana trace from the webhook to the GitHub write, 18 spans in 2.95 s, and the same trace id found in 16 Loki lines from the API and the worker.
+
+### Pitfalls and interview angle
+
+- Logs alone don't scale for "is it getting slower": you'd have to parse millions of lines. Metrics alone can't explain one bad request.
+- *Q: What would you instrument first in a new service?* Request-rate, error-rate and latency metrics per route (cheap, alertable), then traces on the slow path, then structured logs with the trace id in every line.
+
+## Distributed tracing with OpenTelemetry
+
+<ConceptMeta
+  oneLiner="A trace is a tree of timed spans that share one trace id; each span has a parent, a start, a duration and a few attributes."
+  used={[{ label: "Phase 7", href: "/phase-7-observability/" }]}
+  outcome="O1 met: 13 of 13 real test-repo issues each had ONE trace with all required spans (webhook.receive, queue.wait, worker.job, ingest.fetch, triage.classify, triage.extract, dup.search, github.write), 18 to 19 spans across triage-api and triage-worker."
+  verdict="met"
+  code={["src/triage/service/tracing.py"]}
+/>
+
+### How it works
+
+A **span** is one timed operation ("classify this issue", 240 ms). Spans nest: `worker.job` is the parent of `triage.classify`. All spans of one request share a 128-bit **trace id**, so a backend like Tempo can draw them as one waterfall. **Attributes** are key-value tags on a span (model version, issue number, status code). OpenTelemetry (OTel) is the vendor-neutral standard: an SDK in the app creates spans, and an exporter sends them out.
+
+Reading a waterfall is the debugging skill: the longest bar on the critical path is where to look first.
+
+<figure>
+<img src="/figures/trace-webhook-to-github.png" alt="Grafana trace view: triage-api POST /webhook/github, 18 spans, 2.95 s; worker.job with ingest.fetch, triage.classify, triage.extract, dup.search and github.write; github.write is the longest bar" style="width:100%;border:1px solid var(--rule);border-radius:10px" />
+<figcaption class="small muted">The real trace from the server (taken by the owner): webhook to GitHub write, 18 spans, 2.95 s. The GitHub write is the longest bar.</figcaption>
+</figure>
+
+### How we used it
+
+Auto-instrumentation covers FastAPI and the HTTP client; the project's own steps are hand-written spans with a helper that records exceptions by **type name only**, because an exception message can quote the input.
+
+<CodeExcerpt file="src/triage/service/tracing.py" symbol="span" title="a span that never records an exception message" />
+
+### What it bought us
+
+In the sample trace, the job took 2,946 ms: fetching the issue 597 ms, classify 240 ms, duplicate search 179 ms, extract 0.6 ms, the SQL insert 1.2 ms, and the GitHub write **1,913 ms (65%)** in four calls of 252 to 734 ms each. Without the trace you would have guessed the model was the slow part. It was the network calls to GitHub.
+
+### Pitfalls and interview angle
+
+- Auto-instrumenting everything is noise: the worker polls Redis once a second, which would make a useless span every second all day, so the queue hop is traced by hand instead.
+- *Q: What does one trace show, and how would you debug a slow request from it?* The span tree with start offsets and durations. Find the longest span on the critical path, check its attributes (status codes, sizes, model version), then open its log lines by trace id. Here that pointed straight at `github.write`.
+
+## Context propagation across a queue
+
+<ConceptMeta
+  oneLiner="To keep one trace across a queue, the producer writes its span identity into the message and the consumer continues from it."
+  used={[{ label: "Phase 7", href: "/phase-7-observability/" }, { label: "Phase 6", href: "/phase-6-serving/" }]}
+  outcome="Webhook, queue wait, models and GitHub write appear as ONE tree across two processes. The poller entry path is covered by a unit test only: the webhook won every race live."
+  verdict="met"
+  code={["src/triage/service/tracing.py", "src/triage/service/queue.py"]}
+/>
+
+### How it works
+
+Inside one process, the "current span" lives in a context variable. A queue breaks that: the worker picks the job up later, in another process. The fix is the W3C **Trace Context** header, `traceparent` = version, trace id, parent span id, flags. The producer **injects** it into the job's fields; the consumer **extracts** it and starts its spans as children. Storing the enqueue time as well lets the worker draw a `queue.wait` span covering the time the job sat in Redis.
+
+<CodeExcerpt file="src/triage/service/tracing.py" symbol="inject" title="producer: copy the current span's identity into the job" />
+<CodeExcerpt file="src/triage/service/tracing.py" symbol="record_queue_wait" title="consumer: a queue.wait span from the enqueue time to now" />
+
+### How we used it
+
+`JobQueue.enqueue` calls `inject`; the worker calls `extract`, records `queue.wait`, then runs the job under `worker.job` as a child of the webhook's span. With tracing off, `inject` returns the job fields unchanged, so the two modes differ only in telemetry (which the overhead rule O3 relies on).
+
+### What it bought us
+
+Queue wait became visible as its own bar: 0.6 ms in the sample trace, so the queue is not a bottleneck at this volume, and that is now a measured statement, not a guess.
+
+### Pitfalls and interview angle
+
+- Only ids go in the carrier. Never put user data in propagated context; it ends up in every downstream system.
+- *Q: Why not just log a request id?* You can, but you lose the parent/child timing tree. Propagating the real trace context gets you the waterfall for free.
+
+## The collector, exporters and failure isolation
+
+<ConceptMeta
+  oneLiner="Telemetry must never break the thing it observes: spans leave through a bounded background queue that drops rather than waits."
+  used={[{ label: "Phase 7", href: "/phase-7-observability/" }]}
+  outcome="O5: with every export refused (exporter pointed at a closed port), 0 of 16 jobs failed. The timing clause came out -12.6% (faster), read as noise, so O5 is met on failures but not cleanly on timing."
+  verdict="met"
+  code={["src/triage/service/tracing.py", "deploy/observability/otel-collector.yml"]}
+/>
+
+### How it works
+
+The app hands finished spans to a `BatchSpanProcessor`: an in-memory queue drained by a background thread that exports in batches. If the collector is slow or down, the thread waits or fails, **not the request**; when the queue is full, new spans are dropped and counted. The **OpenTelemetry collector** is a separate process that receives spans (OTLP), batches them and forwards them to the storage backend (Tempo), so the app talks to one local endpoint and the backend can change without touching the code.
+
+<CodeExcerpt file="src/triage/service/tracing.py" symbol="setup" title="a bounded batch processor and a short exporter timeout" />
+
+### How we used it
+
+A bounded queue, a short exporter timeout and a 5-second export timeout: a dead collector costs the background thread, never a job. The same rule applies to the log handler (below).
+
+### What it bought us
+
+Deviation from the written test, recorded as such: the collector was started by CI, so instead of stopping it the worker was recreated with its exporter pointed at a closed port. 16 jobs per mode, alternating: **0 failed** in both modes; median 1,987 ms with every export failing vs 2,273 ms normal (-12.6%). The lost spans were not counted.
+
+### Pitfalls and interview angle
+
+- A synchronous exporter turns a monitoring outage into a production outage.
+- *Q: Monitoring went down; does the app go down?* No: telemetry is fire-and-forget through bounded queues, and that was tested by making every export fail.
+
+## Metric types: counter, gauge, histogram
+
+<ConceptMeta
+  oneLiner="A counter only goes up, a gauge goes up and down, a histogram counts observations into buckets so you can estimate percentiles later."
+  used={[{ label: "Phase 7", href: "/phase-7-observability/" }]}
+  outcome="O4 met: request durations, predictions by label, confidence, abstentions, queue depth, job duration, end-to-end time, LLM tokens and cost all exist with live values; 180 series with the triage_ prefix after one run."
+  verdict="met"
+  code={["src/triage/service/obs.py"]}
+/>
+
+### How it works
+
+- **Counter**: total jobs, total tokens, total cost. You never read its raw value; you read how fast it grows (`rate`, `increase`). It survives restarts as a reset Prometheus understands.
+- **Gauge**: a current level, such as queue depth right now.
+- **Histogram**: for latency. Each observation increments the counter of every bucket whose upper bound `le` it fits under, plus a sum and a count. An average hides tail latency; buckets keep the shape, so you can compute a p95 across all workers afterwards.
+
+Toy example: buckets of 1, 2 and 5 seconds and three jobs taking 0.4 s, 1.5 s and 4 s give cumulative counts le=1 → 1, le=2 → 2, le=5 → 3.
+
+### How we used it
+
+Buckets were chosen for each quantity: job time from 0.1 s to 80 s (a warm job is a fraction of a second, the first one after start loads the models), end-to-end time from 1 s to an hour, confidence from 0.1 to 1.0.
+
+<CodeExcerpt file="src/triage/service/obs.py" symbol="WorkerMetrics" maxLines={40} title="queue, job and end-to-end metrics of the worker" />
+
+### What it bought us
+
+After a live run of 12 synthetic issues: 12 jobs counted, 13 area labels and 12 type labels predicted, queue depth back to 0 in all three states (stream, pending, dead), and an abstention series that exists at 0 (every issue got an area).
+
+### Pitfalls and interview angle
+
+- Never measure latency with a gauge of "last request time": you lose the distribution.
+- *Q: Counter or gauge for queue depth?* Gauge: it goes down. Jobs processed is a counter.
+
+## PromQL: rate, increase, histogram_quantile
+
+<ConceptMeta
+  oneLiner="PromQL turns raw series into answers: rate per second, increase over a window, and percentiles estimated from histogram buckets."
+  used={[{ label: "Phase 7", href: "/phase-7-observability/" }]}
+  outcome="The dashboards and alerts are PromQL. A bucket-estimated median end-to-end time of 7.5 s against an exact 6 s from GitHub timestamps shows the estimate's error."
+  verdict="adopted"
+  code={["deploy/observability/rules.yml", "deploy/observability/dashboards/"]}
+/>
+
+### How it works
+
+- `rate(x_total[5m])`: per-second growth of a counter over 5 minutes, corrected for resets.
+- `increase(llm_cost_usd_total[24h])`: how much a counter grew over a window (the daily-cost alert uses exactly this).
+- `histogram_quantile(0.95, sum by (le) (rate(x_bucket[5m])))`: find the bucket where 95% of observations fall and **interpolate linearly inside it**. The answer is only as precise as the buckets around it.
+
+### How we used it
+
+Request and error rates per route, the job-duration p95, the daily LLM cost, and the end-to-end histogram on the dashboards; alert expressions in `rules.yml`.
+
+### What it bought us
+
+A built-in sanity check on the estimate: for the 12-issue run, the histogram's median end-to-end time was **7.5 s** (a bucket estimate; the 5–10 s bucket interpolated), while the exact median from GitHub's own timestamps was **6 s**. The site quotes the exact number and uses the histogram for trends.
+
+### Pitfalls and interview angle
+
+- Coarse buckets make p95 look smoother or worse than it is. Put bucket edges where your SLO thresholds are.
+- *Q: Why can't you average p95s across instances?* Percentiles don't average. Sum the bucket counters first, then compute the quantile once.
+
+## Label cardinality and the label allowlist
+
+<ConceptMeta
+  oneLiner="Every distinct combination of label values is a separate time series; unbounded labels (issue numbers, user names) explode storage and can leak data."
+  used={[{ label: "Phase 7", href: "/phase-7-observability/" }]}
+  outcome="Labels come from small fixed sets, and a test fails if any series carries a label name outside SAFE_LABEL_KEYS. 849 label values were scanned in the privacy check: no canary."
+  verdict="adopted"
+  code={["src/triage/service/obs.py", "tests/test_obs.py"]}
+/>
+
+### How it works
+
+Prometheus stores one series per unique set of labels. `repo` with two values times `outcome` with three values is six series: fine. Add `issue_number` and you get a new series for every issue, forever: storage and query time grow without bound, and the label values themselves become a data store. The rule: labels describe *categories*, never *instances*.
+
+<CodeExcerpt file="src/triage/service/obs.py" start={33} end={38} title="the only label names any series may carry" />
+
+### How we used it
+
+Area and type names, outcomes, configured repositories, HTTP path templates (known paths only, so a scanner hitting random URLs can't create series), provider, direction and purpose for the LLM metrics. Tests check every exported series against the allowlist.
+
+### What it bought us
+
+Bounded storage (Prometheus used 25 MiB after a few hours) and privacy by construction: no title, body, user name or issue number can reach Prometheus.
+
+### Pitfalls and interview angle
+
+- The issue number belongs on a span attribute or a log line, not a metric label.
+- *Q: You need per-issue timing; where does it go?* In the trace (one per issue) and the results row, not as a metric label.
+
+## Recording rules and derived series
+
+<ConceptMeta
+  oneLiner="A recording rule pre-computes a PromQL expression into a new series, so dashboards and alerts read a cheap, consistently defined value."
+  used={[{ label: "Phase 7", href: "/phase-7-observability/" }]}
+  outcome="The plan's ingest_lag_seconds grows forever on a quiet repository, so it became a dashboard line (derived from the newest-issue timestamp) and the stuck-ingestion alert uses the poller's last-success time instead."
+  verdict="adopted"
+  code={["deploy/observability/rules.yml"]}
+/>
+
+### How it works
+
+`record: name` plus `expr:` makes Prometheus evaluate the expression every interval and store it under the new name. The deeper lesson is choosing what to compute: "now minus the newest issue time" goes up for as long as nobody files an issue, which is not an error.
+
+<CodeExcerpt file="deploy/observability/rules.yml" start={4} end={10} lang="yaml" title="ingest lag as a derived series, shown but not alerted on" />
+
+### How we used it
+
+The app exports `triage_newest_issue_timestamp_seconds`; the rule derives the lag for the ingest dashboard. The `IngestStuck` alert fires only when the poller has had **no successful poll** for 5 minutes, which a quiet repository never triggers.
+
+### What it bought us
+
+No false alarms from a quiet weekend on Godot, while a broken token, a rate limit or a network failure still pages.
+
+### Pitfalls and interview angle
+
+- Alert on symptoms you can act on (failed polls), not on quantities that drift for innocent reasons (time since last issue).
+- *Q: How would you alert on a stuck pipeline?* Last-success timestamps per stage and the queue state, not the age of the newest data.
+
+## Structured logs with trace ids, shipped to Loki
+
+<ConceptMeta
+  oneLiner="Every log line carries the trace id of the work it belongs to, so a trace links to its lines and a line links back to its trace; lines are pushed to Loki from a bounded queue."
+  used={[{ label: "Phase 7", href: "/phase-7-observability/" }]}
+  outcome="135 lines in the 30 minutes after the deploy, 113 with a real trace id; searching Loki for the canary issue's trace id returned 16 lines from the API and the worker. 0 canary matches in all lines."
+  verdict="met"
+  code={["src/triage/service/logs.py"]}
+/>
+
+### How it works
+
+A logging filter stamps `trace_id=<32 hex>` (or `-` outside a span) on every record. A handler formats the line, puts it on a bounded in-memory queue and returns immediately; a background thread batches and POSTs to Loki's push API. If Loki is down, the batch is dropped and counted. Loki indexes only a few **labels** (service, level) and stores the line text, so the trace id lives in the line, not in a label (cardinality again).
+
+<CodeExcerpt file="src/triage/service/logs.py" symbol="LokiHandler.emit" title="format without the traceback, never block, count drops" />
+
+### How we used it
+
+A small stdlib-only handler instead of the OpenTelemetry logs SDK (whose logging handler was deprecated in SDK 1.46), recorded as an amendment to the design. 7-day retention in Loki, bound to `127.0.0.1`.
+
+### What it bought us
+
+Isolation was unit-tested: 200 log calls with nothing listening on the Loki port finish in under 0.5 s and the handler counts the drops (not repeated live with Loki stopped). The trace-to-logs link in Grafana is provisioned; the record says it was checked through Grafana's API, not clicked in the interface.
+
+### Pitfalls and interview angle
+
+- Tracebacks quote the input that failed. The handler ships exception **type names** only.
+- *Q: Why not put the trace id in a Loki label?* Every trace id would be a new stream: the cardinality problem again.
+
+## Dashboards as code
+
+<ConceptMeta
+  oneLiner="Dashboards and data sources live in the repository as JSON/YAML and are provisioned on start, so a fresh server shows the same panels and a change is reviewed like code."
+  used={[{ label: "Phase 7", href: "/phase-7-observability/" }]}
+  outcome="O8 met: four dashboards (service/API, ingest, model, LLM) committed as JSON; the owner opened all four over the SSH tunnel; 27 of 28 panel queries return data (the empty one is a warnings-and-errors log panel with nothing to show)."
+  verdict="met"
+  code={["deploy/observability/dashboards/", "deploy/observability/grafana/", "scripts/deploy/lib.sh"]}
+/>
+
+### How it works
+
+Grafana reads provisioning files at start-up: data sources (Prometheus, Tempo, Loki, with cross-links) and dashboard JSON from a folder. No clicking in the UI, no state that only lives on one server.
+
+### How we used it
+
+A deploy found that Grafana did not restart, so the new Loki data source didn't appear until a manual restart. The fix: recreate the monitoring services when the checksum of the observability files changes.
+
+<CodeExcerpt file="scripts/deploy/lib.sh" start={36} end={49} lang="bash" title="recreate monitoring when its config checksum changes" />
+
+### What it bought us
+
+Reproducible monitoring on any server and a reviewable diff for every panel change. The record states that the checksum-triggered recreate was not yet exercised on the server when 7.5 was written.
+
+### Pitfalls and interview angle
+
+- A bind-mounted config file that changes does not make Compose recreate a container. The same trap bit the alert test (below).
+- *Q: How do you check a dashboard works?* Open it, and run every panel's query against real data; an empty panel is either broken or has nothing to show, and you must say which.
+
+## Alerting with Prometheus rules and Alertmanager
+
+<ConceptMeta
+  oneLiner="An alert rule is a PromQL condition that must hold for a duration; Alertmanager groups firing alerts and routes notifications, including a 'resolved' message."
+  used={[{ label: "Phase 7", href: "/phase-7-observability/" }]}
+  outcome="O6 met: stopping the worker put ProcessDown into Alertmanager after 80 s (limit 3 minutes); a second alert on daily LLM cost fired with a lowered test threshold. 4 notifications sent, 0 failed, all four received by the owner."
+  verdict="met"
+  code={["deploy/observability/rules.yml", "deploy/observability/alertmanager.yml"]}
+/>
+
+### How it works
+
+Prometheus evaluates each rule every interval. When the expression is true the alert is **pending**; if it stays true for the `for` duration it becomes **firing** and is sent to Alertmanager. That delay is deliberate: a single failed scrape should not wake anyone. Alertmanager waits `group_wait` to batch related alerts, sends one message, repeats at most every `repeat_interval`, and sends a **resolved** notice when the condition clears.
+
+<AlertTimeline />
+
+<CodeExcerpt file="deploy/observability/alertmanager.yml" start={6} end={11} lang="yaml" title="routing: group by alert name, 10 s group_wait, resolved notices on" />
+
+### How we used it
+
+Seven rules: `ProcessDown`, `QueueBacklog` (more than 20 jobs for 3 minutes), `DeadLetters`, `WorkerErrors`, `IngestStuck`, `ApiServerErrors`, `LlmDailyCost` (USD 0.25 over 24 hours). Notifications go to a Discord channel; the webhook URL lives only in the server's `.env` and is written to a file inside the container at start, never into the repository.
+
+### What it bought us
+
+Measured on the server: `ProcessDown` after **80 s** (the rule's design allows about 2 minutes; the 3-minute limit held with 100 s to spare), and `LlmDailyCost` after **20 s** with its threshold temporarily lowered to 0.0005 USD (24-hour increase 0.00087 USD), then restored to 0.25. The first two cost-alert attempts failed because the rules file was edited with `sed -i`, which replaces the file, while the container's single-file bind mount still pointed at the old copy. That was found by checking the file inside the container.
+
+### Pitfalls and interview angle
+
+- Alert fatigue: too many low-value alerts teach people to ignore the channel. Every rule here maps to an action (restart, check the token, look at the dead-letter stream, check the budget).
+- *Q: How do you know an alert works?* Fire it on purpose in production and confirm the message arrived, and keep unit tests for the logic (next section). Here `QueueBacklog` itself was not fired live; it is covered by its unit test only.
+
+## Testing alerts: promtool unit tests and firing on purpose
+
+<ConceptMeta
+  oneLiner="Alert rules are code: promtool replays synthetic series against them and checks which alerts fire, with which labels and messages, at which times."
+  used={[{ label: "Phase 7", href: "/phase-7-observability/" }]}
+  outcome="5 of the 7 alerts have promtool unit tests (WorkerErrors and ApiServerErrors have none); two alerts were fired live on the server."
+  verdict="adopted"
+  code={["deploy/observability/rules_test.yml"]}
+/>
+
+### How it works
+
+A test file declares input series ("up for the worker is 1 for 2 minutes, then 0") and expected alerts at evaluation times ("nothing at 2m, ProcessDown with severity critical at 5m"). `promtool test rules` fails if the actual alerts differ, so a threshold change that silently disables an alert is caught before it ships.
+
+<CodeExcerpt file="deploy/observability/rules_test.yml" start={1} end={25} lang="yaml" title="ProcessDown must not fire at 2m and must fire at 5m" />
+
+### How we used it
+
+Unit tests for five rules, plus live firing for `ProcessDown` and `LlmDailyCost`. The two untested rules are stated in the roll-up, not hidden.
+
+### What it bought us
+
+Confidence that the logic is right *and* that the delivery path (Prometheus → Alertmanager → Discord) works end to end, which unit tests alone can't show.
+
+### Pitfalls and interview angle
+
+- Test the "should not fire" case too, or a rule that always fires passes.
+- *Q: What's the difference between the two kinds of test?* promtool checks the rule logic offline; firing on purpose checks the whole delivery chain, including secrets and network.
+
+## Measuring overhead properly
+
+<ConceptMeta
+  oneLiner="To measure what instrumentation costs, compare on and off in alternating blocks on the same machine and workload, enough jobs each, and report the noise next to the effect."
+  used={[{ label: "Phase 7", href: "/phase-7-observability/" }]}
+  outcome="O3 NOT met in its official run: tracing on 2,405 ms vs off 2,203 ms, +202 ms (+9.2%) against a 110 ms allowance. Repeats gave -4.8% and +4.9%; engine time unchanged within 17 ms."
+  verdict="not-met"
+  code={["scripts/phase7/", "eval/reports/o3_o5_overhead.json"]}
+/>
+
+### How it works
+
+Run blocks of jobs alternating on, off, on, off (so slow drift of the machine or the network hits both modes equally), discard warm-up jobs after each restart, and compare medians. The rule here was fixed before measuring: median job time with tracing on at most 5% or 50 ms (the larger) above off, at least 30 jobs each.
+
+<Bars client:load title="Tracing on minus off, same protocol, four runs (median job time)" subtitle="Percent difference; the rule allows +5% (or 50 ms, whichever is larger)" domain={[-6, 10]} digits={1} unit="%" ref1={{ value: 5, label: "5% rule" }} rows={[
+  { label: "Official run (test repo)", value: 9.2, color: "bad", note: "on 2,405 ms, off 2,203 ms: +202 ms; allowance 110 ms" },
+  { label: "Repeat (test repo)", value: -4.8, color: "s1", note: "on 2,037 ms, off 2,139 ms: -102 ms" },
+  { label: "With logs (test repo)", value: 4.9, color: "s1", note: "on 2,039 ms, off 1,945 ms: +94 ms; allowance 97 ms" },
+  { label: "Godot issues (exploratory)", value: 0.1, color: "base", note: "on 4,086 ms, off 4,082 ms: +4 ms; not part of the rule" },
+]} note="Sign flips between identical runs: the run-to-run noise (about ±5%) is as large as the effect, so the true overhead cannot be shown to be under 5%." />
+
+### How we used it
+
+8 blocks alternating on/off (32 jobs each mode), one job at a time on existing test-repo issues, job time from the worker's own duration histogram, three unmeasured warm-up jobs after each worker restart.
+
+### What it bought us
+
+An honest verdict. The official run failed (+9.2%), the repeat flipped sign (-4.8%), and a later run with logs included met the rule by 3 ms (+4.9% vs a 97 ms allowance). The engine time (the part inside the three model spans) stayed within 17 ms in every run, and on read-only Godot issues the difference was +4 ms (+0.1%). Reading: the compute path shows no measurable cost; the noise sits on the GitHub-write path, where single calls take 252 to 734 ms. The official run stays **not met**, because the rule was written before the run.
+
+### Pitfalls and interview angle
+
+- Don't re-run until it passes and report the passing run. Report every run and the noise floor.
+- *Q: Your rule failed, but later runs passed. Is tracing cheap?* I can say no run showed an engine-time cost, and that the measured difference is within run-to-run noise. I can't claim the overhead is under 5%, because the pre-registered run said +9.2%.
+
+## Privacy in telemetry: canary checks
+
+<ConceptMeta
+  oneLiner="Plant a unique string in a test input, run it through the system, then search every telemetry store for it: zero matches is evidence that input text doesn't leak into spans, metrics or logs."
+  used={[{ label: "Phase 7", href: "/phase-7-observability/" }, { label: "Methodology", href: "/methodology/" }]}
+  outcome="O2 met on the runs made: 0 hits in 80 traces, 849 Prometheus label values, 135 Loki lines and all container logs, across two canaries and two runs."
+  verdict="met"
+  code={["src/triage/service/tracing.py", "tests/test_tracing.py", "tests/test_obs.py"]}
+/>
+
+### How it works
+
+Telemetry is a side channel: an exception message, a span attribute or a log line can quietly copy user text into systems with weaker access control and longer retention. A **canary** is a unique marker (here a string like `CANARY-` followed by random hex) put in the title and body of a test issue. After the run, a full-text search of every store must find nothing.
+
+### How we used it
+
+Design choices make it true by construction (attributes are ids, counts, sizes, versions; exceptions by type name; metric labels from an allowlist; logs carry ids and timings), and the canary run checks it on the live server.
+
+### What it bought us
+
+Two runs on the server, each with its own canary issue: 0 matches in all four stores. The record also states what was not covered: error paths with real exceptions on the server (unit-tested to ship type names only), logs older than the scan window, and the Postgres rows (no text by design D8, not rechecked).
+
+### Pitfalls and interview angle
+
+- A unit test that checks the label allowlist catches regressions the canary run would only catch on the next manual scan.
+- *Q: How do you know your logs don't contain user data?* Structure (what is allowed to be logged) plus a canary search over every store after a real run, with zero hits, and a list of what that search didn't cover.
+
+## LLM cost metering
+
+<ConceptMeta
+  oneLiner="Count input and output tokens of every model call and multiply by the provider's list prices, so cost is a metric you can graph and alert on."
+  used={[{ label: "Phase 7", href: "/phase-7-observability/" }, { label: "Phase 4", href: "/phase-4-agent-service-mcp/" }]}
+  outcome="Three real /ask requests: answer 6,714 input and 656 output tokens, rewrite 169 and 115; computed cost $0.00069. LLM cost so far under 0.002 USD; the daily-cost alert fired in its test."
+  verdict="adopted"
+  code={["src/triage/service/llm_obs.py", "configs/llm_prices.json"]}
+/>
+
+### How it works
+
+$$
+\text{cost} = \frac{t_{\text{in}}\,p_{\text{in}} + t_{\text{out}}\,p_{\text{out}}}{10^6}
+$$
+
+with token counts $t$ from the API's usage field and list prices $p$ in USD per million tokens. Each call increments `llm_tokens_total` and `llm_cost_usd_total` (labels: provider, direction, purpose) and puts the same numbers on its `llm.generate` span. A call whose model has no price is counted as unpriced, never silently as free.
+
+<CodeExcerpt file="src/triage/service/llm_obs.py" symbol="cost_usd" title="computed cost from token counts and list prices" />
+
+### How we used it
+
+In the sample answer trace: the rewrite call (169 in, 115 out, 3.1 s), retrieval 151 ms (5 chunks, top score 0.7554), then the answer call (2,389 in, 338 out, 6.8 s), with `llm.cost_usd` on each span. `llm_unpriced_requests_total` stayed at 0.
+
+### What it bought us
+
+Cost becomes visible per purpose (answer vs rewrite) and alertable (`LlmDailyCost`, budget USD 0.25 a day). The number is **computed, not billed**: the provider's invoice was not compared.
+
+### Pitfalls and interview angle
+
+- Reasoning tokens usually bill as output; a price table that ignores them under-counts.
+- *Q: What's your cost per request?* About $0.0002 for one recorded `/ask` call during the alert test, computed from list prices. I wouldn't quote a cost per request beyond the calls actually recorded.
+
+## Keeping monitoring private
+
+<ConceptMeta
+  oneLiner="Monitoring UIs and stores hold operational detail and often have weak auth; bind them to localhost on the server and reach them through an SSH tunnel."
+  used={[{ label: "Phase 7", href: "/phase-7-observability/" }, { label: "Phase 6", href: "/phase-6-serving/" }]}
+  outcome="O7 met: from outside, only ports 22 and 443 answer; Grafana, Loki, Tempo, the collector, Prometheus, Alertmanager and the app ports all time out."
+  verdict="met"
+  code={["deploy/docker-compose.yml", "docs/oracle-server.md"]}
+/>
+
+### How it works
+
+Publishing a container port as `127.0.0.1:3000:3000` makes it reachable only from the server itself. From a laptop, `ssh -L 13000:127.0.0.1:3000 server` forwards a local port through the encrypted SSH session, so Grafana opens on `localhost:13000` without ever being exposed. Then **verify from outside**: a port scan of the public address.
+
+### How we used it
+
+Every monitoring service binds to `127.0.0.1`; Caddy exposes only `/webhook/github` and `/health`. The owner opened the dashboards through the tunnel; an unauthenticated dashboard request got 401.
+
+### What it bought us
+
+The port scan after adding Alertmanager and Loki: ports 3000, 3100, 3200, 4317, 4318, 5432, 6379, 8000, 9090, 9093, 9101 and 9102 time out; only 22 and 443 answer. The monitoring stack uses about 1 GiB of the server's 11.7 GiB.
+
+### Pitfalls and interview angle
+
+- A cloud firewall rule can be changed later by someone else; binding to localhost is defence in depth.
+- *Q: How do you access Grafana?* Over an SSH tunnel. It is never published to the internet, and that was checked with an outside port scan.
+
+## What observability does not tell you
+
+<ConceptMeta
+  oneLiner="Traces, metrics and logs show that the system runs, how fast and at what cost. They don't show whether its predictions are right."
+  used={[{ label: "Phase 7", href: "/phase-7-observability/" }, { label: "Roadmap", href: "/roadmap/" }]}
+  outcome="Phase 7 has no quality gauge: label correctness has never been rated, and live accuracy and drift are Phase 8. No live Godot end-to-end latency number exists yet either."
+  verdict="pending"
+  code={["docs/PLAN.md"]}
+/>
+
+### How it works
+
+Three different things that are easy to mix up:
+
+- **Input drift**: new issues look different from the training data (new engine versions, new class names, more non-English text). Detectable immediately from the inputs.
+- **Prediction drift**: the model's output mix shifts (suddenly more `topic:rendering`, lower confidence). Detectable immediately from the prediction metrics Phase 7 already exports.
+- **A measured drop in accuracy**: needs ground truth. Here maintainers label issues days later (Phase 0: most labels within 3 days), so live accuracy is computed by joining predictions with those delayed labels.
+
+Drift is a warning, not proof: inputs can shift with no accuracy loss, and accuracy can drop with no visible drift (for example when maintainers change how they use a label).
+
+### How we used it
+
+Phase 7 exports what is needed later: predictions by label, confidence and abstentions. Phase 8 will join them with delayed human labels for rolling 7- and 30-day macro-F1, and add drift and anomaly detection.
+
+### What it bought us
+
+Nothing about correctness yet, and the site says so. What exists is the plumbing that makes correctness measurable: every stored prediction can be matched later against the label a maintainer applies.
+
+### Pitfalls and interview angle
+
+- A green dashboard of latency and error rates can sit on top of a model that is quietly wrong.
+- *Q: How would you know the model got worse in production when labels arrive late?* Short term, watch prediction drift and confidence (available immediately). Then, after the label latency window (about 3 days here), join predictions with maintainers' labels and track rolling macro-F1 against the offline test score, alerting on a sustained drop. Keep the three signals separate.
+
+<Source entry="Phase 7.6 and Phase 7 roll-up · alerts fired live and received · O6 met; O8 and O9 amended below" />

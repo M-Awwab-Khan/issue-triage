@@ -1,12 +1,12 @@
 ---
 layout: ../layouts/Chapter.astro
-title: Roadmap (Phases 7–9)
+title: Roadmap (Phases 8–9)
 eyebrow: What comes next · planned, not built
-lede: Phases 0–6 built and evaluated the models, the RAG answer pipeline, an evaluation system that gates every pull request, and a queue-based service deployed by CI to a server. Phases 7–9 add observability, live monitoring and retraining, and the write-up. Nothing in the Phase 7–9 sections exists yet. Each phase is listed with its goal, the skills it adds, its "done when" criteria, and what it inherits.
+lede: Phases 0–7 built and evaluated the models, the RAG answer pipeline, an evaluation system that gates every pull request, a queue-based service deployed by CI to a server, and its observability (traces, metrics, logs, dashboards, alerts). Phases 8–9 add live quality monitoring and retraining, and the write-up. Nothing in the Phase 8–9 sections exists yet. Each phase is listed with its goal, the skills it adds, its "done when" criteria, and what it inherits.
 tldr:
-  - "<strong>Phases 4, 5 and 6 are done</strong> (see their chapters); this page starts with what each hands over."
-  - "<strong>Two Phase 6 items are still open</strong>: a deploy started by an ordinary push to main, and a live latency number for new Godot issues."
-  - "<strong>Phase 7</strong>: trace every prediction end to end with OpenTelemetry, Prometheus, Grafana and Langfuse, add backups and alerts."
+  - "<strong>Phases 4 to 7 are done</strong> (see their chapters); this page starts with what each hands over."
+  - "<strong>One Phase 6 item is still open</strong>: a live latency number for new Godot issues. The push-triggered deploy is now recorded (7.3)."
+  - "<strong>Phase 7 hands over</strong>: no quality gauge yet, labels never rated for correctness, a tracing-overhead rule that failed its official run, and alert thresholds not tuned on real traffic."
   - "<strong>Phase 8</strong>: live accuracy from maintainers' delayed labels, drift, issue-volume anomaly detection, a feedback UI and champion/challenger retraining."
   - "If time runs short, the minimum path that still tells the whole story is <strong>0 → 1 → 2 → 6 → 7</strong>, then 8."
 ---
@@ -14,7 +14,7 @@ import Callout from "../components/Callout.astro";
 import Verdict from "../components/Verdict.astro";
 
 <Callout kind="caveat" title="Planned, not built">
-Phases 7–9 below come from <code>docs/PLAN.md</code>. None of them is implemented, and no number in those sections is a result. The hand-over tables quote recorded results. The architecture diagram on the <a href="/architecture/">Architecture</a> page shades these parts as planned. Per the project rule, a line goes on a CV only once the thing is built.
+Phases 8–9 below come from <code>docs/PLAN.md</code>. Neither is implemented, and no number in those sections is a result. The hand-over tables quote recorded results. The architecture diagram on the <a href="/architecture/">Architecture</a> page shades these parts as planned. Per the project rule, a line goes on a CV only once the thing is built.
 </Callout>
 
 ## What Phase 3 handed over (for reference)
@@ -44,27 +44,30 @@ The LangGraph agent is **not** carried forward as the serving path. It stays as 
 
 ## What Phases 5 and 6 hand over
 
-Phase 5 is closed ("Phase 5 CLOSED" in `results.md`); see <a href="/phase-5-evaluation/">Eval gates in CI</a>. Phase 6 runs on a server, deployed by CI (entries 6.2 to 6.8); see <a href="/phase-6-serving/">Serving &amp; deploy</a>. Phase 6 has no "CLOSED" roll-up yet, and two of its "done when" items are still open.
+Phase 5 is closed ("Phase 5 CLOSED" in `results.md`); see <a href="/phase-5-evaluation/">Eval gates in CI</a>. Phase 6 runs on a server, deployed by CI (entries 6.2 to 6.8); see <a href="/phase-6-serving/">Serving &amp; deploy</a>. Phase 6 has no "CLOSED" roll-up; of its two open "done when" items, the push-triggered deploy is now recorded (7.3) and the Godot latency is still open.
 
 | Carried forward | Status | Open items |
 |---|---|---|
 | `triage eval` with three tiers, 13 suites, a release baseline of 18 gated metrics, and a CI gate behind branch protection | E5 met: a worsened pull request (#98) was blocked; editing the baseline to hide it also failed | The cost of a live (tier 3) run was not recorded; tier 2 and 3 reports are committed by the author and cannot be re-run by CI |
 | The LLM judge's metric kept advisory | Judge vs owner Spearman 0.24, below the rule | A human rating of a sample of RAG answers (still none) |
 | A queue-based service: `api`, `worker`, `poller`, Postgres, Redis, in one image and one Compose stack | D1 to D8 met; on the Oracle arm64 server, live webhook median 5 s, p95 6 s (n = 12) on the test repository | **A live latency number for new Godot issues**: the poller watches Godot read-only, but no new issue had arrived when 6.8 was written |
-| CI image build, GHCR push by commit, guarded deploy job, health-gated rollback | The deploy job ran for real from `workflow_dispatch` on `main`; all services healthy | **A deploy triggered by an ordinary push to `main`**, to be recorded once seen |
+| CI image build, GHCR push by commit, guarded deploy job, health-gated rollback | The deploy job ran for real from `workflow_dispatch` on `main` (6.8); then the merge of release PR #119, a push to `main` (run 51111825243), deployed tag `8898564` (7.3) | <Verdict v="met" size="sm" /> **done**: a push to `main` deploys; the GHCR "unknown blob" push error needed a re-run twice |
 | The writer: allowlist + owner check, labels and one comment on the test repository only | Labels matched the model on 12 of 12 test issues, one comment each | Labels not rated for correctness; a GitHub App instead of the fine-grained token |
-| — | — | No backups and no alerts (Phase 7); the image is 2.9 GB (trimming not done); one server, synthetic issues from one author |
+| — | — | No backups (alerts now exist, Phase 7); the image is 2.9 GB (trimming not done); one server, synthetic issues from one author |
 
-## Phase 7 · Observability
+## What Phase 7 hands over
 
-**Goal:** for any prediction you can see what happened, how long it took, what it cost, and how quality is trending.
+Phase 7 is done; see <a href="/phase-7-observability/">Observability</a>. From `results.md` "Phase 7.6 and Phase 7 roll-up":
 
-- OpenTelemetry auto-instrumentation plus custom spans (`ingest.fetch`, `triage.classify`, `triage.extract`, `dup.embed`, `dup.search`, `rag.retrieve`, `llm.generate`, `agent.tool.*`), with model/prompt version, tokens and cost as attributes, and trace context carried through the queue.
-- Prometheus metrics (request latency, predictions by label, confidence, abstentions, LLM tokens and cost, queue depth, ingest lag, live macro-F1, drift), structured JSON logs to Loki, LLM traces in Langfuse, and Grafana dashboards committed as JSON.
-- Alerts: p95 `/triage` latency, error rate, daily LLM cost, ingest lag, a live macro-F1 drop, and issue-volume anomalies.
-
-*Adds:* monitoring beyond logs, owned cost, latency and quality metrics.
-*Done when:* one trace shows webhook → LLM call with cost attached, dashboards show live data, and one alert has fired and been received.
+| Carried forward | Status at the end of Phase 7 | Open items |
+|---|---|---|
+| OpenTelemetry tracing across the webhook, the Redis queue, the worker and the GitHub write; collector and Tempo on the server | O1 met: 13 of 13 complete traces | **The poller trace path was not seen live** (the webhook won every race; unit test only) |
+| Prometheus metrics with an allowlisted label set; LLM tokens and computed cost | O4 met; three `/ask` requests cost $0.00069 computed | Cost is computed from list prices, not compared with the invoice |
+| Logs with trace ids shipped to Loki (7-day retention); four Grafana dashboards as code | O8 met: 27 of 28 panel queries return data | The trace-to-logs button was checked through Grafana's API, not clicked |
+| Seven alert rules, Alertmanager, Discord delivery | O6 met: a stopped worker alerted after 80 s, all four messages received | **`QueueBacklog` not fired live**; **`WorkerErrors` and `ApiServerErrors` have no unit tests**; **thresholds are not tuned on real traffic** |
+| Canary privacy checks across spans, metrics and logs | O2 met on the runs made (0 hits) | Error paths with real exceptions on the server and older logs were not scanned |
+| Tracing-overhead measurement | **O3 not met** in its official run (+9.2%); later runs -4.8% and +4.9% | The noise is as large as the effect; a longer, quieter benchmark would be needed to claim a number |
+| — | — | **No quality gauge or drift** (Phase 8); **label correctness never rated**; **Godot end-to-end latency still has no number** (the series accumulates on the server) |
 
 ## Phase 8 · Monitoring, anomalies, feedback, retraining
 
@@ -85,21 +88,21 @@ README with the architecture, how to run it, a results table and screenshots. A 
 
 ## The skills map: built vs planned
 
-The project exists to close specific gaps from AI/ML job postings (PLAN.md §1). Status after Phase 6:
+The project exists to close specific gaps from AI/ML job postings (PLAN.md §1). Status after Phase 7:
 
 | Gap from the postings | Where | Status |
 |---|---|---|
 | Trained classification, NER, summarization models | Phases 1–3 | <Verdict v="kept" size="sm" /> classifier trained and evaluated; NER tagger trained (did not beat rules); summaries via an LLM API, evaluated |
 | Fine-tuning with defensible numbers (LoRA, before/after metrics) | Phase 2 | <Verdict v="kept" size="sm" /> full fine-tune vs LoRA r16 vs baseline, paired intervals |
 | Reranking in a RAG pipeline | Phases 3, 4 | <Verdict v="kept" size="sm" /> RAG pipeline built (retrieval, abstain gate, citations); duplicate reranking tested and <Verdict v="dropped" size="sm" />; hybrid fusion tested and not adopted |
-| Experiment tracking and LLMOps tools (MLflow, LangSmith/Langfuse, W&B) | Phases 1, 2, 5, 7 | <Verdict v="kept" size="sm" /> MLflow tracking + registry; versioned, hashed prompts and an eval harness with provenance (Phase 5); Langfuse planned |
-| Monitoring beyond logs: dashboards, alerts, owned metrics | Phases 7, 8 | `/metrics` (Prometheus format, bounded labels) and health checks exist; dashboards and alerts planned |
-| Anomaly detection | Phase 8 | Planned |
+| Experiment tracking and LLMOps tools (MLflow, LangSmith/Langfuse, W&B) | Phases 1, 2, 5, 7 | <Verdict v="kept" size="sm" /> MLflow tracking + registry; versioned, hashed prompts and an eval harness with provenance (Phase 5); LLM tokens, computed cost and latency as metrics and span attributes (Phase 7); Langfuse not adopted |
+| Monitoring beyond logs: dashboards, alerts, owned metrics | Phases 7, 8 | <Verdict v="kept" size="sm" /> OpenTelemetry traces, Prometheus metrics, Loki logs, four Grafana dashboards and seven alerts delivered to Discord, on the server (Phase 7); owned cost and latency metrics; live quality metrics planned (Phase 8) |
+| Anomaly detection | Phase 8 | Planned (drift and anomaly detection are not built) |
 | A real MCP server | Phase 4 | <Verdict v="kept" size="sm" /> read-only stdio server, five tools, tested from the official Python client (Claude Code check open) |
 | Agent evaluation and human feedback loops | Phases 4, 5, 8 | LangGraph agent evaluated against the pipeline on pre-registered rules and rejected (Phase 4); LLM-judge validation against human ratings done (Phase 3) and enforced as a gating rule (Phase 5); <Verdict v="kept" size="sm" /> eval gates in CI; feedback UI planned |
 | Streaming, memory and guardrails in a named project | Phase 4 | <Verdict v="kept" size="sm" /> SSE progress events, Postgres conversation memory with retention, allowlist, budget and output guards, injection tests at four layers |
-| Deployment, CI/CD, containers | Phases 5, 6 | <Verdict v="kept" size="sm" /> one non-root image checked in CI, Compose stack, GHCR images by commit, guarded SSH deploy with health-gated rollback, running on an arm64 server; a push-triggered deploy is <Verdict v="pending" size="sm" /> |
+| Deployment, CI/CD, containers | Phases 5, 6 | <Verdict v="kept" size="sm" /> one non-root image checked in CI, Compose stack, GHCR images by commit, guarded SSH deploy with health-gated rollback, running on an arm64 server; a push to `main` deploys (recorded in 7.3) |
 
 <Callout kind="interview" title="How to talk about unfinished phases">
-"The models, the RAG pipeline, the evaluation gate and the deployed service are built and evaluated. Observability and live monitoring are designed but not built: here's the plan and the criteria I'll judge it by." That's a stronger answer than vague claims, and it shows you know what "done" means for each part.
+"The models, the RAG pipeline, the evaluation gate, the deployed service and its observability are built and evaluated. Live quality monitoring and retraining are designed but not built: here's the plan and the criteria I'll judge them by." That's a stronger answer than vague claims, and it shows you know what "done" means for each part.
 </Callout>
