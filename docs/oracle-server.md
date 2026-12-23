@@ -155,6 +155,10 @@ Use `localhost:8090` or `127.0.0.1:8090` exactly (the page refuses any other Hos
 healthcheck requests `/health` with a local Host header.
 Report after rating (on the server, in `~/triage/deploy`):
 
-    docker compose --env-file .env run --rm --no-deps monitor python -m triage.feedback.report
+    TAG=$(cat .deploy/current) IMAGE=ghcr.io/m-awwab-khan/issue-triage \
+      docker compose --env-file .env run --rm --no-deps monitor python -m triage.feedback.report
+
+`IMAGE` and `TAG` are needed: without them compose looks for `issue-triage:local`, which does not exist
+on the server. (`.deploy/current` holds the deployed commit; check the path with `ls ~/triage/deploy/.deploy`.)
 
 Stop the tunnel when done. Ratings and corrections hold labels and issue numbers, no text.
