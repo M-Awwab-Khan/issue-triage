@@ -18,7 +18,9 @@ from typing import Any
 from triage.service import tracing
 
 REPORT_VERSION = 1
-QUERY_CHARS = 2000  # title plus the start of the body is what the similar-issue search embeds
+BODY_CHARS = (
+    6000  # the start of the body is what the similar-issue search reads (it embeds 256 tokens)
+)
 TYPE_NOTE = "weak head (macro-F1 about 0.37 on the 2025 test period): a guess, never applied"
 
 # step name -> span name (decisions.md, Phase 7 design). `similar` is the embedding plus the
@@ -27,7 +29,8 @@ SPAN_NAMES = {"labels": "triage.classify", "fields": "triage.extract", "similar"
 
 Labels = Callable[[str, str], dict[str, Any]]
 Fields = Callable[[str, str], list[dict[str, Any]]]
-Similar = Callable[[str], list[dict[str, Any]]]
+# (title, body, issue number to leave out) -> nearest earlier issues, best first
+Similar = Callable[[str, str, int | None], list[dict[str, Any]]]
 
 
 class TriageEngine:
@@ -37,30 +40,38 @@ class TriageEngine:
         fields: Fields,
         similar: Similar,
         models: dict[str, Any] | None = None,
+        index_info: Callable[[], Any] | None = None,
     ) -> None:
         self.labels, self.fields, self.similar = labels, fields, similar
         self.models = models or {}
+        self._index_info = index_info  # read after the first search, when the index is loaded
 
     @classmethod
     def from_real(cls) -> TriageEngine:
-        from triage.evalsys.report import LOCAL_EMBEDDING_ID
+        import os
+        from pathlib import Path
+
+        from triage.dedup.serve import MODEL_NAME, SimilarIssues
         from triage.mcp_server.backends import Real
         from triage.mcp_server.labels import onnx_path
 
         real = Real()
         path = onnx_path()
+        similar = SimilarIssues(Path(os.environ.get("SIMILAR_DIR", "data/interim/dedup")))
+        models: dict[str, Any] = {
+            "label_model": path.name,
+            "label_model_bytes": path.stat().st_size if path.exists() else None,
+            "similar_model": MODEL_NAME,
+        }
         return cls(
             real.labels_model.predict,
             real.fields,
-            real.duplicates,
-            models={
-                "label_model": path.name,
-                "label_model_bytes": path.stat().st_size if path.exists() else None,
-                "embedding": LOCAL_EMBEDDING_ID,
-            },
+            similar,
+            models=models,
+            index_info=lambda: similar.info,
         )
 
-    def run(self, title: str, body: str) -> dict[str, Any]:
+    def run(self, title: str, body: str, issue_number: int | None = None) -> dict[str, Any]:
         t0 = time.perf_counter()
         timings: dict[str, float] = {}
 
@@ -78,8 +89,7 @@ class TriageEngine:
 
         pred = timed("labels", lambda: self.labels(title, body))
         fields = timed("fields", lambda: self.fields(title, body))
-        query = f"{title}\n{body}"[:QUERY_CHARS]
-        similar = timed("similar", lambda: self.similar(query))
+        similar = timed("similar", lambda: self.similar(title, body[:BODY_CHARS], issue_number))
         timings["total"] = round((time.perf_counter() - t0) * 1000, 1)
         return {
             "report_version": REPORT_VERSION,
@@ -95,6 +105,14 @@ class TriageEngine:
             "similar": [
                 {"issue_number": s["issue_number"], "similarity": s["similarity"]} for s in similar
             ],
-            "models": self.models,
+            "models": self._models_used(),
             "timings_ms": timings,
         }
+
+    def _models_used(self) -> dict[str, Any]:
+        """The model names, plus which index the similar-issue search read (once it is loaded)."""
+        out = dict(self.models)
+        if self._index_info is not None:
+            info = self._index_info()
+            out["similar_index"] = {"built_from": info.built_from, "size": info.size}
+        return out

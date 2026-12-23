@@ -16,6 +16,7 @@ from typing import Any
 from triage.service import heartbeat, store, tracing
 from triage.service.core import TriageEngine
 from triage.service.github_read import GitHubReader
+from triage.service.github_write import INDEX_REPO
 from triage.service.obs import WorkerMetrics
 from triage.service.queue import Job, JobQueue
 
@@ -49,7 +50,9 @@ class Worker:
         if issue is None or issue.state != "open":
             return "skipped"
         fetch_ms = (time.perf_counter() - t0) * 1000
-        result = self.engine.run(issue.title, issue.body)
+        # the index holds Godot issues: only a Godot issue can find itself in it
+        own = issue.number if repo == INDEX_REPO else None
+        result = self.engine.run(issue.title, issue.body, own)
         result["job"] = {
             "source": f.get("source", ""),
             "issue_created_at": f.get("created_at", ""),

@@ -115,7 +115,11 @@ class FakeReader:
 
 
 class FakeEngine:
-    def run(self, title: str, body: str) -> dict[str, Any]:
+    def __init__(self) -> None:
+        self.left_out: list[int | None] = []
+
+    def run(self, title: str, body: str, issue_number: int | None = None) -> dict[str, Any]:
+        self.left_out.append(issue_number)
         return result()
 
 
@@ -274,7 +278,7 @@ def test_the_api_metrics_hold_predictions_but_never_the_text_of_the_request() ->
     eng = TriageEngine(
         labels,
         lambda t, b: [{"label": "VERSION", "text": f"4.3 {MARKER}", "rule": "r"}],
-        lambda q: [],
+        lambda t, b, n: [],
         models={"label_model": "model_fp32.onnx"},
     )
 
@@ -300,3 +304,37 @@ def test_the_api_metrics_hold_predictions_but_never_the_text_of_the_request() ->
 def test_parse_ts() -> None:
     assert obs.parse_ts("2026-12-22T12:00:00Z") == 1797940800.0
     assert obs.parse_ts("garbage") is None
+
+
+def test_only_a_godot_issue_is_left_out_of_its_own_similar_list(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The index holds Godot issues, so issue 5 of another repository must not hide Godot's 5."""
+    monkeypatch.setattr(store, "save_result", lambda *a, **k: None)
+    q = FakeQueue([job(5)])
+    eng = FakeEngine()
+    wm = WorkerMetrics(q.depth)
+    w = Worker(
+        q,  # type: ignore[arg-type]
+        FakeReader({5: issue(5)}),  # type: ignore[arg-type]
+        eng,  # type: ignore[arg-type]
+        lambda: Conn(),
+        "c1",
+        metrics=wm,
+    )
+    assert w.run_once() == "ok"
+    assert eng.left_out == [None]  # REPO here is not godotengine/godot
+    from triage.service.github_write import INDEX_REPO
+
+    q2 = FakeQueue([Job("9-0", {**job(5).fields, "repo": INDEX_REPO}, 1)])
+    eng2 = FakeEngine()
+    w2 = Worker(
+        q2,  # type: ignore[arg-type]
+        FakeReader({5: Issue(INDEX_REPO, 5, "t", "b", "2026-12-22T12:00:00Z", "x", "open")}),  # type: ignore[arg-type]
+        eng2,  # type: ignore[arg-type]
+        lambda: Conn(),
+        "c1",
+        metrics=WorkerMetrics(q2.depth),
+    )
+    assert w2.run_once() == "ok"
+    assert eng2.left_out == [5]
