@@ -39,8 +39,9 @@ def m1(x: Arr, k: float) -> npt.NDArray[np.bool_]:
     lags = np.full((8, n), np.nan)
     for i in range(1, 9):
         lags[i - 1, 7 * i :] = x[: n - 7 * i]
-    with np.errstate(all="ignore"):
-        exp = np.nanmedian(np.where(np.isnan(lags).any(axis=0), np.nan, lags), axis=0)
+    exp = np.full(n, np.nan)
+    ok = ~np.isnan(lags).any(axis=0)
+    exp[ok] = np.median(lags[:, ok], axis=0)
     res = x - exp
     mad = pd.Series(np.abs(res)).shift(1).rolling(56, min_periods=56).median().to_numpy()
     z = res / np.maximum(1.4826 * mad, 1.0)
