@@ -57,6 +57,21 @@ groups:
         annotations:
           summary: "The API is answering with 5xx errors ({{ $value | printf \"%.2f\" }} per second over 5 minutes)."
 
+      - alert: LiveQualityDrop
+        # Live (prospective) area macro-F1 over 30 days, upper end of its 95% interval, below the
+        # LOWER end of what the same model scored on 30-day windows of its own test period (2.5th
+        # percentile, configs/reference_band.json) minus 0.02: a drop that is clear even at the
+        # generous end of the interval. It watches the prospective source only: replayed issues
+        # are not a live signal. Needs at least 30 scored issues (the gauge is absent otherwise).
+        expr: >-
+          triage_live_macro_f1{target="area",window="30d",stat="high",source="live"}
+          < on (target, window)
+          (triage_offline_window_macro_f1{target="area",window="30d",stat="p2_5"} - 0.02)
+        for: 24h
+        labels: {severity: warning}
+        annotations:
+          summary: "Live 30-day area macro-F1 is clearly below what the model scored on comparable windows offline (upper bound {{ $value | printf \"%.3f\" }}); check the Quality dashboard and the Drift report."
+
       - alert: LlmDailyCost
         # The model is paid per token. The cost is computed from list prices (not the invoice); the
         # budget is USD 0.25 for the last 24 hours, about 100 times the daily cost of light use.
