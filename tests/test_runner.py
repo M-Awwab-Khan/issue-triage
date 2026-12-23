@@ -1,3 +1,4 @@
+from datetime import date
 from pathlib import Path
 from typing import Any
 
@@ -30,6 +31,21 @@ def test_final_mode_needs_an_explicit_confirmation_for_the_test_period() -> None
     assert a.mode == "final" and runner.kind_of(a) == "final"
     smoke = runner.parse_args(["--mode", "final", "--name", "x", "--smoke"])  # no test period read
     assert runner.kind_of(smoke) == "smoke"
+
+
+def test_cycle_window_options_only_apply_to_final_mode_and_parse_as_dates() -> None:
+    base = ["--name", "x", "--confirm-final"]
+    a = runner.parse_args(
+        ["--mode", "final", *base, "--test-start", "2026-10-01", "--test-end", "2026-12-06"]
+    )
+    assert a.test_start == date(2026, 10, 1) and a.test_end == date(2026, 12, 6)
+    for bad in (
+        ["--mode", "search", "--name", "x", "--test-start", "2026-10-01"],
+        ["--mode", "final", *base, "--test-end", "2026-12-06"],
+    ):
+        with pytest.raises(SystemExit):
+            runner.parse_args(bad)
+    assert runner.parse_args(["--mode", "final", *base]).test_start is None
 
 
 def test_search_mode_runs_without_confirmation_and_rejects_bad_lora_rank() -> None:

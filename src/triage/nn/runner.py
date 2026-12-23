@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import argparse
 import time
+from datetime import date
 from pathlib import Path
 from typing import Any
 
@@ -58,9 +59,26 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--save-weights", action="store_true")
     p.add_argument("--smoke", action="store_true")
     p.add_argument("--confirm-final", action="store_true", help="required for the test period")
+    p.add_argument(
+        "--test-start",
+        type=date.fromisoformat,
+        default=None,
+        help="final mode only: first day of the scored period (default: configs/nn_data.yaml). "
+        "Training uses every labelled issue created before it. Used by the Phase 8.6 cycle.",
+    )
+    p.add_argument(
+        "--test-end",
+        type=date.fromisoformat,
+        default=None,
+        help="final mode only: first day AFTER the scored period (default: open-ended)",
+    )
     a = p.parse_args(argv)
     if a.mode == "final" and not (a.confirm_final or a.smoke):
         p.error("final mode scores the test period once; pass --confirm-final to do it")
+    if (a.test_start or a.test_end) and a.mode != "final":
+        p.error("--test-start and --test-end only apply to final mode")
+    if a.test_end and not a.test_start:
+        p.error("--test-end needs --test-start")
     if a.lora_rank < 0:
         p.error("--lora-rank must be >= 0")
     return a
@@ -160,6 +178,11 @@ def run(args: argparse.Namespace) -> Path:
     started_at = time.time()
     cfg = load_nn_config(Path("configs/nn_data.yaml"))
     cfg = cfg.model_copy(update={"tokenizer": args.model})
+    if args.test_start:  # a retraining cycle: later cutoff, later scored period
+        window = cfg.window.model_copy(
+            update={"test_start": args.test_start, "test_end": args.test_end}
+        )
+        cfg = cfg.model_copy(update={"window": window})
     if args.smoke:  # short inputs: the point is to exercise every code path in a minute or two
         cfg = cfg.model_copy(update={"max_len": 128})
     tok = AutoTokenizer.from_pretrained(cfg.tokenizer)
@@ -168,7 +191,11 @@ def run(args: argparse.Namespace) -> Path:
     kind = kind_of(args)
     if args.mode == "final" and not args.smoke:
         train_df, eval_df = final_frames(df, cfg)  # the test period: used once, at the end
-        split = {"train_start": str(cfg.train_start), "test_start": str(cfg.window.test_start)}
+        split = {
+            "train_start": str(cfg.train_start),
+            "test_start": str(cfg.window.test_start),
+            "test_end": str(cfg.window.test_end) if cfg.window.test_end else "open",
+        }
     else:
         train_df, eval_df = fold_frames(df, cfg, cfg.search_fold)
         split = {"train_start": str(cfg.train_start), "val_start": str(cfg.search_fold)}

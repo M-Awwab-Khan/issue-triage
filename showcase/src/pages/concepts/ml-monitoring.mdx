@@ -1,0 +1,510 @@
+---
+layout: ../../layouts/Chapter.astro
+title: "ML in production: monitoring, drift, anomalies, retraining"
+eyebrow: "Concept library · C9"
+lede: "Observability tells you the service is up. This page is about the harder question: is the model still right? It covers delayed labels, live scoring, drift, anomaly detection on issue volume, human feedback and a champion/challenger retraining cycle. For each concept it says how it works, how Phase 8 used it, and what it bought, including the checks that failed."
+tldr:
+  - "<strong>Labels arrive late</strong>, so live quality is scored only after an issue's labels settle (the 3-day rule, plus one day of slack). The live scoring code reproduces the offline score exactly (difference 0.0 on 9,034 issues, rule L1)."
+  - "<strong>A small window is noisy, not biased</strong>: 30-day windows of the same model ranged from 0.614 to 0.755 area macro-F1 offline, so a live number is judged against that range, not against 0.670."
+  - "<strong>Drift is not a quality drop</strong>: body length drifted from 2026-09 (PSI 0.266 to 0.333) while monthly area macro-F1 stayed at 0.69 to 0.70. The drift detector also failed one of its three power checks (0.56 against 0.90)."
+  - "<strong>The simple baseline won</strong>: a 28-day mean + 2 sd rule caught 7 of 7 real events at 1.28 false alarms a month; no learned detector beat it by the pre-set margin, so it ships labelled as the baseline."
+  - "<strong>Retraining ended \"not promoted\"</strong>: area macro-F1 +0.014 [-0.011, +0.035], below the rule. A blind rating of 100 issues showed people disagree with the maintainers about as much as the model does (0.775 vs 0.714)."
+---
+import ConceptMeta from "../../components/ConceptMeta.astro";
+import Callout from "../../components/Callout.astro";
+import CodeExcerpt from "../../components/CodeExcerpt.astro";
+import Source from "../../components/Source.astro";
+import Flow from "../../components/diagrams/Flow.astro";
+import DriftTaxonomy from "../../components/diagrams/c9-DriftTaxonomy.astro";
+import Bars from "../../components/charts/Bars.tsx";
+import Forest from "../../components/charts/Forest.tsx";
+import Lines from "../../components/charts/Lines.tsx";
+import PsiCalc from "../../components/charts/c9-PsiCalc.tsx";
+import driftFull from "../../data/generated/mon_drift_full.json";
+
+export const months = driftFull.v3_monthly;
+
+Phase 7 made the running system visible: traces, metrics, logs, alerts. Phase 8 asked whether the **model** is still doing its job once nobody is scoring it offline. That is harder for three reasons: the true labels come days later, the live samples are small, and the world the model sees keeps changing. Every number below comes from `results.md` (Phase 8 entries, 2026-12-23 and 2026-12-24) or the reports it names. The [Phase 8 chapter](/phase-8-monitoring/) tells the story in order; this page explains each technique on its own.
+
+## Delayed ground truth and label maturity
+
+<ConceptMeta
+  oneLiner="You can only score a prediction once the true label exists, and for issues that label is a maintainer's decision made hours or days later. So live quality is computed on issues old enough for their labels to have settled."
+  used={[{ label: "Phase 0", href: "/phase-0-data/" }, { label: "Phase 8", href: "/phase-8-monitoring/" }]}
+  outcome="The live job uses exactly the offline truth rule: human labels as they stood 3 days after creation, bots dropped. An issue is scored at 4 days (3 plus one day of slack); the first live scores were expected from 2026-12-26."
+  verdict="adopted"
+  code={["src/triage/monitor/truth.py", "src/triage/monitor/live.py"]}
+/>
+
+### How it works
+
+In offline evaluation the label is already in the dataset. In production the prediction is made the moment the issue arrives and the label comes later, if at all. You have to pick a **maturity age**: wait too little and many issues have no label yet (or a label that will still change); wait too long and quality problems are found late. The rule must also match how the offline ground truth was defined. Otherwise live and offline measure different things and any gap between them is meaningless.
+
+Toy example: an issue opened on Monday gets its area label on Tuesday. With a 3-day cutoff and one day of slack it is scored on Friday, against the labels it had on Thursday at the same hour it was opened. A label added the following week does not count, exactly as in the training data.
+
+### How we used it
+
+The Phase 0 ground-truth rule (labels from human actors as of creation + 3 days) is reused unchanged. The live job replays each issue's label events from GitHub through the same `labels_at` function the dataset build uses. An issue with no mapped label is not counted as a negative: it is left out, and the **coverage** (share of matured issues that had a label) is exported next to every score.
+
+<CodeExcerpt file="src/triage/monitor/truth.py" symbol="maturity_days" title="scored this many days after creation" />
+
+The design first said 7 days. Amendment 8.2, written before any live number existed, changed it to the 3-day cutoff plus one day, because 7 days would not match the offline targets.
+
+### What it bought us
+
+A live score that means the same thing as the offline 0.670. On the replay of 939 recent Godot issues, the 30-day window had coverage 0.846 for area (share of issues with a human area label by day 3) and 0.785 for type.
+
+### Pitfalls and interview angle
+
+- Scoring before labels settle makes the model look worse than it is, because issues that would be labelled later count as misses or drop out unevenly.
+- An unlabelled issue is not a "none" label. Treating it as one turns missing data into false negatives.
+- *Q: How would you know the model got worse in production when labels arrive a week late?* Wait out the label latency, score only mature issues with the same truth rule as offline, compare the window with a same-size offline range, and in the meantime watch inputs and predictions as early, weaker signals.
+
+## Live scoring parity, and why a replay is not live
+
+<ConceptMeta
+  oneLiner="Before trusting a live metric, prove that the live code computes the same number as the offline evaluation when fed the same predictions and labels."
+  used={[{ label: "Phase 8", href: "/phase-8-monitoring/" }]}
+  outcome="Rule L1 met: difference 0.0 on the full test period (9,034 area and 7,945 type issues), reproducing area macro-F1 0.6697 and type 0.3709, the 0.670 and 0.371 of Phase 2."
+  verdict="met"
+  code={["src/triage/monitor/scoring.py", "scripts/phase8/l1_full.py"]}
+/>
+
+### How it works
+
+A live pipeline re-implements things: label reconstruction, prediction parsing, metric code. Any of them can silently differ from the offline path. A **parity test** feeds both paths identical inputs and requires identical outputs. Only then can a live-versus-offline gap be read as a real change.
+
+A **replay** runs the current model over recent issues after the fact. It is useful (real issues, real labels) but it is not prospective: the predictions were computed now, by today's model, not at the time each issue arrived. A replayed number must never trigger an alert meant for live traffic.
+
+### How we used it
+
+The live scoring path reuses the offline metric functions rather than copying them:
+
+<CodeExcerpt file="src/triage/monitor/scoring.py" symbol="score_area" title="live area score through the offline evaluate_multilabel" />
+
+Scores are stored with a `source` label, `live` or `replay`, and never mixed. The quality alert reads only the live source, and its unit test checks that a replayed series cannot fire it.
+
+### What it bought us
+
+Two things. First, L1 passed at 1e-9 on the 500-issue sample and then on the full test period. Second, the replay of 939 Godot issues (2026-10-01 to 2026-12-15) gave a 30-day area macro-F1 of 0.6715 [0.559, 0.706] on 181 issues, clearly labelled as a replay. On 2026-12-24 the server held 939 replay rows and 0 live rows.
+
+### Pitfalls and interview angle
+
+- "We monitor live accuracy" is a claim about prospective predictions. A replay or a backfill is a useful check, not that claim.
+- Parity is cheap to test and catches the most embarrassing bug: a dashboard that disagrees with your own offline report.
+
+## Small samples: minimum windows, intervals and a same-size reference
+
+<ConceptMeta
+  oneLiner="A 30-day window holds a few hundred issues, so its macro-F1 moves a lot by chance. Publish it only above a minimum sample, always with an interval, and compare it with how much the same model varies on windows of the same size."
+  used={[{ label: "Phase 8", href: "/phase-8-monitoring/" }, { label: "Metrics & statistics", href: "/concepts/metrics-and-statistics/" }]}
+  outcome="Offline 30-day windows of the fixed model ranged 0.614 to 0.755 (2.5th to 97.5th percentile, 99 windows); 7-day windows 0.596 to 0.809. The alert threshold is derived from that range, not from the whole-period 0.670."
+  verdict="adopted"
+  code={["src/triage/monitor/scoring.py", "configs/reference_band.json"]}
+/>
+
+### How it works
+
+Three rules make a small-window metric usable:
+
+1. **A floor on n.** Below it, publish nothing: an absent gauge is better than a misleading one.
+2. **An interval on every value.** A bootstrap over issues gives a range for this window.
+3. **A same-size reference.** Score the model on every window of the same length in its own test period. That spread shows how far a perfectly healthy model moves by chance.
+
+Then "live is worse" means the live interval sits clearly below the reference range, not that the point estimate is below the long-run mean.
+
+### How we used it
+
+An overall live macro-F1 is published only with at least 30 scored issues, a per-class value only with at least 10 true positives. Each value carries a seeded bootstrap interval (1,000 resamples). The `LiveQualityDrop` alert fires when the **upper** end of the live 30-day interval is below the reference range's 2.5th percentile minus 0.02, held for 24 hours. A drop must be clear even at the generous end.
+
+<CodeExcerpt file="deploy/observability/rules.yml" start={60} end={73} lang="yaml" title="LiveQualityDrop: the live upper bound below the offline range" />
+
+<Callout kind="honest" title="A wrong assumption, corrected in the record">
+The design said the macro-F1 of a small window is biased low. Measuring it showed the opposite: window means sit slightly above the whole-period 0.670, because macro-F1 leaves out areas absent from the window. The real property is a wide spread, which is why the comparison is against a range.
+</Callout>
+
+### What it bought us
+
+The replay's area 0.6715 lies inside the 30-day range 0.614 to 0.755, so nothing was wrong. Type 0.2407 sat just below the 2.5th percentile (0.2455) of its range, at the bottom of what the model has done before. Its interval (0.010 wide) was flagged as unverified, because a bootstrap over 168 issues that are mostly one predicted class may understate uncertainty.
+
+### Pitfalls and interview angle
+
+- Comparing one live window with the whole-test-period number produces false alarms every month.
+- Consecutive windows of one period are not independent samples, so the reference range is a guide, not a calibrated p-value.
+
+## Four things called "drift"
+
+<ConceptMeta
+  oneLiner="Inputs can change, the model's outputs can change, the relation between input and label can change, and measured quality can drop. They are different events with different evidence, and only the last one is the thing you care about."
+  used={[{ label: "Phase 8", href: "/phase-8-monitoring/" }]}
+  outcome="The project's own history shows the difference: input drift on body length from 2026-09, a first output-side shift in 2026-10, and no visible quality loss over the same months."
+  verdict="kept"
+  code={["src/triage/monitor/drift.py", "src/triage/monitor/watch.py"]}
+/>
+
+### How it works
+
+<DriftTaxonomy />
+
+Input and prediction drift are **leading indicators**: cheap, immediate and often harmless. Concept drift and a measured quality drop need labels, so they come late. A good monitoring setup watches the cheap signals as a reason to look, and treats only measured quality as evidence that the model got worse.
+
+### How we used it
+
+The monitor stores ten features per newly triaged issue: six structure counts (title and body length, code blocks, lines, links, template use) and four from the model's own output (top type and area probability, predicted type, top area). They are numbers and labels only, no text. The trailing 14 days are compared with a reference profile once a day.
+
+### What it bought us
+
+A clear example to give in an interview. Against the 2025 first-half reference, body length was flagged in 2026-09, 2026-10 and 2026-11 (PSI 0.266, 0.221, 0.333). Over 23 months the Spearman correlation between monthly body-length PSI and monthly area macro-F1 was -0.002. **Input drift on body length did not coincide with lower quality.** The cause of the longer issues was not investigated.
+
+### Pitfalls and interview angle
+
+- Alerting on input drift alone pages people for changes that don't matter.
+- *Q: Input drift vs concept drift, with an example?* Here, issues got longer (input drift) while the model kept scoring the same. Concept drift would be maintainers starting to label the same kind of report differently. You only see that once the new labels arrive, as a quality drop.
+
+## PSI and KS: measuring how far a distribution moved
+
+<ConceptMeta
+  oneLiner="The population stability index compares the share of a window falling in each reference bin with the reference's own share; KS is the largest gap between the two cumulative distributions."
+  used={[{ label: "Phase 8", href: "/phase-8-monitoring/" }]}
+  outcome="PSI on reference-decile bins (categories as bins), a feature counts as drifted at PSI ≥ 0.2; KS reported next to it. The Evidently comparison (V4) was dropped; PSI is checked against a direct computation."
+  verdict="adopted"
+  code={["src/triage/monitor/drift.py"]}
+/>
+
+### How it works
+
+Bin the reference by its own deciles, so each bin holds about 10% of the reference. For the current window, compute the share $c_i$ in each bin and compare it with the reference share $r_i$:
+
+$$
+\mathrm{PSI} = \sum_{i} (c_i - r_i)\,\ln\frac{c_i}{r_i}
+$$
+
+Each term is non-negative, so PSI is 0 only if every bin has the same share. A common rule of thumb reads below 0.1 as stable, 0.1 to 0.25 as a moderate shift, and above 0.25 as a large one. These are conventions, not significance tests: PSI grows with the shift but also with noise in small windows, and it depends on the binning. **KS**, $\max_x |F_{\text{ref}}(x) - F_{\text{cur}}(x)|$, needs no bins and has a known null distribution, but on large samples it calls tiny shifts significant.
+
+<PsiCalc client:load />
+
+### How we used it
+
+Ten reference-decile bins per numeric feature (repeated values collapsed, so a mostly-zero count gets few bins instead of empty ones), categories as their own bins, PSI ≥ 0.2 per feature. A window is "dataset drift" when at least one feature of ten is flagged.
+
+<CodeExcerpt file="src/triage/monitor/drift.py" symbol="psi" title="the same formula as above" />
+
+<CodeExcerpt file="src/triage/monitor/drift.py" symbol="bin_edges" title="reference deciles, duplicates collapsed" />
+
+### What it bought us
+
+A drift statistic that is readable and runs inside the monitor without a large dependency. Monthly body-length PSI against the reference:
+
+<Lines
+  client:load
+  title="Body-length PSI by month against the 2025 first-half reference"
+  subtitle="Monthly windows; dashed line = the per-feature flag at PSI 0.2. 2026-12 is a partial month (137 issues, to the 13th)."
+  series={[{ name: "body length", color: "s1", points: months.map((m, i) => ({ x: i, y: m.psi.body_chars })) }, { name: "top type probability", color: "s3", points: months.map((m, i) => ({ x: i, y: m.psi.type_conf })) }]}
+  xLabels={Object.fromEntries(months.map((m, i) => [i, m.month.slice(2)]))}
+  xTicks={[0, 3, 6, 9, 12, 15, 17]}
+  hline={{ y: 0.2, label: "flag at 0.2" }}
+  yDomain={[0, 1]}
+  xLabel="month"
+/>
+
+<Source entry="Phase 8.3b + 8.4b · live drift check and live burst watch built; drift detector fails one power check; A4 replay passes" />
+
+### Pitfalls and interview angle
+
+- The reference matters as much as the statistic. Against all training years 2016 to 2024, **every** month of 2025 to 2026 was flagged, because the issue template did not exist in early years. That is why the reference is a recent period.
+- PSI needs a minimum window. With very few issues every bin share is noisy, which is why no verdict is given under 100 issues.
+
+## Validating a drift detector: null splits and injected shifts
+
+<ConceptMeta
+  oneLiner="A drift detector is a classifier of windows, so it has a false-alarm rate and a detection rate. Measure both before trusting it: split unchanged data at random to count false alarms, and inject known shifts to measure power."
+  used={[{ label: "Phase 8", href: "/phase-8-monitoring/" }]}
+  outcome="Rule V2 on ten features: null false alarms 0.01, body length halved 1.00, old-structure issues 1.00, but 20% of top areas moved to one area only 0.56 against a bar of 0.90. Not met, and the threshold was not tuned further."
+  verdict="not-met"
+  code={["src/triage/monitor/drift.py", "scripts/phase8/drift_full.py"]}
+/>
+
+### How it works
+
+Take the reference data and draw 200 random windows of the production size (180). Nothing changed, so every "drift" verdict is a false alarm. Then apply synthetic shifts of a size you care about to those windows and count how often each is detected. A detector that never fires on the null and catches every shift is useful; one that misses a realistic shift has a blind spot you must state.
+
+### How we used it
+
+Three shifts were fixed in the design before any number: body length halved, 40% of the window given the structure of 2016 to 2018 issues, and 20% of the top-area predictions moved to one random area. One threshold change was allowed. It was needed once, on the first six-feature run, where halving body length was never detected because a 30% share could not fire on one feature of six. The share became one flagged feature.
+
+### What it bought us
+
+An honest map of what the detector can see. On ten features the third shift failed (0.56). A diagnostic, explicitly not a tuning step, showed why. Moving 20% to an area that holds 3% to 12% of the reference is detected 83% to 100% of the time, to a rare area 22% to 55%, and to the dominant area (editor) 18%. **A surge in one rare area, or a change inside the dominant area, is mostly missed.**
+
+### Pitfalls and interview angle
+
+- Tuning the threshold until every synthetic shift passes fits the detector to your own test, and the record says so: the passes on the first two shifts are not independent evidence of sensitivity to real drift.
+- *Q: How do you know your drift alert works?* Report its null false-alarm rate and its power on shifts written down in advance, including the one it fails.
+
+## Statistical power and the smallest difference you can see
+
+<ConceptMeta
+  oneLiner="Before running a comparison, ask how big a difference the sample could detect. If the interval will be wider than the gain you hope for, the experiment can only say 'not resolved'."
+  used={[{ label: "Phase 8", href: "/phase-8-monitoring/" }, { label: "Methodology", href: "/methodology/" }]}
+  outcome="The retraining comparison on 681 area-labelled issues had intervals about 0.10 wide for area and 0.07 for type, so it cannot resolve differences below about 0.05 on area macro-F1."
+  verdict="kept"
+  code={["scripts/phase8/cycle_compare.py"]}
+/>
+
+### How it works
+
+For a paired difference with standard error $\mathrm{SE}$, a 95% interval has half-width about $1.96\,\mathrm{SE}$. To detect a true gain reliably, not just by luck, the gain must be roughly $(z_{\alpha/2} + z_{\beta})\,\mathrm{SE}$, nearly three standard errors at 80% power. That is the **minimum detectable effect**. It shrinks only with the square root of the sample: four times the issues for half the MDE.
+
+Toy example: if a sample can only resolve a gain of five points, a real gain of one point will almost always come out "interval contains 0". That is a statement about the sample, not evidence that the gain is zero.
+
+### How we used it
+
+The design fixed the comparison window (issues created 2026-10-01 to 2026-12-05, after both models' training cutoffs) and the rule before training. The record states the resolution limit next to the result instead of reading a non-significant gain as "no difference".
+
+### What it bought us
+
+A correct reading of cycle 1: the challenger's area gain (+0.014) is below what this window can resolve. Seed variance is a second, separate source: the Phase 2 seed sd of 0.005 gives a difference of two seeds an sd of about 0.007, which the issue bootstrap does not include.
+
+### Pitfalls and interview angle
+
+- "Not significant" on an underpowered sample is not "no effect". "Significant" on a huge sample is not "important".
+- Bootstrap intervals over issues do not include seed-to-seed training noise. With one seed per model, say so.
+
+## Anomaly detection on issue counts
+
+<ConceptMeta
+  oneLiner="Flag a day whose number of new issues is far above what recent days predict. The simplest version is a rolling mean plus k standard deviations; seasonal robust z-scores and Isolation Forest are the usual upgrades."
+  used={[{ label: "Phase 8", href: "/phase-8-monitoring/" }]}
+  outcome="Three causal detectors scored once on 2025-01-01 to 2026-12-12: M0 (28-day mean + 2 sd) 7 of 7 real events, 1.28 false alarms a month; M1 (seasonal robust z) 7 of 7, 1.16; M2 (Isolation Forest) 6 of 7, 0.90."
+  verdict="kept"
+  code={["src/triage/monitor/anomaly.py", "src/triage/monitor/watch.py"]}
+/>
+
+### How it works
+
+- **M0, rolling mean + k sd:** a day is anomalous if its count exceeds the mean of the previous 28 days plus $k$ times their standard deviation. The window is shifted by one day, so today never sets its own baseline (causal).
+- **M1, seasonal robust z-score:** compare today with the median of the same weekday over the last 8 weeks, scaled by the median absolute deviation (MAD) over 56 days. That is robust to past spikes and to weekly rhythm. It replaced STL in the design, because a causal version was needed.
+- **M2, Isolation Forest:** features of each day (counts and weekday) go to a tree ensemble that isolates unusual points in few splits; the share of points it calls anomalous is the contamination parameter.
+
+$$
+\text{alert}_t \iff x_t > \bar{x}_{t-28..t-1} + k\cdot\max(s_{t-28..t-1},\,1)
+$$
+
+### How we used it
+
+<CodeExcerpt file="src/triage/monitor/anomaly.py" symbol="m0" title="M0, the detector that ships" />
+
+Development tuning on 2014 to 2024 (20 events, at most 2 false alarms a month) chose M0 k = 2.0, M1 k = 2.0 and M2 contamination 0.1. The live watch runs M0 on the current UTC day counted so far.
+
+### What it bought us
+
+<div class="table-wrap">
+<table>
+<thead><tr><th>Method (held-out 2025-01 to 2026-12)</th><th class="num">Real events</th><th class="num">False alarms / month</th><th class="num">2x bursts</th><th class="num">3x bursts</th><th class="num">5x bursts</th></tr></thead>
+<tbody>
+<tr class="hl"><td>M0 baseline (k = 2), ships</td><td class="num">7 / 7</td><td class="num">1.28</td><td class="num">10/14</td><td class="num">13/13</td><td class="num">12/13</td></tr>
+<tr><td>M1 seasonal robust z (k = 2)</td><td class="num">7 / 7</td><td class="num">1.16</td><td class="num">12/14</td><td class="num">12/13</td><td class="num">12/13</td></tr>
+<tr><td>M2 Isolation Forest</td><td class="num">6 / 7</td><td class="num">0.90</td><td class="num">9/14</td><td class="num">13/13</td><td class="num">12/13</td></tr>
+</tbody>
+</table>
+</div>
+
+<Source entry="Phase 8.4a · burst detection offline: no method passes the adoption rule; the baseline M0 is what would ship" />
+
+### Pitfalls and interview angle
+
+- A non-causal method (classic STL, a centred rolling window) uses tomorrow to judge today: perfect on history, impossible live.
+- Release days are predictable spikes (Phase 0 measured about +28% weekly volume at stable releases). A detector that alerts on every release teaches people to ignore it.
+
+## Evaluating detectors fairly, and why the baseline shipped
+
+<ConceptMeta
+  oneLiner="Write down the real events before running any detector, score each method once on a held-out period, add injected bursts of known size, and adopt a fancier method only if it beats the baseline by a margin fixed in advance."
+  used={[{ label: "Phase 8", href: "/phase-8-monitoring/" }]}
+  outcome="Rule A3 (at least 60% of real events, at most 2 false alarms a month, and 15 points more recall than M0 at 3x bursts): not met by M1 or M2, because M0 already caught 13 of 13 injected 3x bursts. M0 ships, labelled as the baseline."
+  verdict="not-met"
+  code={["scripts/phase8/anomaly_eval.py", "eval/anomaly_events.yaml"]}
+/>
+
+### How it works
+
+Anomaly detection has no natural test set, so you build one. The **real events** are a list committed before any detector exists (here 20 stable releases as 3-day windows, and 7 duplicate bursts of at least 8 near-identical issues within 48 hours). Real events are few, so **injected bursts** (2x, 3x, 5x the normal count on chosen days) measure recall at known sizes. False alarms are alerts outside every event window, reported per month.
+
+### How we used it
+
+Events were committed first (one commit), then the detectors, then the development tuning, each in a separate commit, and only then one held-out run. The adoption margin was part of the rule. The held-out stage ran twice with identical numbers (the second time only to remove a numpy warning), and no parameter changed after it.
+
+### What it bought us
+
+A defensible "the simple thing is enough here". The record lists the limits next to it. Seven real events cannot support a confidence claim. At about 1.3 false alarms a month, a 3-day release window is hit by chance roughly one time in eight. Each burst recall has 10 to 25 points of uncertainty. The held-out false alarms were not inspected, so some may be real but unlisted bursts.
+
+### Pitfalls and interview angle
+
+- *Q: Why ship a mean + 2 sd rule instead of Isolation Forest?* Because on events fixed in advance it caught everything the others did at a similar false-alarm rate. A more complex detector has to earn its place by a margin written before the test.
+
+## Alert design: context, no text, and the right source
+
+<ConceptMeta
+  oneLiner="An alert should tell the person what happened and where to look, without leaking data, and it should fire only on the signal it was designed for."
+  used={[{ label: "Phase 8", href: "/phase-8-monitoring/" }, { label: "Phase 7", href: "/phase-7-observability/" }]}
+  outcome="Rule A4 met on replay: the burst message carries the repository, observed and expected count, and up to 5 issue links. It fired on both held-out bursts (2026-01-27 and 2026-07-12) and a check of every title of the day found no title text in it."
+  verdict="met"
+  code={["src/triage/monitor/watch.py", "deploy/observability/rules.yml"]}
+/>
+
+### How it works
+
+A useful alert answers "what, how big, compared with what, and where do I start". A safe one carries identifiers and counts, never user text, because alerts travel to chat channels with a wider audience than the data. Durations (`for: 24h` on the quality alert, three consecutive daily verdicts for input drift) stop one noisy evaluation from paging anyone.
+
+### How we used it
+
+<CodeExcerpt file="src/triage/monitor/watch.py" symbol="Burst" title="the burst message: counts and links only" />
+
+The three Phase 8 alerts are `LiveQualityDrop` (live source only), `InputDrift` (three consecutive drift days) and `IssueBurst` (M0). All are unit-tested with `promtool`.
+
+### What it bought us
+
+The message design is checked on real history (the replay fired on 49 issues against a threshold of 26.0, and on 26 against 22.9). On 2026-12-24 none of the three had fired live, and delivery of the two new alerts to Discord had not been seen. The record states that plainly rather than counting a unit test as a delivered alert.
+
+### Pitfalls and interview angle
+
+- An alert that reads a replayed or backfilled series can fire on history and send people chasing a problem that is not happening now.
+
+## Human feedback and blind rating
+
+<ConceptMeta
+  oneLiner="To know how good 'the truth' is, have a person label a sample without seeing the model's or the maintainers' answers, then compare all three pairs."
+  used={[{ label: "Phase 8", href: "/phase-8-monitoring/" }]}
+  outcome="100 of 100 issues rated blind. Area micro-F1: owner vs maintainers 0.775 [0.729, 0.818], owner vs model 0.752 [0.701, 0.806], model vs maintainers 0.714 [0.640, 0.783]."
+  verdict="met"
+  code={["src/triage/feedback/app.py", "src/triage/feedback/report.py"]}
+/>
+
+### How it works
+
+If maintainers' labels were perfect, a careful person would agree with them almost completely. When a blind rater disagrees with the maintainers about as much as the model does, a share of the model's "errors" is really **label noise**, and an offline score near 0.7 is closer to the ceiling than it looks. Blindness matters: a rater who sees the model's answer tends to adopt it.
+
+### How we used it
+
+A feedback page on the server (plain HTML forms, reachable only through the SSH tunnel, with a CSRF token and a Host check, issue text escaped) drew 100 replayed Godot issues with seed 42. The owner labelled type and areas from title and body only, before any model or maintainer label was shown. Corrections are stored with who and when.
+
+<Bars
+  client:load
+  title="Area micro-F1 between three labellers (100 blind-rated issues)"
+  subtitle="95% bootstrap intervals; the intervals overlap, so the pairs are not resolved from each other"
+  domain={[0.5, 0.9]}
+  rows={[
+    { label: "owner vs maintainers", value: 0.775, lo: 0.729, hi: 0.818, color: "base" },
+    { label: "owner vs model", value: 0.752, lo: 0.701, hi: 0.806, color: "s1" },
+    { label: "model vs maintainers", value: 0.714, lo: 0.640, hi: 0.783, color: "s3" },
+  ]}
+/>
+
+<Source entry="Phase 8.5 · blind rating of 100 Godot issues: the model agrees with the owner about as well as the maintainers do" />
+
+### What it bought us
+
+The first human check of label correctness in the project, and evidence that part of the offline gap is label noise. Limits: one rater, who knows the model; 100 issues, so intervals are about 10 points wide; type accuracy is high for every pair because most issues are bugs, which says nothing about the weak type macro-F1.
+
+### Pitfalls and interview angle
+
+- A feedback page is also an attack surface (stored text, forms). It never calls a language model and is tested with a `<script>` tag and an injection sentence.
+
+## Champion/challenger retraining with a rule fixed first
+
+<ConceptMeta
+  oneLiner="Retrain on newer data, score the current model (champion) and the new one (challenger) on the same later issues, and promote only if a rule written before training says so."
+  used={[{ label: "Phase 8", href: "/phase-8-monitoring/" }, { label: "Phase 2", href: "/phase-2-deep-learning/" }]}
+  outcome="Cycle 1: area macro-F1 champion 0.698, challenger 0.712, paired +0.014 [-0.011, +0.035]; type -0.029 [-0.099, +0.011]. Rule R2 not met on either condition: not promoted."
+  verdict="not-met"
+  code={["scripts/phase8/cycle_champion.py", "scripts/phase8/cycle_compare.py"]}
+/>
+
+### How it works
+
+<Flow label="One retraining cycle" steps={[
+  { kind: "source", title: "Fresh data", body: "Labelled issues up to 2026-09-30; same dataset hash as Phase 2, so no refresh was needed.", code: "fb077d87…" },
+  { kind: "model", title: "Train challenger", body: "Phase 2 recipe, ModernBERT-base full fine-tune, 5 epochs, seed 42, Kaggle 2 x T4.", code: "c1-modernbert-s42" },
+  { kind: "process", title: "Score both", body: "Champion (served ONNX) and challenger on 797 issues from 2026-10-01 to 2026-12-05.", code: "cycle_compare.py" },
+  { kind: "record", title: "Apply R2", body: "Area gain ≥ 0.01 with the paired lower bound above 0, and type not worse by more than 0.01.", code: "results.md" },
+]} />
+
+R2 asks for a gain that is both large enough and resolved, plus no regression on the second head.
+
+### How we used it
+
+<Forest
+  client:load
+  title="Challenger minus champion, 797 issues after both training cutoffs"
+  subtitle="Paired week bootstrap, 1,000 resamples. Only the first two rows are in rule R2."
+  rows={[
+    { label: "area macro-F1 (R2)", diff: 0.014, lo: -0.011, hi: 0.035 },
+    { label: "type macro-F1 (R2)", diff: -0.029, lo: -0.099, hi: 0.011 },
+    { label: "area precision@1 (reported)", diff: 0.037, lo: 0.022, hi: 0.051 },
+    { label: "area micro-F1 (reported)", diff: 0.022, lo: 0.009, hi: 0.034 },
+  ]}
+/>
+
+<Source entry="Phase 8.6 · retraining cycle 1: challenger NOT promoted (rule R2 not met on either condition)" />
+
+### What it bought us
+
+A clean, recorded decision. The challenger probably ranks areas better (precision@1 and micro-F1 have intervals above 0), but those metrics are not in the rule. Switching to them after seeing the numbers would be picking whichever metric came out well. The honest next step the record names is a second cycle with a larger window and its rule written first.
+
+### Pitfalls and interview angle
+
+- *Q: Your challenger was better on two metrics. Why not ship it?* Because the promotion rule was written before training, on the metric the project cares about, and the gain there was not resolved. Changing the rule afterwards turns evaluation into advocacy.
+
+## Shadow, canary and rollback (designed, not run)
+
+<ConceptMeta
+  oneLiner="After a challenger passes offline, run it in shadow next to the champion on live traffic, then on a small canary share, and promote by flipping a registry alias that can be flipped back."
+  used={[{ label: "Phase 8", href: "/phase-8-monitoring/" }]}
+  outcome="Rules R3 (7-day shadow) and R4 (registry alias change plus a timed rollback rehearsal) were not run, because cycle 1 had nothing to promote. A canary was never built: the service is shadow-only, so there is no user traffic to split."
+  verdict="not-run"
+  code={["scripts/phase2/register_model.py"]}
+/>
+
+### How it works
+
+- **Shadow:** both models predict on every live item, only the champion's output is used, and both are stored with their model version. Once the labels mature, a paired live comparison is a safety net against a regression the offline test missed.
+- **Canary:** a small share of real decisions comes from the challenger. That only makes sense when there are user-facing actions to split.
+- **Rollback through the registry:** the serving deploy reads a model alias (`production`, `candidate`), so promotion and rollback are both an alias change plus a redeploy, not a rebuild.
+
+### How we used it
+
+The design sized the shadow check honestly: about 90 matured issues in 7 days is a safety net against a regression (no worse by more than 0.02), not evidence of an improvement. The improvement claim rests on the offline comparison alone. The registered model `issue-triage-modernbert` still has only the `candidate` alias from Phase 2.
+
+### What it bought us
+
+Nothing measured yet, and the site says so. The value is a written, sized plan for the next promotion, including the release-baseline refresh that must go in the same pull request.
+
+### Pitfalls and interview angle
+
+- A nightly retraining schedule was rejected on purpose: training needs a GPU the project does not own, so "automated retraining" would be pretend automation. The pipeline is scripts plus a runbook.
+
+## Why "not promoted" is a success of the process
+
+<ConceptMeta
+  oneLiner="A retraining process is judged by whether it makes the right decision with the evidence it has, not by whether the new model wins."
+  used={[{ label: "Phase 8", href: "/phase-8-monitoring/" }, { label: "Methodology", href: "/methodology/" }]}
+  outcome="Rule R5 met: the cycle is complete because the decision and its numbers are in results.md. The champion keeps serving; nothing was promoted on an unresolved gain."
+  verdict="met"
+  code={["docs/results.md"]}
+/>
+
+### How it works
+
+Retraining on more data usually helps a little, and a little is often below what one comparison can resolve. If the process always promotes, it will ship noise and occasional regressions. A process with a pre-registered margin, a recorded "no", and a stated next step (a larger window) is one you can run every quarter without anyone having to trust a hunch.
+
+### How we used it
+
+The cycle's definition of done (R5) is a recorded decision, with "not promoted" named as a valid outcome in the design before any challenger existed.
+
+### What it bought us
+
+The Phase 8 done-when ("one retraining cycle has run end to end and its decision is recorded") is met without stretching a result. In an interview this is often a stronger story than a win: the rule, the numbers, and why the tempting metric was not used.
+
+### Pitfalls and interview angle
+
+- *Q: What would you do differently at 100x the volume?* The same comparison would resolve much smaller gains (the interval shrinks with the square root of the sample), the shadow window would carry real evidence, and a scheduled cycle would become worth automating once training compute is available.

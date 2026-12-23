@@ -1,0 +1,204 @@
+{
+ "dev_table": [
+  {
+   "method": "M0",
+   "param": 1.0,
+   "recall": 0.75,
+   "caught": 15,
+   "false_alarms_per_month": 5.074209788427224
+  },
+  {
+   "method": "M0",
+   "param": 1.5,
+   "recall": 0.55,
+   "caught": 11,
+   "false_alarms_per_month": 2.738831888860566
+  },
+  {
+   "method": "M0",
+   "param": 2.0,
+   "recall": 0.55,
+   "caught": 11,
+   "false_alarms_per_month": 1.4664000764720877
+  },
+  {
+   "method": "M0",
+   "param": 2.5,
+   "recall": 0.45,
+   "caught": 9,
+   "false_alarms_per_month": 0.7370794035177161
+  },
+  {
+   "method": "M0",
+   "param": 3.0,
+   "recall": 0.3,
+   "caught": 6,
+   "false_alarms_per_month": 0.4267301809839409
+  },
+  {
+   "method": "M0",
+   "param": 3.5,
+   "recall": 0.15,
+   "caught": 3,
+   "false_alarms_per_month": 0.2560381085903645
+  },
+  {
+   "method": "M0",
+   "param": 4.0,
+   "recall": 0.1,
+   "caught": 2,
+   "false_alarms_per_month": 0.11638095845016569
+  },
+  {
+   "method": "M0",
+   "param": 5.0,
+   "recall": 0.0,
+   "caught": 0,
+   "false_alarms_per_month": 0.054311113943410656
+  },
+  {
+   "method": "M0",
+   "param": 6.0,
+   "recall": 0.0,
+   "caught": 0,
+   "false_alarms_per_month": 0.031034922253377516
+  },
+  {
+   "method": "M0",
+   "param": 8.0,
+   "recall": 0.0,
+   "caught": 0,
+   "false_alarms_per_month": 0.007758730563344379
+  },
+  {
+   "method": "M1",
+   "param": 1.0,
+   "recall": 0.9,
+   "caught": 18,
+   "false_alarms_per_month": 5.648355850114708
+  },
+  {
+   "method": "M1",
+   "param": 1.5,
+   "recall": 0.8,
+   "caught": 16,
+   "false_alarms_per_month": 3.126768417027785
+  },
+  {
+   "method": "M1",
+   "param": 2.0,
+   "recall": 0.6,
+   "caught": 12,
+   "false_alarms_per_month": 1.8543366046393066
+  },
+  {
+   "method": "M1",
+   "param": 2.5,
+   "recall": 0.35,
+   "caught": 7,
+   "false_alarms_per_month": 0.8689778230945705
+  },
+  {
+   "method": "M1",
+   "param": 3.0,
+   "recall": 0.15,
+   "caught": 3,
+   "false_alarms_per_month": 0.48104129492735154
+  },
+  {
+   "method": "M1",
+   "param": 3.5,
+   "recall": 0.15,
+   "caught": 3,
+   "false_alarms_per_month": 0.2637968391537089
+  },
+  {
+   "method": "M1",
+   "param": 4.0,
+   "recall": 0.1,
+   "caught": 2,
+   "false_alarms_per_month": 0.1862095335202651
+  },
+  {
+   "method": "M1",
+   "param": 5.0,
+   "recall": 0.05,
+   "caught": 1,
+   "false_alarms_per_month": 0.04655238338006627
+  },
+  {
+   "method": "M1",
+   "param": 6.0,
+   "recall": 0.0,
+   "caught": 0,
+   "false_alarms_per_month": 0.007758730563344379
+  },
+  {
+   "method": "M1",
+   "param": 8.0,
+   "recall": 0.0,
+   "caught": 0,
+   "false_alarms_per_month": 0.0
+  },
+  {
+   "method": "M2",
+   "param": 0.005,
+   "recall": 0.0,
+   "caught": 0,
+   "false_alarms_per_month": 0.1474158807035432
+  },
+  {
+   "method": "M2",
+   "param": 0.01,
+   "recall": 0.0,
+   "caught": 0,
+   "false_alarms_per_month": 0.2637968391537089
+  },
+  {
+   "method": "M2",
+   "param": 0.02,
+   "recall": 0.05,
+   "caught": 1,
+   "false_alarms_per_month": 0.4888000254906959
+  },
+  {
+   "method": "M2",
+   "param": 0.03,
+   "recall": 0.15,
+   "caught": 3,
+   "false_alarms_per_month": 0.675009559010961
+  },
+  {
+   "method": "M2",
+   "param": 0.05,
+   "recall": 0.3,
+   "caught": 6,
+   "false_alarms_per_month": 1.039669895488147
+  },
+  {
+   "method": "M2",
+   "param": 0.08,
+   "recall": 0.45,
+   "caught": 9,
+   "false_alarms_per_month": 1.575022304358909
+  },
+  {
+   "method": "M2",
+   "param": 0.1,
+   "recall": 0.55,
+   "caught": 11,
+   "false_alarms_per_month": 1.9552001019627836
+  },
+  {
+   "method": "M2",
+   "param": 0.15,
+   "recall": 0.6,
+   "caught": 12,
+   "false_alarms_per_month": 2.862971577874076
+  }
+ ],
+ "m0_k": 2.0,
+ "m1_k": 2.0,
+ "m2_contamination": 0.1,
+ "dev_months": 128.8870636550308
+}

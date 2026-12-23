@@ -1,0 +1,79 @@
+{
+ "run": "f-modernbert-s42",
+ "git_commit": "a6f4960dbb35d36a0f1745813de440d8b3754ccc",
+ "seed": 42,
+ "test_start": "2025-01-01",
+ "n_issues": 10727,
+ "area_labelled": 9034,
+ "type_labelled": 7945,
+ "offline_recomputed": {
+  "area_macro_f1": 0.6696952586558356,
+  "area_micro_f1": 0.7350543478260869,
+  "area_p_at_1": 0.7988709320345362,
+  "type_macro_f1": 0.370929897174336
+ },
+ "live_path": {
+  "area_macro_f1": 0.6696952586558356,
+  "area_micro_f1": 0.7350543478260869,
+  "area_p_at_1": 0.7988709320345362,
+  "type_macro_f1": 0.370929897174336
+ },
+ "abs_difference": {
+  "area_macro_f1": 0.0,
+  "area_micro_f1": 0.0,
+  "area_p_at_1": 0.0,
+  "type_macro_f1": 0.0
+ },
+ "max_abs_difference": 0.0,
+ "rule_L1_tolerance": 1e-09,
+ "rule_L1_met": true,
+ "reference_band_by_window": {
+  "7d_1week": {
+   "area_macro_f1": {
+    "n_windows": 101,
+    "mean": 0.6991983601778573,
+    "min": 0.536748711349575,
+    "p2_5": 0.5958835472743804,
+    "median": 0.7050403948684286,
+    "p97_5": 0.8090503577110721,
+    "max": 0.8433949798167422
+   },
+   "type_macro_f1": {
+    "n_windows": 101,
+    "mean": 0.3273134695709475,
+    "min": 0.22761194029850745,
+    "p2_5": 0.22978681275163357,
+    "median": 0.2932692307692308,
+    "p97_5": 0.5693103218941207,
+    "max": 0.6651696606786427
+   },
+   "median_area_labelled_per_window": 86.0,
+   "median_type_labelled_per_window": 75.0
+  },
+  "30d_4weeks": {
+   "area_macro_f1": {
+    "n_windows": 99,
+    "mean": 0.6855721847902974,
+    "min": 0.6111438184627938,
+    "p2_5": 0.6135533474364405,
+    "median": 0.6848306291027597,
+    "p97_5": 0.7549204812679201,
+    "max": 0.7914315335572869
+   },
+   "type_macro_f1": {
+    "n_windows": 99,
+    "mean": 0.3527904263751674,
+    "min": 0.24433962264150944,
+    "p2_5": 0.24554983432487387,
+    "median": 0.3432283996072656,
+    "p97_5": 0.49331650184099635,
+    "max": 0.5769230769230769
+   },
+   "median_area_labelled_per_window": 337.0,
+   "median_type_labelled_per_window": 301.0
+  }
+ },
+ "predictions_sha256": "e88872980b2d18c9288ad634de57d0bc44a1ea8513f34f2555ea7a2260402d0e",
+ "record_sha256": "d7028eaedf627c7cf51a10bdf33508537cecc7bc4d8bc077a0a116264eeea3d7",
+ "dataset_md5": "fb077d8721b1db4a1952a95969b7414f"
+}

@@ -101,7 +101,8 @@ The replay entry point, as it is in the repo:
 <tr><td>CI/CD</td><td>GitHub Actions: lint, tests, eval gate; release builds arm64, pushes to GHCR by commit, deploys over SSH</td><td>in use</td><td>Phases 5–6; branch protection on main.</td></tr>
 <tr><td>Hosting</td><td>Oracle Always Free Ampere A1 (arm64), Caddy for TLS</td><td>in use</td><td>Phase 6.8; only the webhook and /health are public.</td></tr>
 <tr><td>Observability</td><td>OpenTelemetry → collector → Tempo; Prometheus; Loki; Grafana; Alertmanager → Discord</td><td>in use</td><td>Phase 7; localhost only, SSH tunnel; Langfuse not used: LLM tokens and cost are Prometheus metrics.</td></tr>
-<tr><td>Drift / anomalies</td><td>Evidently; STL residual z-scores, Isolation Forest</td><td>planned</td><td>Phase 8.</td></tr>
+<tr><td>Live quality / drift / anomalies</td><td>live_scores from delayed labels; own PSI and KS on ten features; M0 rolling mean + 2 sd (M1 robust seasonal z and M2 Isolation Forest compared)</td><td>in use</td><td>Phase 8; Evidently comparison dropped; no learned detector beat M0.</td></tr>
+<tr><td>Feedback and retraining</td><td>plain HTML feedback page, corrections table; champion/challenger cycle with a fixed promotion rule</td><td>in use</td><td>Phase 8; one cycle, challenger not promoted; shadow and canary not run.</td></tr>
 <tr><td>Quality gates</td><td>ruff, mypy, pytest (40+ test modules)</td><td>in use</td><td>Every PR passes lint, types and tests.</td></tr>
 </tbody>
 </table>
@@ -145,5 +146,5 @@ The replay entry point, as it is in the repo:
 </div>
 
 <Callout kind="caveat">
-The online half now runs on one server: the triage service reads Godot in shadow mode and writes labels and a comment only on the owner's test repository. Traces, metrics, logs, dashboards and alerts exist since Phase 7. Nothing on this site claims live accuracy, drift monitoring, backups or retraining. Those are Phase 8 on the <a href="/roadmap/">roadmap</a>.
+The online half now runs on one server: the triage service reads Godot in shadow mode and writes labels and a comment only on the owner's test repository. Traces, metrics, logs, dashboards and alerts exist since Phase 7, and live quality, drift and burst checks, feedback and one retraining cycle since Phase 8. What the site does not claim: a prospective live accuracy number (the panel shows a replay; the first live scores were expected from 2026-12-26), a live drift verdict, backups, or a shadow/canary rollout. See the open items on the <a href="/roadmap/">roadmap</a>.
 </Callout>

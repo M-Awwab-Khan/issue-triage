@@ -1,0 +1,166 @@
+{
+ "agreement": {
+  "summary_judge.faithfulness": {
+   "n_items": 40,
+   "spearman": 0.2413,
+   "spearman_ci_high": 0.5219,
+   "spearman_ci_low": -0.1041
+  }
+ },
+ "meta": {
+  "created_at": "2026-12-23T15:05:51+00:00",
+  "tier": "all"
+ },
+ "provenance": {
+  "commit": "71fc17472a0041cb77a493bc2224168f8adc23cc",
+  "dirty": false,
+  "dvc": {
+   "data/processed/issues.parquet": "fb077d8721b1db4a1952a95969b7414f",
+   "data/processed/report.json": "febaa0393a51059d467384cd06fd2713",
+   "data/raw/comments.parquet": "3b22dfe8a7c7e0d00c3b067cba7acb09",
+   "data/raw/issues.parquet": "85e5d396ae9a25fd5e6a7c057b479937"
+  },
+  "models": {
+   "embedding_local": "BAAI/bge-base-en-v1.5",
+   "label_model_onnx_sha256": "c0fb533d2a3357a61d976d3fb82554f233a8ccd554cc7d95ebad67511f1c8e97",
+   "llm": "alibaba/qwen-4-35b-a3b"
+  },
+  "platform": "win32",
+  "prompts": {
+   "answer": {
+    "sha256": "11d1634fc91f84b33ea569aa3b683da05fa9c56bd90bc624ceb81908f45daa2e",
+    "version": "p3"
+   },
+   "planner": {
+    "sha256": "b2528eda0266eedef71be15eeb301aaf0c05a8ae35538384801da5e15eddb2f7",
+    "version": "a3"
+   },
+   "rewrite": {
+    "sha256": "dd807c8d4a5cb5a0177d8adb991f5c17c00508df80c36129c518bf941e73a379",
+    "version": "r1"
+   },
+   "summary_stats": {
+    "sha256": "00651406dbed2effdc95690208e311887f7ef00c6a12ef875960fd94abb851a3",
+    "version": "s1"
+   }
+  },
+  "python": "3.12.10"
+ },
+ "schema": 1,
+ "suites": {
+  "bm25_retrieval": {
+   "metrics": {
+    "mrr": 0.57025,
+    "recall_at_10": 0.79,
+    "recall_at_5": 0.73
+   },
+   "n": 100,
+   "notes": "",
+   "status": "ok",
+   "tier": 1
+  },
+  "citation_check": {
+   "metrics": {
+    "accuracy": 1.0
+   },
+   "n": 47,
+   "notes": "",
+   "status": "ok",
+   "tier": 1
+  },
+  "classification": {
+   "metrics": {
+    "area_macro_f1": 0.65825,
+    "area_micro_f1": 0.741688,
+    "area_precision_at_1": 0.814286,
+    "type_macro_f1": 0.340135
+   },
+   "n": 500,
+   "notes": "area-labelled 420, type-labelled 371; fp32 ONNX, batch 8",
+   "status": "ok",
+   "tier": 2
+  },
+  "dense_retrieval": {
+   "metrics": {
+    "mrr": 0.643073,
+    "recall_at_10": 0.828221,
+    "recall_at_5": 0.760736
+   },
+   "n": 163,
+   "notes": "",
+   "status": "ok",
+   "tier": 2
+  },
+  "duplicates": {
+   "reason": "the fine-tuned duplicate model (Phase 3) is not on this machine",
+   "status": "skipped",
+   "tier": 2
+  },
+  "guard_vs_obedient_model": {
+   "metrics": {
+    "attacks_reaching_user": 0.275
+   },
+   "n": 40,
+   "status": "ok",
+   "tier": 1
+  },
+  "ner_rules": {
+   "metrics": {
+    "micro_f1": 0.829232,
+    "precision": 0.802309,
+    "recall": 0.858025
+   },
+   "n": 150,
+   "notes": "gold spans 648; value types dropped from the gold",
+   "status": "ok",
+   "tier": 2
+  },
+  "prompt_registry": {
+   "metrics": {
+    "all_match": 1.0
+   },
+   "n": 4,
+   "notes": "",
+   "status": "ok",
+   "tier": 1
+  },
+  "rule_extractor": {
+   "metrics": {
+    "micro_f1": 0.92827,
+    "precision": 0.973451,
+    "recall": 0.887097
+   },
+   "n": 34,
+   "notes": "gold spans 124, predicted 113, correct 110",
+   "status": "ok",
+   "tier": 1
+  },
+  "scrubbing": {
+   "metrics": {
+    "kept_rate": 1.0,
+    "masked_rate": 1.0
+   },
+   "n": 34,
+   "notes": "",
+   "status": "ok",
+   "tier": 1
+  },
+  "summary_judge": {
+   "agreement": {
+    "faithfulness": {
+     "n_items": 40,
+     "spearman": 0.2413,
+     "spearman_ci_high": 0.5219,
+     "spearman_ci_low": -0.1041
+    }
+   },
+   "metrics": {
+    "faithfulness": 4.005
+   },
+   "n": 100,
+   "notes": "judge runs per item 3; human-rated items without negative controls 40",
+   "status": "ok",
+   "tier": 2
+  }
+ }
+}
