@@ -41,6 +41,28 @@ tests:
         alertname: DeadLetters
         exp_alerts: []
 
+  - interval: 5m
+    input_series:
+      - series: 'triage_offline_window_macro_f1{target="area",window="30d",stat="p2_5"}'
+        values: "0.6136+0x700"
+      - series: 'triage_live_macro_f1{target="area",window="30d",stat="high",source="live"}'
+        values: "0.70+0x100 0.55+0x600" # fine, then a clear drop at t = 100 samples (8h20m)
+      - series: 'triage_live_macro_f1{target="area",window="30d",stat="high",source="replay"}'
+        values: "0.40+0x700" # a replayed window must never fire this alert
+    alert_rule_test:
+      - eval_time: 6h
+        alertname: LiveQualityDrop
+        exp_alerts: []
+      - eval_time: 20h # dropped 11h40m ago: not yet 24 h
+        alertname: LiveQualityDrop
+        exp_alerts: []
+      - eval_time: 34h
+        alertname: LiveQualityDrop
+        exp_alerts:
+          - exp_labels: {severity: warning, target: area, window: 30d}
+            exp_annotations:
+              summary: "Live 30-day area macro-F1 is clearly below what the model scored on comparable windows offline (upper bound 0.550); check the Quality dashboard and the Drift report."
+
   - interval: 30s
     input_series:
       - series: 'llm_cost_usd_total{provider="wiro",purpose="answer"}'

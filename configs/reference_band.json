@@ -1,0 +1,44 @@
+{
+ "note": "Offline macro-F1 of the served model (seed-42 final run) on every 1-week and every 4-week run of consecutive ISO weeks of the test period (2025-W01 to 2026-W50), windows with at least 30 labelled issues. Aggregates only. Source: eval/reports/l1_full.json, scripts/phase8/l1_full.py.",
+ "predictions_sha256": "e88872980b2d18c9288ad634de57d0bc44a1ea8513f34f2555ea7a2260402d0e",
+ "windows": {
+  "7d": {
+   "area": {
+    "p2_5": 0.5959,
+    "median": 0.705,
+    "p97_5": 0.8091,
+    "mean": 0.6992,
+    "min": 0.5367,
+    "max": 0.8434
+   },
+   "type": {
+    "p2_5": 0.2298,
+    "median": 0.2933,
+    "p97_5": 0.5693,
+    "mean": 0.3273,
+    "min": 0.2276,
+    "max": 0.6652
+   },
+   "median_area_labelled": 86.0
+  },
+  "30d": {
+   "area": {
+    "p2_5": 0.6136,
+    "median": 0.6848,
+    "p97_5": 0.7549,
+    "mean": 0.6856,
+    "min": 0.6111,
+    "max": 0.7914
+   },
+   "type": {
+    "p2_5": 0.2455,
+    "median": 0.3432,
+    "p97_5": 0.4933,
+    "mean": 0.3528,
+    "min": 0.2443,
+    "max": 0.5769
+   },
+   "median_area_labelled": 337.0
+  }
+ }
+}

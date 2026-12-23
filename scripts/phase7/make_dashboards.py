@@ -405,13 +405,23 @@ def quality() -> dict[str, Any]:
             (f'triage_live_macro_f1{{{sel}, stat="value"}}', "{{source}} macro-F1"),
             (f'triage_live_macro_f1{{{sel}, stat="low"}}', "{{source}} 95% low"),
             (f'triage_live_macro_f1{{{sel}, stat="high"}}', "{{source}} 95% high"),
-            (f'triage_offline_macro_f1{{target="{target}"}}', "offline (test period)"),
+            (f'triage_offline_macro_f1{{target="{target}"}}', "offline, whole test period"),
+            (
+                f'triage_offline_window_macro_f1{{target="{target}", window="{window}", stat="p2_5"}}',
+                "offline, same-size windows: 2.5th percentile",
+            ),
+            (
+                f'triage_offline_window_macro_f1{{target="{target}", window="{window}", stat="p97_5"}}',
+                "offline, same-size windows: 97.5th percentile",
+            ),
         ]
 
     note = (
         "Agreement with the maintainers' labels at the 3-day cutoff, not truth. replay = recent "
         "labelled issues run through the model now; live = issues the service triaged itself. "
-        "A line is absent when the window has fewer than 30 scored issues."
+        "A line is absent when the window has fewer than 30 scored issues. The two offline window "
+        "lines are the range the same model scored on windows of this size in its test period: "
+        "compare a live window with that range, not with the single whole-period number."
     )
     ps = [
         panel(1, "Area macro-F1, last 30 days", band("area", "30d"), 0, 0, desc=note),

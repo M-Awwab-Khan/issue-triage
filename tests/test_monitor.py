@@ -206,6 +206,7 @@ def test_gauges_replace_a_whole_window_and_drop_unpublishable_values() -> None:
     text = _expose(m)
     assert 'triage_live_macro_f1{source="replay",stat="value",target="area",window="30d"}' in text
     assert "triage_offline_macro_f1" in text
+    assert 'triage_offline_window_macro_f1{stat="p2_5",target="area",window="30d"}' in text
     tiny = score_area(make_rows(5), AREAS, n_boot=100)
     m.replace("replay", "30d", tiny, None)
     text = _expose(m)

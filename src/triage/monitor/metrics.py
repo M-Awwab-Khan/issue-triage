@@ -7,7 +7,9 @@ replayed number can never be read as a prospective one (rule L5). Labels come fr
 
 from __future__ import annotations
 
+import json
 import time
+from pathlib import Path
 
 from prometheus_client import CollectorRegistry, Counter, Gauge
 
@@ -15,6 +17,8 @@ from triage.monitor.scoring import Score, publishable_classes
 
 # offline reference values of the served model (results.md, Phase 2 final run, test period 2025 on)
 OFFLINE_MACRO_F1 = {"area": 0.670, "type": 0.371}
+# range of the same macro-F1 over windows of the same size (scripts/phase8/l1_full.py)
+BAND_PATH = Path(__file__).resolve().parents[3] / "configs" / "reference_band.json"
 
 
 class LiveQualityMetrics:
@@ -60,6 +64,21 @@ class LiveQualityMetrics:
         )
         for target, v in OFFLINE_MACRO_F1.items():
             self.offline.labels(target).set(v)
+        self.band = Gauge(
+            "triage_offline_window_macro_f1",
+            "Offline macro-F1 of the served model over every 7-day or 30-day window of the test "
+            "period (stat: p2_5, median, p97_5); the fair comparison for a live window of that "
+            "size",
+            ["target", "window", "stat"],
+            registry=r,
+        )
+        if BAND_PATH.exists():
+            for window, per_target in json.loads(BAND_PATH.read_text(encoding="utf-8"))[
+                "windows"
+            ].items():
+                for target in ("area", "type"):
+                    for stat in ("p2_5", "median", "p97_5"):
+                        self.band.labels(target, window, stat).set(per_target[target][stat])
         self.last_run = Gauge(
             "triage_live_last_run_timestamp_seconds",
             "Unix time of the last scoring pass",
