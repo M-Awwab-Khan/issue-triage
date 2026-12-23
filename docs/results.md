@@ -14,6 +14,16 @@ Format:
 
 ---
 
+## 2026-12-23 · Phase 8.5 · blind rating of 100 Godot issues: the model agrees with the owner about as well as the maintainers do
+- Task: the owner labelled 100 issues (type and areas) from title and body only, before seeing any model or maintainer label. Draw: seed 42, 100 issues from replayed Godot issues (2026-10-01..12-15) with at least one maintainer area label; stored on first use. Deployed commit 5b81476. All 100 rated, none skipped.
+- Report: `python -m triage.feedback.report` on the server; bootstrap 1000 resamples, seed 42, 95% intervals.
+- Owner vs maintainers: type accuracy 0.943 [0.890, 0.989] (n=88 with a maintainer type label); area exact-set 0.45 [0.35, 0.55]; Jaccard 0.700 [0.641, 0.759]; micro-F1 0.775 [0.729, 0.818].
+- Owner vs model: type accuracy 0.98 [0.95, 1.00] (n=100); area exact-set 0.49 [0.39, 0.59]; Jaccard 0.690 [0.628, 0.754]; micro-F1 0.752 [0.701, 0.806].
+- Model vs maintainers: type accuracy 0.943 [0.890, 0.989] (n=88); area exact-set 0.50 [0.40, 0.60]; Jaccard 0.656 [0.575, 0.733]; micro-F1 0.714 [0.640, 0.783].
+- Reading: the owner's area labels differ from the maintainers' about as much as the model's do (micro-F1 0.775 vs 0.714; the intervals overlap), so area labels are noisy even between people, and part of the offline gap to a perfect score is label noise. The model is closer to the owner (0.752) than to the maintainers (0.714), also within overlap. Type accuracy is high for all pairs because most issues are bugs; it says nothing about the weak type macro-F1 (0.37 offline).
+- Limits: one rater (the project owner, who knows the model and may recognise Godot labelling habits); only issues that already have a maintainer area label can be drawn; n=100 gives intervals about 10 points wide, so differences below that are not resolved; type accuracy is not macro-F1; the owner saw the page design but no labels before rating.
+- Not a quality claim about live traffic: the pool is replayed issues, not prospective ones.
+
 ## 2026-12-23 · Phase 8.3b + 8.4b deployed (release commit 9dd5e91): the live checks run, nothing has fired
 - Verified on the server after the release: `monitor` healthy and scraped; `InputDrift` and `IssueBurst` loaded in Prometheus next to `LiveQualityDrop`; burst gauges live (7 issues created so far on 2026-12-23 UTC against a threshold of 25.1, `triage_burst_active` 0); the drift table holds 23 issues, `triage_input_window_issues` is 0 because the window needs 100 (about 8 days at 13 a day), so no drift verdict or consecutive-day count exists yet.
 - Not yet seen live: any `InputDrift` or `IssueBurst` firing, or its Discord delivery (promtool and replay tests only, see the entry below).
