@@ -40,10 +40,10 @@ apply_monitoring() {
   now="$(find "$COMPOSE_DIR/observability" -type f -print0 | sort -z | xargs -0 sha256sum | sha256sum | cut -d' ' -f1)"
   [ -f "$sumfile" ] && old="$(cat "$sumfile")"
   if [ "$now" != "$old" ]; then
-    compose up -d --force-recreate monitor alertmanager loki tempo otel-collector prometheus grafana || return 1
+    compose up -d --force-recreate monitor feedback alertmanager loki tempo otel-collector prometheus grafana || return 1
     mkdir -p "$(dirname "$sumfile")" && printf '%s\n' "$now" >"$sumfile"
   else
-    compose up -d monitor alertmanager loki tempo otel-collector prometheus grafana || return 1
+    compose up -d monitor feedback alertmanager loki tempo otel-collector prometheus grafana || return 1
   fi
   compose kill -s HUP prometheus >/dev/null 2>&1 || true # pick up a changed scrape config
 }
