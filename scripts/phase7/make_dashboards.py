@@ -396,6 +396,59 @@ def llm() -> dict[str, Any]:
     return dashboard("triage-llm", "Triage LLM: tokens, cost and latency", ps)
 
 
+def quality() -> dict[str, Any]:
+    """Phase 8.2: live quality against the maintainers' labels, next to the offline score."""
+
+    def band(target: str, window: str) -> list[tuple[str, str]]:
+        sel = f'target="{target}", window="{window}"'
+        return [
+            (f'triage_live_macro_f1{{{sel}, stat="value"}}', "{{source}} macro-F1"),
+            (f'triage_live_macro_f1{{{sel}, stat="low"}}', "{{source}} 95% low"),
+            (f'triage_live_macro_f1{{{sel}, stat="high"}}', "{{source}} 95% high"),
+            (f'triage_offline_macro_f1{{target="{target}"}}', "offline (test period)"),
+        ]
+
+    note = (
+        "Agreement with the maintainers' labels at the 3-day cutoff, not truth. replay = recent "
+        "labelled issues run through the model now; live = issues the service triaged itself. "
+        "A line is absent when the window has fewer than 30 scored issues."
+    )
+    ps = [
+        panel(1, "Area macro-F1, last 30 days", band("area", "30d"), 0, 0, desc=note),
+        panel(2, "Type macro-F1, last 30 days", band("type", "30d"), 12, 0, desc=note),
+        panel(3, "Area macro-F1, last 7 days", band("area", "7d"), 0, 8, desc=note),
+        panel(4, "Type macro-F1, last 7 days", band("type", "7d"), 12, 8, desc=note),
+        panel(
+            5,
+            "Issues scored and label coverage (30 days)",
+            [
+                ('triage_live_scored_issues{window="30d"}', "{{target}} {{source}} n"),
+                ('triage_live_coverage{window="30d"} * 100', "{{target}} {{source}} % labelled"),
+            ],
+            0,
+            16,
+            desc="Coverage = share of scored issues that have a label of that kind at the cutoff.",
+        ),
+        panel(
+            6,
+            "Area precision@1 (30 days)",
+            [('triage_live_area_precision_at_1{window="30d"}', "{{source}}")],
+            12,
+            16,
+        ),
+        panel(
+            7,
+            "Per-class F1, 30 days (classes with at least 10 true positives)",
+            [('triage_live_class_f1{window="30d"}', "{{target}} {{label}} {{source}}")],
+            0,
+            24,
+            w=24,
+            kind="bargauge",
+        ),
+    ]
+    return dashboard("triage-quality", "Triage quality: live against offline", ps)
+
+
 def main() -> int:
     OUT.mkdir(parents=True, exist_ok=True)
     for name, d in {
@@ -403,6 +456,7 @@ def main() -> int:
         "ingest.json": ingest(),
         "model.json": model(),
         "llm.json": llm(),
+        "quality.json": quality(),
     }.items():
         (OUT / name).write_text(json.dumps(d, indent=2) + "\n", encoding="utf-8", newline="\n")
         print("wrote", OUT / name)

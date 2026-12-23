@@ -1,0 +1,29 @@
+{
+ "n_issues": 500,
+ "area_labelled": 420,
+ "type_labelled": 371,
+ "offline_suite": {
+  "area_precision_at_1": 0.8142857142857143,
+  "area_micro_f1": 0.7416879795396419,
+  "area_macro_f1": 0.6582495163820744,
+  "type_macro_f1": 0.3401345127948654
+ },
+ "live_path": {
+  "area_precision_at_1": 0.8142857142857143,
+  "area_micro_f1": 0.7416879795396419,
+  "area_macro_f1": 0.6582495163820744,
+  "type_macro_f1": 0.3401345127948654
+ },
+ "abs_difference": {
+  "area_precision_at_1": 0.0,
+  "area_micro_f1": 0.0,
+  "area_macro_f1": 0.0,
+  "type_macro_f1": 0.0
+ },
+ "max_abs_difference": 0.0,
+ "rule_L1_tolerance": 1e-09,
+ "rule_L1_met": true,
+ "model_file": "model_fp32.onnx",
+ "model_md5": "44f4ca5f22f7d8c24b646ca191614ead",
+ "dataset_md5": "fb077d8721b1db4a1952a95969b7414f"
+}

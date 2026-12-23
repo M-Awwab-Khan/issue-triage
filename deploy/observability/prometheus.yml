@@ -20,6 +20,9 @@ scrape_configs:
   - job_name: worker
     static_configs:
       - targets: ["worker:9101"]
+  - job_name: monitor
+    static_configs:
+      - targets: ["monitor:9103"]
   - job_name: poller
     static_configs:
       - targets: ["poller:9102"]
