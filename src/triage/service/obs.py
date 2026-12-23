@@ -36,6 +36,10 @@ SAFE_LABEL_KEYS = frozenset(
     | {"provider", "direction", "purpose"}
     | {"status", "le", "quantile"}
     | {"window", "stat"}
+    | {"feature"}  # a drift feature name: a fixed list of ten
+    # Rule O2 amended for one series only (decisions.md 8.3b + 8.4b): triage_burst_detail carries
+    # counts and issue links (a public repository and a number), only while a burst is active.
+    | {"observed", "expected", "issues"}
 )
 
 CONFIDENCE_BUCKETS = (0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 0.95, 0.99, 1.0)

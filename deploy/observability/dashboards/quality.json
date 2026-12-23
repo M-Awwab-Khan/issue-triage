@@ -432,6 +432,123 @@
           }
         }
       ]
+    },
+    {
+      "id": 8,
+      "type": "timeseries",
+      "title": "Input drift: PSI of each feature, trailing 14 days against 2025-H1",
+      "description": "A feature at PSI 0.2 or more counts as drifted; one drifted feature of ten is dataset drift; InputDrift fires after 3 consecutive daily verdicts. Absent until the window holds 100 issues.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 32,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "triage_input_psi",
+          "legendFormat": "{{repo}} {{feature}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        }
+      ]
+    },
+    {
+      "id": 9,
+      "type": "timeseries",
+      "title": "Consecutive drift days and share of drifted features",
+      "description": "",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 32,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "triage_input_drift_days",
+          "legendFormat": "{{repo}} consecutive days",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        },
+        {
+          "refId": "B",
+          "expr": "triage_input_drift_share * 10",
+          "legendFormat": "{{repo}} drifted features (of 10)",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        }
+      ]
+    },
+    {
+      "id": 10,
+      "type": "timeseries",
+      "title": "Issues created today (UTC) against the burst threshold",
+      "description": "IssueBurst fires when today's count so far exceeds the threshold.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 40,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "triage_issues_today",
+          "legendFormat": "{{repo}} today so far",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        },
+        {
+          "refId": "B",
+          "expr": "triage_issues_burst_threshold",
+          "legendFormat": "{{repo}} M0 threshold (28-day mean + 2 sd)",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        }
+      ]
     }
   ]
 }

@@ -72,6 +72,25 @@ groups:
         annotations:
           summary: "Live 30-day area macro-F1 is clearly below what the model scored on comparable windows offline (upper bound {{ $value | printf \"%.3f\" }}); check the Quality dashboard and the Drift report."
 
+      - alert: InputDrift
+        # Dataset drift on the trailing 14 days (one or more of ten features at PSI >= 0.2) on three
+        # consecutive daily verdicts (rule V5; decisions.md amendments 8.3a and 8.3b).
+        expr: triage_input_drift_days >= 3
+        labels: {severity: warning}
+        annotations:
+          summary: "Input drift on {{ $labels.repo }}: {{ $value | printf \"%.0f\" }} consecutive daily checks flagged; see the Quality dashboard for the features' PSI."
+
+      - alert: IssueBurst
+        # Today's issue count (UTC, so far) is above the baseline of the previous 28 days plus two
+        # standard deviations (M0, results 8.4a). The labels are frozen for the day by the monitor
+        # (rule A4: counts and issue links only, never a title or text).
+        expr: >-
+          (triage_burst_active == 1)
+          * on (repo) group_left (observed, expected, issues) triage_burst_detail
+        labels: {severity: warning}
+        annotations:
+          summary: "Issue burst on {{ $labels.repo }}: {{ $labels.observed }} issues created so far today (UTC), about {{ $labels.expected }} expected for a day. Latest: {{ $labels.issues }}"
+
       - alert: LlmDailyCost
         # The model is paid per token. The cost is computed from list prices (not the invoice); the
         # budget is USD 0.25 for the last 24 hours, about 100 times the daily cost of light use.

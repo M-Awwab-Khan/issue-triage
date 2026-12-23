@@ -63,6 +63,38 @@ tests:
             exp_annotations:
               summary: "Live 30-day area macro-F1 is clearly below what the model scored on comparable windows offline (upper bound 0.550); check the Quality dashboard and the Drift report."
 
+  - interval: 1h
+    input_series:
+      - series: 'triage_input_drift_days{repo="o/r"}'
+        values: "0 1 2 2 3 3 4"
+    alert_rule_test:
+      - eval_time: 3h
+        alertname: InputDrift
+        exp_alerts: []
+      - eval_time: 5h
+        alertname: InputDrift
+        exp_alerts:
+          - exp_labels: {severity: warning, repo: o/r}
+            exp_annotations:
+              summary: "Input drift on o/r: 3 consecutive daily checks flagged; see the Quality dashboard for the features' PSI."
+
+  - interval: 1m
+    input_series:
+      - series: 'triage_burst_active{repo="o/r"}'
+        values: "0x4 1x10"
+      - series: 'triage_burst_detail{repo="o/r",observed="61",expected="13.4",issues="https://github.com/o/r/issues/9 https://github.com/o/r/issues/8"}'
+        values: "_x4 1x10"
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: IssueBurst
+        exp_alerts: []
+      - eval_time: 8m
+        alertname: IssueBurst
+        exp_alerts:
+          - exp_labels: {severity: warning, repo: o/r, observed: "61", expected: "13.4", issues: "https://github.com/o/r/issues/9 https://github.com/o/r/issues/8"}
+            exp_annotations:
+              summary: "Issue burst on o/r: 61 issues created so far today (UTC), about 13.4 expected for a day. Latest: https://github.com/o/r/issues/9 https://github.com/o/r/issues/8"
+
   - interval: 30s
     input_series:
       - series: 'llm_cost_usd_total{provider="wiro",purpose="answer"}'

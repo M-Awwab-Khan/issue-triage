@@ -22,7 +22,7 @@ import psycopg
 from dotenv import load_dotenv
 
 from triage.data.mapping import LabelMapping, load_mapping
-from triage.monitor import store, truth
+from triage.monitor import store, truth, watch
 from triage.monitor.metrics import LiveQualityMetrics
 from triage.monitor.scoring import ScoredIssue, pred_from_result, score_area, score_type
 from triage.service import heartbeat, obs
@@ -122,6 +122,35 @@ def aggregate(
     metrics.ran()
 
 
+def watch_pass(
+    conn: store.Conn,
+    reader: GitHubReader,
+    repos: list[str],
+    profile: dict[str, object],
+    bursts: watch.BurstWatcher,
+    metrics: watch.WatchMetrics,
+    now: datetime,
+) -> None:
+    """Drift features and verdict, and the burst check; each repository and step on its own so one
+    failure (a rate limit, a bad issue) does not stop the others."""
+    try:
+        watch.collect_features(conn, reader, repos)
+    except Exception as e:  # noqa: BLE001
+        log.warning("drift collection failed: %s", type(e).__name__)
+    for repo in repos:
+        try:
+            metrics.set_drift(repo, watch.evaluate_drift(conn, profile, repo, now))
+        except Exception as e:  # noqa: BLE001
+            log.warning("drift check failed for %s: %s", repo, type(e).__name__)
+        try:
+            burst, today, thr = bursts.check(repo, now)
+            metrics.set_burst(repo, today, thr, burst)
+            if burst:
+                log.info("burst: %s", burst.message())
+        except Exception as e:  # noqa: BLE001
+            log.warning("burst check failed for %s: %s", repo, type(e).__name__)
+
+
 def main() -> int:
     load_dotenv(".env")
     logging.basicConfig(level=logging.INFO)
@@ -133,6 +162,9 @@ def main() -> int:
     mapping = load_mapping()
     reader = GitHubReader(os.environ.get("GITHUB_TOKEN") or None)
     metrics = LiveQualityMetrics()
+    watch_metrics = watch.WatchMetrics(metrics.registry)
+    profile = watch.load_profile()
+    burst_watcher = watch.BurstWatcher(reader)
     obs.serve(metrics.registry, int(os.environ.get("MONITOR_METRICS_PORT", "9103")))
     interval = float(os.environ.get("MONITOR_SECONDS", "600"))
     log.info(
@@ -148,6 +180,7 @@ def main() -> int:
                 store.purge_older_than(conn)
                 if n:
                     log.info("scored %d issues", n)
+                watch_pass(conn, reader, repos, profile, burst_watcher, watch_metrics, now)
         except Exception as e:  # noqa: BLE001 (keep the loop alive; the heartbeat still beats)
             log.warning("pass failed: %s", type(e).__name__)
         heartbeat.beat()

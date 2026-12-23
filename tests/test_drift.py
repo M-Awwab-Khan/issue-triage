@@ -42,10 +42,42 @@ def test_ks_agrees_with_scipy_and_mostly_constant_features_do_not_break_bins():
 
 def test_verdict_needs_enough_issues_and_enough_flagged_features():
     rng = np.random.default_rng(3)
-    ref = pd.DataFrame({f: rng.lognormal(3, 1, 4000) for f in drift.FEATURES})
+    ref = pd.DataFrame({f: rng.lognormal(3, 1, 4000) for f in drift.STRUCTURAL})
     same = ref.sample(150, random_state=0)
-    assert not drift.compare(ref, same)["dataset_drift"]
+    assert not drift.compare(ref, same, drift.STRUCTURAL)["dataset_drift"]
     shifted = same.copy()
     shifted[["title_chars", "body_chars", "lines"]] *= 0.3
-    assert drift.compare(ref, shifted)["dataset_drift"]
-    assert not drift.compare(ref, shifted.head(50))["dataset_drift"]  # below 100 issues: no verdict
+    assert drift.compare(ref, shifted, drift.STRUCTURAL)["dataset_drift"]
+    assert not drift.compare(ref, shifted.head(50), drift.STRUCTURAL)[
+        "dataset_drift"
+    ]  # below 100 issues: no verdict
+
+
+def _ten(n, seed, area_p=None):
+    rng = np.random.default_rng(seed)
+    d = {f: rng.lognormal(3, 1, n) for f in drift.NUMERIC}
+    d["pred_type"] = rng.choice(["bug", "enhancement", "discussion"], n, p=[0.6, 0.3, 0.1])
+    areas = np.array(["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l"])
+    d["top_area"] = rng.choice(areas, n, p=area_p)
+    return pd.DataFrame(d)
+
+
+def test_profile_is_json_serialisable_and_matches_the_raw_comparison():
+    import json
+
+    ref, cur = _ten(3000, 0), _ten(180, 1)
+    profile = json.loads(json.dumps(drift.build_profile(ref)))
+    a, b = drift.compare_profile(profile, cur), drift.compare(ref, cur)
+    assert a["psi"] == b["psi"] and set(a["psi"]) == set(drift.FEATURES)
+    assert not a["dataset_drift"]  # same distribution at n = 180: no alarm
+
+
+def test_categorical_shift_and_rare_categories_are_pooled():
+    ref = _ten(3000, 0)
+    profile = drift.build_profile(ref)
+    cats = profile["categorical"]["top_area"]  # type: ignore[index]
+    assert len(cats["shares"]) == len(cats["categories"]) + 1
+    cur = _ten(180, 2)
+    cur.loc[cur.index[:60], "top_area"] = "a"  # a third of the window moved to one area
+    out = drift.compare_profile(profile, cur)
+    assert "top_area" in out["flagged"] and out["dataset_drift"]  # type: ignore[operator]
