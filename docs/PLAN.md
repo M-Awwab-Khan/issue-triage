@@ -417,6 +417,8 @@ Done when: the live-metric panel shows real numbers; an anomaly caught on histor
 
 ### Phase 9: Write-up
 
+**Status 2026-12-24:** README refreshed for phases 6 to 8 with screenshots (done); CV lines written from `results.md`, with the template lines that would have been false removed (`docs/cv-lines.md`, done); project note written at `projects/issue-triage.md` in the vault, **not yet committed or published by the owner**; posts **not written** (the owner chose to produce them separately; candidates and the evidence for each were listed 2026-12-24).
+
 - `README.md`: what it does, architecture diagram, how to run it, results table, screenshots (trace, dashboards, feedback UI).
 - A project note in the vault (`projects/issue-triage.md`) so it appears on mawwabkhan.com, with real numbers from `results.md`.
 - Posts, one per finding worth telling. Likely candidates: why random splits lie for issue data; full fine-tuning vs LoRA on a small budget; what a reranker actually bought; monitoring with labels that arrive a week late.
