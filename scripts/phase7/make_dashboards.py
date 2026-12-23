@@ -455,6 +455,37 @@ def quality() -> dict[str, Any]:
             w=24,
             kind="bargauge",
         ),
+        panel(
+            8,
+            "Input drift: PSI of each feature, trailing 14 days against 2025-H1",
+            [("triage_input_psi", "{{repo}} {{feature}}")],
+            0,
+            32,
+            desc="A feature at PSI 0.2 or more counts as drifted; one drifted feature of ten is "
+            "dataset drift; InputDrift fires after 3 consecutive daily verdicts. Absent until the "
+            "window holds 100 issues.",
+        ),
+        panel(
+            9,
+            "Consecutive drift days and share of drifted features",
+            [
+                ("triage_input_drift_days", "{{repo}} consecutive days"),
+                ("triage_input_drift_share * 10", "{{repo}} drifted features (of 10)"),
+            ],
+            12,
+            32,
+        ),
+        panel(
+            10,
+            "Issues created today (UTC) against the burst threshold",
+            [
+                ("triage_issues_today", "{{repo}} today so far"),
+                ("triage_issues_burst_threshold", "{{repo}} M0 threshold (28-day mean + 2 sd)"),
+            ],
+            0,
+            40,
+            desc="IssueBurst fires when today's count so far exceeds the threshold.",
+        ),
     ]
     return dashboard("triage-quality", "Triage quality: live against offline", ps)
 
