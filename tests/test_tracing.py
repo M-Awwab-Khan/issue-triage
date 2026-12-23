@@ -119,7 +119,7 @@ def fake_engine() -> TriageEngine:
     return TriageEngine(
         labels,
         lambda t, b: [{"label": "VERSION", "text": "4.3", "rule": "r"}],
-        lambda q: [{"issue_number": 9, "similarity": 0.9, "snippet": MARKER}],
+        lambda t, b, n: [{"issue_number": 9, "similarity": 0.9, "snippet": MARKER}],
         models={"label_model": "model_fp32.onnx"},
     )
 
@@ -287,7 +287,7 @@ def test_no_span_holds_the_issue_text_not_even_when_a_step_fails(
         raise ValueError(f"cannot parse {t} {b}")  # a message that holds the issue text
 
     monkeypatch.setattr(store, "save_result", lambda *a, **k: None)
-    eng = TriageEngine(boom, lambda t, b: [], lambda q: [])
+    eng = TriageEngine(boom, lambda t, b: [], lambda t, b, n: [])
     w = Worker(q, reader, eng, Conn)  # type: ignore[arg-type]
     assert w.run_once(block_ms=200) == "error"
     spans = flush(exporter)

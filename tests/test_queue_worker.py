@@ -350,7 +350,7 @@ def test_a_rate_limited_poll_pauses_instead_of_retrying(client: redis.Redis) -> 
 
 
 class FakeEngine:
-    def run(self, title: str, body: str) -> dict[str, Any]:
+    def run(self, title: str, body: str, issue_number: int | None = None) -> dict[str, Any]:
         return {"areas": ["rendering"], "timings_ms": {"total": 1.0}, "chars": len(title + body)}
 
 
@@ -444,7 +444,9 @@ def test_a_crashed_worker_leaves_the_job_for_another_worker(client: redis.Redis,
         pass
 
     crashing = make_worker(q, reader, pg, "doomed")
-    crashing.engine = type("E", (), {"run": lambda s, t, b: (_ for _ in ()).throw(Crash())})()  # type: ignore[assignment]
+    crashing.engine = type(
+        "E", (), {"run": lambda s, t, b, n=None: (_ for _ in ()).throw(Crash())}
+    )()  # type: ignore[assignment]
     with pytest.raises(Crash):
         crashing.run_once(100)
     assert q.depth()["pending"] == 1
