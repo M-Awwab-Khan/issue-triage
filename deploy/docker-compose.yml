@@ -142,6 +142,33 @@ services:
       postgres: {condition: service_healthy}
     restart: unless-stopped
 
+  # Phase 8.5 feedback page: published on 127.0.0.1 only and not forwarded by Caddy, so it is
+  # reached from your own PC through an SSH tunnel (docs/oracle-server.md). No write token.
+  feedback:
+    image: ${IMAGE:-issue-triage}:${TAG:-local}
+    command: ["uvicorn", "triage.feedback.app:app", "--factory", "--host", "0.0.0.0", "--port", "8090"]
+    ports:
+      - "127.0.0.1:8090:8090" # localhost only
+    environment:
+      DATABASE_URL: postgresql://triage:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/triage
+      WATCH_REPOS: ${WATCH_REPOS:-}
+      GITHUB_TOKEN: ${GITHUB_TOKEN:-}
+      GITHUB_WRITE_REPOS: ${GITHUB_WRITE_REPOS:-}
+      FEEDBACK_REVIEWER: ${FEEDBACK_REVIEWER:-owner}
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen(u.Request('http://127.0.0.1:8090/health', headers={'Host': 'localhost:8090'}))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    depends_on:
+      postgres: {condition: service_healthy}
+    restart: unless-stopped
+
   # ---- Phase 7 observability (decisions.md, "Phase 7 design") -----------------------------------
   # Prometheus scrapes the api, worker and poller by service name on the Compose network. Both
   # tools listen on 127.0.0.1 only; reach Grafana from your own PC with an SSH tunnel

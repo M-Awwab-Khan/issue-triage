@@ -141,3 +141,20 @@ After a reboot Docker starts the containers again (`restart: unless-stopped`); C
 - Check from outside the server, not only inside: `curl https://<name>/health` should answer, and `/triage` and `/metrics` should give 404.
 - Git Bash on Windows rewrites arguments that look like Unix paths (`/home/ubuntu/...` became `C:/Program Files/Git/home/...` when setting the `DEPLOY_PATH` variable). Run such commands with `MSYS_NO_PATHCONV=1`.
 - Test it live: `python scripts/phase6/d5_latency.py` creates issues in the test repository and times the answers (12 issues: median 5 s).
+
+## Feedback page and the blind rating (Phase 8.5)
+
+The `feedback` service publishes on `127.0.0.1:8090` of the server only; Caddy does not forward it.
+From your own PC open a tunnel and then a browser:
+
+    ssh -i <key> -N -L 8090:127.0.0.1:8090 ubuntu@150.136.77.204
+    http://localhost:8090            review recent issues (approve, correct, flag)
+    http://localhost:8090/rate       the blind rating: 100 seeded issues, model output hidden
+
+Use `localhost:8090` or `127.0.0.1:8090` exactly (the page refuses any other Host header). The
+healthcheck requests `/health` with a local Host header.
+Report after rating (on the server, in `~/triage/deploy`):
+
+    docker compose --env-file .env run --rm --no-deps monitor python -m triage.feedback.report
+
+Stop the tunnel when done. Ratings and corrections hold labels and issue numbers, no text.
