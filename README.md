@@ -26,7 +26,7 @@ Every number below comes from `docs/results.md`, which also records the split, d
 
 - **Area labels (28 areas, 2025 test period):** the ModernBERT model scores macro-F1 0.670 [0.657, 0.680], against 0.635 for a balanced logistic regression (paired difference +0.035 [+0.025, +0.045]). The type head (macro-F1 0.371) is weak and is not claimed to beat its baseline (0.360).
 - **CPU latency missed its target:** the best int8 ONNX p95 is 624 ms per issue against a 100 ms goal. This is recorded as a miss.
-- **Duplicates:** a fine-tuned MiniLM first stage raised MRR from 0.416 to 0.496 on 700 held-out 2025 queries; rerankers were evaluated and rejected.
+- **Duplicates:** a fine-tuned MiniLM first stage raised MRR from 0.416 to 0.496 on 700 held-out 2025 queries; rerankers were evaluated and rejected. **This model is not the one that serves:** the deployed "similar earlier issues" line uses off-the-shelf bge-base over an index of 4,618 closed Godot issues, and that feature has no quality number (zero-shot bge-base scored MRR 0.419 on the same 700 queries, but over a different index).
 - **Field extraction:** widened rules reach exact micro-F1 0.829 on 150 fresh issues whose reference labels were made by a model, not by a person. A ModernBERT tagger trained on the rules' labels did not beat them (0.776).
 - **Docs answers:** on held-out questions the pipeline answered 75.5% of answerable questions and declined 98.6% of questions the docs cannot answer; every shown answer passes a programmatic citation check. Answer quality is model-judged; no human rated it. On real bug reports it answers 23% and retrieval is the bottleneck (page-level MRR about 0.2).
 - **An agent was built and rejected:** a LangGraph planner with tools was worse than the plain pipeline (answer rate 0.687 against 0.755) and about 9 times slower, so it is not used.
@@ -161,6 +161,7 @@ The raw issue data is public text from GitHub but contains usernames, emails and
 - Small samples: many injection and follow-up tests have 10 to 40 cases.
 - Third-party model and service terms (the language model service, Azure embeddings, the base models) have not been reviewed for any use beyond evaluation; check them before reusing this work. Summaries of such terms in the docs were produced by an AI assistant.
 - CI (GitHub Actions) runs lint, tests and the tier 1 evaluation gate on every pull request; a change to a watched model path also needs a refreshed tier 2 report made locally, because CI has no private data.
+- The similar-issue suggestions in the service come from an off-the-shelf embedding model over a small index; the fine-tuned duplicate model is a Phase 3 result only (see the Duplicates bullet above).
 - One server, one author, one target repository. The system has only triaged the sandbox repository and a replay of Godot issues; it has no prospective quality number on Godot yet.
 - No authentication beyond the webhook signature and the SSH tunnel to the dashboards and the feedback page; there is no user-facing traffic.
 - Label correctness was rated by one person on 100 issues; the drift and burst alerts are tested on history and replays, not seen firing live.

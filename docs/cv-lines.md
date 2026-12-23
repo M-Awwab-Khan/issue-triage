@@ -14,7 +14,7 @@ Every number here comes from `docs/results.md` (the entry is named in each row).
    - Source: Phase 2 final entry. Caveat: one LoRA seed; this is a negative result and should be presented as one.
 
 4. Fine-tuned a MiniLM first stage for duplicate-issue retrieval (MRR 0.416 to 0.496 on 700 held-out queries) and evaluated two zero-shot cross-encoder rerankers (ms-marco-MiniLM, bge-reranker-base), none of which improved MRR (paired differences from -0.165 to -0.004), so they were rejected.
-   - Source: Phase 3 entries (duplicates, rerank test). Caveat: one repository, held-out 2025 queries; only marked duplicates are known, so recalls are lower bounds.
+   - Source: Phase 3 entries (duplicates, rerank test). Caveats: one repository, held-out 2025 queries; only marked duplicates are known, so recalls are lower bounds; **the fine-tuned model is not deployed**: the service's similar-issue search uses off-the-shelf bge-base over a different index and has no quality number (results.md, 2026-12-24 clarification). Say "evaluated", not "deployed".
 
 5. Built a retrieval-augmented answer pipeline over the Godot docs with an abstain gate and a programmatic citation check: it answered 75.5% of answerable held-out questions and declined 98.6% (71 of 72) of questions the docs cannot answer.
    - Source: Phase 4 entries. Caveat: answer quality is model-judged, no human rated it; on real bug reports it answers 23% and retrieval is the bottleneck.
