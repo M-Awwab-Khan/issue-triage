@@ -48,12 +48,12 @@ def redis_check(client: Any) -> Check:
 def default_checks(connect: Callable[[], Any]) -> dict[str, Check]:
     from triage.mcp_server.labels import onnx_path
 
-    rag = Path(os.environ.get("RAG_DIR", "data/interim/rag"))
+    similar = Path(os.environ.get("SIMILAR_DIR", "data/interim/dedup"))
     return {
         "database": database_check(connect),
         "label_model": file_check(onnx_path()),
-        "issue_index": file_check(rag / "issue_docs.jsonl"),
-        "issue_vectors": file_check(rag / "issue_emb_bge-base.npz"),
+        "similar_index": file_check(similar / "similar_index.npz"),
+        "similar_weights": file_check(similar / "minilm-ft-s42.pt"),
     }
 
 

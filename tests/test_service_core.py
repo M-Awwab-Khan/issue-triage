@@ -39,7 +39,7 @@ def fake_fields(title: str, body: str) -> list[dict[str, Any]]:
     return [{"label": "VERSION", "text": "4.3", "rule": "r"}]
 
 
-def fake_similar(query: str) -> list[dict[str, Any]]:
+def fake_similar(title: str, body: str, exclude: int | None) -> list[dict[str, Any]]:
     return [{"issue_number": 42, "similarity": 0.88, "snippet": f"text with {MARKER}"}]
 
 
@@ -87,11 +87,31 @@ def test_the_result_holds_model_outputs_and_never_the_issue_text() -> None:
     }
 
 
-def test_the_similar_issue_query_is_the_title_and_the_start_of_the_body() -> None:
-    seen: list[str] = []
-    eng = TriageEngine(fake_labels, fake_fields, lambda q: seen.append(q) or [])
-    eng.run("T", "b" * 5000)
-    assert seen[0].startswith("T\nbbb") and len(seen[0]) == 2000
+def test_the_similar_search_gets_the_title_the_start_of_the_body_and_the_issue_to_leave_out() -> (
+    None
+):
+    seen: list[tuple[str, str, int | None]] = []
+    eng = TriageEngine(fake_labels, fake_fields, lambda t, b, n: seen.append((t, b, n)) or [])
+    eng.run("T", "b" * 9000, 77)
+    title, body, own = seen[0]
+    assert title == "T" and body == "b" * 6000 and own == 77
+    eng.run("T", "x")
+    assert seen[1][2] is None
+
+
+def test_the_result_names_the_index_the_similar_search_read() -> None:
+    from triage.dedup.serve import IndexInfo
+
+    eng = TriageEngine(
+        fake_labels,
+        fake_fields,
+        fake_similar,
+        models={"similar_model": "m"},
+        index_info=lambda: IndexInfo("m", "2026-12-13", 64806),
+    )
+    models = eng.run("T", "b")["models"]
+    assert models["similar_model"] == "m"
+    assert models["similar_index"] == {"built_from": "2026-12-13", "size": 64806}
 
 
 # ---- the endpoints ----------------------------------------------------------------------------
@@ -279,7 +299,12 @@ def test_retention_purges_old_results_and_keeps_new_ones(conn: Any) -> None:
 def test_real_engine_smoke() -> None:
     from triage.mcp_server.labels import onnx_path
 
-    if not onnx_path().exists() or not Path("data/interim/rag/issue_docs.jsonl").exists():
+    similar = Path("data/interim/dedup")
+    if (
+        not onnx_path().exists()
+        or not (similar / "similar_index.npz").exists()
+        or not (similar / "minilm-ft-s42.pt").exists()
+    ):
         pytest.skip("model files not available")
     res = TriageEngine.from_real().run(
         "Editor crashes when I rotate a Node3D",
@@ -288,4 +313,6 @@ def test_real_engine_smoke() -> None:
     )
     assert res["areas"] and res["areas_suggested"] and res["similar"]
     assert any(f["label"] == "VERSION" for f in res["fields"])
+    assert res["models"]["similar_model"] == "minilm-ft-s42"
+    assert res["models"]["similar_index"]["size"] > 60000
     assert MARKER not in json.dumps(res)

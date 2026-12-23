@@ -50,7 +50,9 @@ The Caddyfile (`deploy/server/Caddyfile` in this repository) forwards **only** `
   deploy/                        the Compose file, deploy scripts, and .env (mode 600)
   data/interim/onnx/model_fp32.onnx
   data/interim/rag/{answers_tau.json, corpus.jsonl, emb_bge-base.npz, issue_docs.jsonl, issue_emb_bge-base.npz}
+  data/interim/dedup/{minilm-ft-s42.pt, similar_index.npz}   the similar-issue search (2026-12-24)
 ```
+The similar-issue search uses the fine-tuned MiniLM (`minilm-ft-s42.pt`, 91 MB) and an index of every issue in the dataset (`similar_index.npz`, about 100 MB: vectors, issue numbers and creation times, no text). Build the index on the laptop with `python scripts/phase6/build_similar_index.py` and copy both files with `tar | ssh tar` before the release that needs them: the `api` readiness check and the worker read them. **The index is static**: it runs to the dataset date (2026-12-13), and issues created later are not suggested until it is rebuilt and copied again. The older 4.4b files stay for the docs search and the MCP tool.
 `docker-compose.yml` mounts `../data/interim` (relative to `deploy/`) read-only. The images hold code only (rule D3). Only the six files the service reads were copied, about 650 MB, streamed with `tar | ssh tar` (one connection, no temporary archive).
 
 ## 5. The server's `.env`

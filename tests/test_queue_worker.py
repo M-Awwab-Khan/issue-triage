@@ -350,7 +350,7 @@ def test_a_rate_limited_poll_pauses_instead_of_retrying(client: redis.Redis) -> 
 
 
 class FakeEngine:
-    def run(self, title: str, body: str) -> dict[str, Any]:
+    def run(self, title: str, body: str, issue_number: int | None = None) -> dict[str, Any]:
         return {"areas": ["rendering"], "timings_ms": {"total": 1.0}, "chars": len(title + body)}
 
 
