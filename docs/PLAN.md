@@ -381,7 +381,7 @@ Alerts and SLOs:
 - Issue-volume anomaly (Phase 8).
 - Route alerts to Discord, Slack or email.
 
-**Steps (design and rules O1 to O9 in decisions.md, 2026-12-22):** 7.1 design; 7.2 metrics, Prometheus and Grafana on the server; 7.3 tracing with context through the queue (**done 2026-12-22**: O1 and O2 met; O3 overhead NOT met in its official run, +9.2%, repeat -4.8%, see results.md); 7.4 LLM tokens and cost (**done 2026-12-22**, O4 met; cost is computed from list prices); 7.5 logs with `trace_id` (Loki) and dashboards as JSON (**done 2026-12-22**: logs reach Loki with trace ids, canary absent; four dashboards provisioned, panels not yet reviewed in the browser); 7.6 alerts (**code done 2026-12-22**, fired live after the deploy), then results. Langfuse is not used (decision recorded). **7.2 done 2026-12-22** (O7 met, O4 met except the LLM metrics of 7.4; deployed and measured on the server).
+**Steps (design and rules O1 to O9 in decisions.md, 2026-12-22):** 7.1 design; 7.2 metrics, Prometheus and Grafana on the server; 7.3 tracing with context through the queue (**done 2026-12-22**: O1 and O2 met; O3 overhead NOT met in its official run, +9.2%, repeat -4.8%, see results.md); 7.4 LLM tokens and cost (**done 2026-12-22**, O4 met; cost is computed from list prices); 7.5 logs with `trace_id` (Loki) and dashboards as JSON (**done 2026-12-22**: logs reach Loki with trace ids, canary absent; four dashboards provisioned, panels not yet reviewed in the browser); 7.6 alerts (**done 2026-12-23**: O6 met, fired live and received; see the roll-up in results.md: O8 met after the owner looked at the dashboards on 2026-12-23; O9 met with a Grafana screenshot of the issue trace (2026-12-23)). Langfuse is not used (decision recorded). **7.2 done 2026-12-22** (O7 met, O4 met except the LLM metrics of 7.4; deployed and measured on the server).
 
 Done when: one screenshot shows a single trace from webhook to LLM call with cost attached, dashboards are populated with live data, and one alert has fired and been received (trigger it on purpose).
 
@@ -410,6 +410,8 @@ Human feedback:
 Retraining:
 - Scheduled pipeline (Prefect or GitHub Actions): refresh the dataset → retrain → evaluate challenger vs current champion on the most recent labeled window → register the challenger only if it wins by a margin.
 - Rollout: the challenger runs in **shadow** next to the champion for a period, then a **canary** share, then promotion through the registry. Rollback is a registry stage change.
+
+**Steps (design and rules L1 to L6, V1 to V5, A1 to A4, F1 to F3, R1 to R5 in decisions.md, 2026-12-23):** 8.1 design (**done 2026-12-23**); 8.2 live ground truth and live quality gauges (replay first, prospective later; **code done 2026-12-23, L1 met on the full test period**, deploy and replay next); 8.3 drift; 8.4 anomaly detection (offline on history, then a live job); 8.5 feedback page and the owner's blind rating; 8.6 one retraining cycle; 8.7 roll-up. Changes to the plan above: anomaly alerts carry issue numbers and links, not titles; the retraining pipeline is scripts plus a runbook, not a scheduler; no canary stage.
 
 Done when: the live-metric panel shows real numbers; an anomaly caught on historical data is documented; one retraining cycle has run end to end and its decision (promote or not) is recorded.
 

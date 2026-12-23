@@ -37,6 +37,8 @@ import Verdict from "../components/Verdict.astro";
 >
 > **Then I made it a system.** Every pull request runs an evaluation gate in CI with tolerances I wrote before the first baseline, and branch protection blocks the merge if a tracked metric drops. I proved it with a deliberately worsened pull request: BM25 MRR fell from 0.5703 to 0.5407, the gate failed and GitHub refused the merge; editing the baseline to hide it failed too, because the gate holds a PR to the base branch's numbers. Then I deployed it: one non-root image, a Redis queue with retries and a dead-letter stream, a signed webhook plus a poller, and a writer that can only ever touch my own test repository. CI builds the image and deploys it to an arm64 server with a health-gated rollback. On the test repository a new issue gets its labels and comment in a median of 5 seconds.
 >
+> **Then I made it observable.** Every issue produces one OpenTelemetry trace from the webhook through the Redis queue to the GitHub write, across two services, and every log line carries that trace id. Prometheus, Loki, Tempo and Grafana run on the server, private behind an SSH tunnel. I planted a canary string in a test issue and found it zero times in traces, metrics and logs. I stopped the worker on purpose: the alert reached Discord after 80 seconds. And I report that my tracing-overhead rule failed in its official run at +9.2%, because the noise between identical runs was as large as the effect.
+>
 > What I'd point to is the discipline. I wrote every pass rule down before the run. Through Phase 3, six of eleven failed; Phase 4 failed several more, including the agent. The failures are in the record next to their baselines.
 
 ## The whiteboard walkthrough
@@ -51,7 +53,8 @@ Draw it left to right in this order, saying one sentence per box:
 6. **RAG and interfaces (Phase 4)**: godot-docs → 13,445 heading chunks → bge-base top 5 → abstain gate (0.7526) → Qwen with `[n]` citations → citation check, fail-closed → **FastAPI** (SSE progress events, Postgres memory, follow-up rewriting) and a read-only **MCP server** (five tools over stdio). The rejected LangGraph agent goes in a side box with its numbers.
 7. **Evaluation in CI (Phase 5)**: golden sets → `triage eval` (tier 1 in CI, tiers 2–3 local) → metric gate with written tolerances, held to the base branch's baseline → branch protection on `main` (lint, tests, eval-gate required).
 8. **Serving (Phase 6)**: GitHub webhook (HMAC-verified) + poller (ETag, 30 s) → Redis Stream with a consumer group (ack, reclaim, backoff, dead-letter) → worker → `TriageEngine` → Postgres results (no issue text, 30-day purge) → writer (allowlist + owner check) → labels and one comment on the test repo only. Godot stays read-only. CI builds a commit-tagged image → GHCR → SSH deploy with rollback → arm64 server behind Caddy (only `/webhook/github` and `/health` public).
-9. **Planned (Phases 7–9)**: OpenTelemetry/Prometheus/Grafana, backups and alerts → delayed-label live accuracy, drift, anomaly detection → champion/challenger retraining → write-up.
+9. **Observability (Phase 7)**: one trace per issue (`webhook.receive` → `queue.wait` via a `traceparent` in the job → `worker.job` → classify / extract / dup.search → `github.write`) → OTel collector → **Tempo**; `/metrics` with allowlisted labels → **Prometheus** (recording and alert rules) → **Alertmanager** → Discord; log lines with `trace_id` → **Loki**; four **Grafana** dashboards as JSON, all on 127.0.0.1 behind an SSH tunnel.
+10. **Planned (Phases 8–9)**: delayed-label live accuracy, drift, anomaly detection → feedback and champion/challenger retraining → write-up.
 
 Then circle the three things that make it trustworthy: **time splits**, **paired intervals** and **pre-registered rules**.
 
@@ -682,7 +685,7 @@ Every push to `main` builds one image on a native arm64 runner, checks it (non-r
 <summary>Is "a push to main deploys" done?</summary>
 <div>
 
-Not claimed yet. The deploy job has run for real on the server, but that run was started by `workflow_dispatch` on `main`, not by an ordinary push. The push-triggered deploy is to be recorded in the results once seen. Same for Godot: the poller is watching it, but no new Godot issue had arrived when 6.8 was written, so there is no live Godot latency number.
+Yes, now. In 6.8 the real deploy had only run from `workflow_dispatch`, so it wasn't claimed then. The Phase 7 entries record it: release PR #119 was merged (a push to `main`, run 51111825243) and CI deployed tag `8898564` to the server, and later releases deployed the same way. Godot is still open: the poller watches it and a `triage_e2e_seconds` series for Godot accumulates, but no Godot end-to-end latency has been reported.
 
 <a class="qa-link" href="/phase-6-serving/">→ Phase 6 · Serving & deploy</a>
 
@@ -718,6 +721,129 @@ With GitHub's own timestamps on both ends (issue `created_at`, comment `created_
 Two bugs. `scipy` and `scikit-learn` were only in the training dependency group, but the similar-issue search imports them, so the first image crashed on start. And a fresh named volume for the model cache was created root-owned, so the non-root user couldn't download the embedder. Neither showed in unit tests, which is why rule D3 asks for the image to run, not just build.
 
 <a class="qa-link" href="/phase-6-serving/">→ Phase 6 · Serving & deploy</a>
+
+</div>
+</details>
+
+### Phase 7 · Observability
+
+<details class="qa">
+<summary>What does one trace show, and how would you debug a slow request from it?</summary>
+<div>
+
+One trace is the full timing tree of one issue: 18 spans from `POST /webhook/github` in the API to the GitHub write in the worker. Each span has a start offset, a duration and a few attributes. To debug, find the longest span on the critical path, read its attributes (status codes, counts, model version), then open its log lines by trace id in Loki. In the recorded trace the job took 2,946 ms, and the GitHub write was 1,913 ms of it (65%), in four calls of 252 to 734 ms. The models were not the slow part: classify 240 ms, duplicate search 179 ms.
+
+<a class="qa-link" href="/phase-7-observability/">→ Phase 7 · Observability</a>
+
+</div>
+</details>
+
+<details class="qa">
+<summary>How does a trace survive the Redis queue between two processes?</summary>
+<div>
+
+The webhook handler's span identity is written into the queued job as a W3C `traceparent` field (trace id, parent span id, flags), together with the enqueue time. The worker extracts it, records a `queue.wait` span from the enqueue time to now, and runs the job under `worker.job` as a child of the same span. So the webhook, the wait, the models and the write are one tree. With tracing off the job fields are unchanged. 13 of 13 test issues had one complete trace (rule O1); the poller entry path is unit-tested only, because the webhook won every race live.
+
+<a class="qa-link" href="/phase-7-observability/">→ Phase 7 · Observability</a>
+
+</div>
+</details>
+
+<details class="qa">
+<summary>How do you know telemetry doesn't leak issue text?</summary>
+<div>
+
+By construction and by a canary search. Span attributes are ids, counts, sizes and versions; exceptions are recorded by type name only; metric labels come from an allowlist that a test enforces; log lines carry ids and timings. Then on the server a unique canary string went into a test issue's title and body, and after the run I searched every store: 0 hits in 80 traces, 849 Prometheus label values, 135 Loki lines and all container logs, over two canaries and two runs (O2). The record also lists what that didn't cover: real-exception error paths on the server, older logs and the Postgres rows.
+
+<a class="qa-link" href="/phase-7-observability/">→ Phase 7 · Observability</a>
+
+</div>
+</details>
+
+<details class="qa">
+<summary>Your tracing-overhead rule failed. Is tracing expensive?</summary>
+<div>
+
+The rule, written first: median job time with tracing on at most 5% or 50 ms above off, at least 30 jobs each, alternating. The official run gave +9.2% (2,405 ms vs 2,203 ms), over the 110 ms allowance, so O3 is not met. An identical repeat gave -4.8%, and a run with log shipping included gave +4.9%, inside its allowance by 3 ms. The engine time stayed within 17 ms in every run, and on read-only Godot issues the difference was +0.1%. So the noise, about ±5% between identical runs and centred on the GitHub calls, is as large as the effect. I can say no run showed an engine-time cost. I can't claim the overhead is under 5%.
+
+<a class="qa-link" href="/phase-7-observability/">→ Phase 7 · Observability</a>
+
+</div>
+</details>
+
+<details class="qa">
+<summary>What happens to the app if the monitoring stack goes down?</summary>
+<div>
+
+Nothing should, and it was tested. Spans leave through a bounded `BatchSpanProcessor` queue with short timeouts, and the log handler only appends to a bounded queue and counts what it drops. To test it, the worker was pointed at a closed collector port so every export failed: 0 of 16 jobs failed. The timing came out -12.6%, faster rather than slower, which I read as noise. The log handler's isolation is unit-tested: 200 calls with nothing listening finish in under 0.5 s.
+
+<a class="qa-link" href="/phase-7-observability/">→ Phase 7 · Observability</a>
+
+</div>
+</details>
+
+<details class="qa">
+<summary>Walk me through the alert you fired on purpose.</summary>
+<div>
+
+I stopped the worker at 19:00:25 UTC. Prometheus saw `up` drop to 0, the `ProcessDown` rule waited its 1-minute `for`, and Alertmanager grouped for 10 s and posted to Discord: 80 s in all, against a 3-minute limit. I restarted the worker and the resolved message followed. A second alert, daily LLM cost, fired after its threshold was temporarily lowered from 0.25 to 0.0005 USD. That took three tries: I'd edited the rules file with `sed -i`, which replaces the file, and the container's single-file bind mount still pointed at the old one. Four notifications were sent with 0 failures, and you confirmed all four arrived.
+
+<a class="qa-link" href="/phase-7-observability/">→ Phase 7 · Observability</a>
+
+</div>
+</details>
+
+<details class="qa">
+<summary>Why histograms for latency, and how accurate is a percentile from one?</summary>
+<div>
+
+An average hides the tail. A histogram counts observations into buckets, so you can sum buckets across workers and estimate any percentile afterwards with `histogram_quantile`, which interpolates inside a bucket. It's only as precise as the bucket edges: for one 12-issue run the histogram's median end-to-end time was 7.5 s, while the exact median from GitHub's own timestamps was 6 s. I quote the exact number and use the histogram for trends and alerts.
+
+<a class="qa-link" href="/phase-7-observability/">→ Phase 7 · Observability</a>
+
+</div>
+</details>
+
+<details class="qa">
+<summary>How do you keep the metrics from exploding in size?</summary>
+<div>
+
+Labels describe categories, never instances. Every distinct label combination is a new series, so an issue-number label would create a series per issue forever and also turn Prometheus into a copy of the data. Our labels come from small fixed sets (areas, types, outcomes, configured repos, known HTTP paths, LLM provider, direction and purpose), and a test fails if any series carries a label name outside `SAFE_LABEL_KEYS`. After a run there were 180 series with the `triage_` prefix.
+
+<a class="qa-link" href="/phase-7-observability/">→ Phase 7 · Observability</a>
+
+</div>
+</details>
+
+<details class="qa">
+<summary>How would you know the model got worse in production when labels arrive late?</summary>
+<div>
+
+Three separate signals. Immediately: input drift (do new issues look different?) and prediction drift (has the label mix or the confidence shifted?), from metrics Phase 7 already exports. After the label latency (most maintainer labels arrive within 3 days on Godot): join stored predictions with the labels maintainers applied and track rolling 7- and 30-day macro-F1 against the offline test score, with an alert on a sustained drop. Drift alone isn't proof of a quality drop. That join is Phase 8; Phase 7 has no quality gauge, and label correctness has never been rated.
+
+<a class="qa-link" href="/phase-7-observability/">→ Phase 7 · Observability</a>
+
+</div>
+</details>
+
+<details class="qa">
+<summary>Who can see Grafana, and how did you check?</summary>
+<div>
+
+Only someone with SSH access to the server. Every monitoring service binds to 127.0.0.1; I open Grafana through an SSH tunnel, and an unauthenticated dashboard request gets 401. Caddy exposes only `/webhook/github` and `/health`. Checked from outside with a port scan: ports 3000, 3100, 3200, 4317, 4318, 5432, 6379, 8000, 9090, 9093, 9101 and 9102 time out; only 22 and 443 answer (O7).
+
+<a class="qa-link" href="/phase-7-observability/">→ Phase 7 · Observability</a>
+
+</div>
+</details>
+
+<details class="qa">
+<summary>What did Phase 7 cost in resources?</summary>
+<div>
+
+The monitoring stack takes about 1 GiB of the server's 11.7 GiB (2.1 GiB used in total after Loki was added). LLM cost so far is under 0.002 USD, computed from list prices, not billed. The finding that matters for scaling: a job on real Godot issues spends about 3.8 s in the engine against 0.44 s on the short synthetic ones, so on 2 ARM cores one worker handles about 15 real issues a minute.
+
+<a class="qa-link" href="/phase-7-observability/">→ Phase 7 · Observability</a>
 
 </div>
 </details>
@@ -758,10 +884,10 @@ Measure the random-split gap early, since it's the cheapest strong argument for 
 </details>
 
 <details class="qa">
-<summary>Why should we trust a project that's only through Phase 6?</summary>
+<summary>Why should we trust a project that's only through Phase 7?</summary>
 <div>
 
-Because each finished part has the evidence an evaluation needs: a held-out split, a baseline, a paired interval, a pre-registered rule and a stated limit. The evaluation gate and the deployed service exist and are measured, with the two open Phase 6 items (a push-triggered deploy, a live Godot latency number) stated as open. Observability, drift, retraining and the write-up are designed in the plan but not built, and this site marks them as planned. I won't claim them until they exist.
+Because each finished part has the evidence an evaluation needs: a held-out split, a baseline, a paired interval, a pre-registered rule and a stated limit. The evaluation gate, the deployed service and its observability exist and are measured, with the open items stated as open (a live Godot latency number; the tracing-overhead rule that failed its official run). Live accuracy, drift, retraining and the write-up are designed in the plan but not built, and this site marks them as planned. I won't claim them until they exist.
 
 <a class="qa-link" href="/roadmap/">→ Roadmap</a>
 
@@ -770,7 +896,7 @@ Because each finished part has the evidence an evaluation needs: a held-out spli
 
 ## Claims you may and may not make
 
-These come from `results.md` ("Phase 5 CLOSED", the Phase 6 entries 6.2 to 6.8, "Phase 4 CLOSED", "Phase 3 CLOSED", Phase 2 FINAL) and the decision log. Phase 6 has no "CLOSED" entry yet, so its rows below are taken conservatively from the individual entries. A claim not on the left side shouldn't go on a CV.
+These come from `results.md` ("Phase 7.6 and Phase 7 roll-up", "Phase 5 CLOSED", the Phase 6 entries 6.2 to 6.8 and the 7.3 deploy record, "Phase 4 CLOSED", "Phase 3 CLOSED", Phase 2 FINAL) and the decision log. Phase 6 has no "CLOSED" entry yet, so its rows below are taken conservatively from the individual entries. A claim not on the left side shouldn't go on a CV.
 
 <div class="table-wrap claims">
 <table>
@@ -794,10 +920,17 @@ These come from `results.md` ("Phase 5 CLOSED", the Phase 6 entries 6.2 to 6.8, 
 <tr><td>"The harness reproduced four earlier results exactly (5.4)."</td><td>Any judged score as a quality number.</td></tr>
 <tr><td>"Golden sets exposed a bug in the PII scrubber and measured the gaps of a rule-based prompt-injection guard (5.3)."</td><td>A cost per live run (not recorded).</td></tr>
 <tr><td>"Measured agreement between an LLM judge and human ratings (Spearman 0.24) and kept the judge's metric advisory (5.4)."</td><td>That the judge validates answer or summary quality.</td></tr>
-<tr><td>A queue-based triage service (Redis Streams with acknowledgement, retries and a dead-letter stream, a signed webhook and a poller, one non-root image) running on an arm64 server, deployed by the CI deploy job; rules D1 to D8 met (6.2 to 6.8).</td><td>That <strong>a push to <code>main</code> deploys</strong>: the real deploy ran from <code>workflow_dispatch</code>; the push-triggered run is not yet in the record.</td></tr>
+<tr><td>A queue-based triage service (Redis Streams with acknowledgement, retries and a dead-letter stream, a signed webhook and a poller, one non-root image) running on an arm64 server, deployed by the CI deploy job; rules D1 to D8 met (6.2 to 6.8).</td><td>That the service is production-hardened (one server, no backups, no login on private routes).</td></tr>
+<tr><td><strong>A push to <code>main</code> deploys</strong>: release PR #119 was merged (a push to <code>main</code>, run 51111825243) and CI deployed tag <code>8898564</code> to the server; later releases deployed the same way (7.3, 7.5, 7.6).</td><td>Zero-downtime deploys (not measured); that every release deployed on the first try (the GHCR "unknown blob" push error needed a re-run twice).</td></tr>
 <tr><td>On the owner's test repository, a new issue gets its labels and one comment within a median of 5 s (p95 6 s, n = 12) through the live webhook on the server; median 16 s with the poller alone (6.7, 6.8).</td><td><strong>Any latency for live Godot issues</strong> (no new Godot issue had arrived when 6.8 was written); that the applied labels are correct (synthetic issues, not rated).</td></tr>
 <tr><td>Writes are enforced in code: an allowlist plus an owner check before any request, tested against writes to godotengine/godot (zero requests made); labels equalled the model's suggestions on 12 of 12 test issues (6.4, 6.7).</td><td>That the credential is a GitHub App (it is a fine-grained token); that the service is production-hardened (no backups, no alerts, no login on private routes, one server).</td></tr>
-<tr><td>The classifier, retrieval, extraction, RAG answer pipeline, MCP server, evaluation gate and deployed service exist and are evaluated; Godot is watched in shadow mode by design.</td><td>Anything from Phases 7–9 (OpenTelemetry tracing, dashboards and alerts, live accuracy, drift, anomaly detection, retraining): planned, not built.</td></tr>
+<tr><td>One OpenTelemetry trace per issue from the GitHub webhook through the Redis queue to the GitHub write, across two services: 13 of 13 test issues had every required span (O1, 7.3).</td><td>That the poller entry path was traced live (unit test only; the webhook won every race).</td></tr>
+<tr><td>No issue text in telemetry, checked with canary strings: 0 hits in 80 traces, 849 label values, 135 Loki lines and all container logs (O2, 7.3, 7.5).</td><td>That no personal data can ever reach telemetry (error paths with real exceptions and older logs were not scanned).</td></tr>
+<tr><td>Four Grafana dashboards as code, opened by the owner, 27 of 28 panel queries returning data; Prometheus, Loki and Tempo private behind an SSH tunnel, only ports 22 and 443 public (O7, O8).</td><td>That the dashboards show model quality (there is no quality gauge yet; Phase 8).</td></tr>
+<tr><td>Seven alert rules (five with promtool unit tests) through Alertmanager to Discord; a stopped worker alerted after 80 s and the LLM daily-cost alert fired in its test; 4 messages sent, 0 failed, all received (O6, 7.6).</td><td>That <code>QueueBacklog</code> was fired live (unit test only); that the thresholds are tuned on real traffic.</td></tr>
+<tr><td>LLM tokens and computed cost per call as metrics and span attributes: three <code>/ask</code> requests cost $0.00069 computed (O4, 7.4).</td><td>Billed cost (computed from list prices; the invoice was not compared).</td></tr>
+<tr><td>Tracing overhead measured honestly: the official run failed its 5% rule (+9.2%), repeats gave -4.8% and +4.9%, engine time unchanged within 17 ms (O3).</td><td><strong>That tracing overhead is under 5%</strong>; any live accuracy, drift or Godot end-to-end latency number.</td></tr>
+<tr><td>The classifier, retrieval, extraction, RAG answer pipeline, MCP server, evaluation gate, deployed service and its observability exist and are evaluated; Godot is watched in shadow mode by design.</td><td>Anything from Phases 8–9 (live accuracy, drift, anomaly detection, feedback, retraining): planned, not built.</td></tr>
 </tbody>
 </table>
 </div>

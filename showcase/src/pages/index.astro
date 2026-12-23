@@ -19,12 +19,13 @@ const phases = [
   { tag: "P4", name: "RAG, agent, service, MCP", date: "Dec 19–21", href: "/phase-4-rag/", done: true, line: "Grounded, cited answers over the Godot docs with an abstain gate; an agent tried and rejected; FastAPI + SSE with Postgres memory; a read-only MCP server." },
   { tag: "P5", name: "Evaluation as a system", date: "Dec 21–22", href: "/phase-5-evaluation/", done: true, line: "Golden sets, a metric gate with tolerances, versioned prompts and branch protection: a pull request that lowers a tracked metric cannot merge (shown on purpose)." },
   { tag: "P6", name: "Serving & deployment", date: "Dec 22", href: "/phase-6-serving/", done: true, line: "Queue-based service in Docker on an arm64 server, deployed by CI; shadow mode on Godot, labels and a comment only on the owner's test repo, median 5 s." },
-  { tag: "P7–9", name: "Observability → retraining", date: "next", href: "/roadmap/", done: false, line: "OpenTelemetry, dashboards and alerts, drift and anomaly detection, feedback, champion/challenger retraining." },
+  { tag: "P7", name: "Observability", date: "Dec 22–23", href: "/phase-7-observability/", done: true, line: "One OpenTelemetry trace per issue from webhook to GitHub write, Prometheus metrics with LLM cost, logs in Loki, four Grafana dashboards, alerts delivered to Discord." },
+  { tag: "P8–9", name: "Monitoring → retraining", date: "next", href: "/roadmap/", done: false, line: "Delayed-label live accuracy, drift and anomaly detection, a feedback UI, champion/challenger retraining, the write-up." },
 ];
 ---
 <Base title="Overview" wide>
   <section class="hero">
-    <div class="eyebrow reveal">Portfolio project · Muhammad Awwab Khan · Phases 0–6 complete</div>
+    <div class="eyebrow reveal">Portfolio project · Muhammad Awwab Khan · Phases 0–7 complete</div>
     <h1 class="reveal reveal-2">An ML system that triages GitHub issues, <em>with every number defended</em>.</h1>
     <p class="lede reveal reveal-3">
       For each new issue on <code>godotengine/godot</code> it predicts labels, extracts structured fields, finds earlier duplicates
@@ -59,6 +60,9 @@ const phases = [
     <Stat label="Regression gate in CI: worsened pull request" value="BLOCKED" note="PR #98: BM25 MRR 0.5703 → 0.5407 failed the gate; merge refused by branch protection" tone="good" />
     <Stat label="New issue to labels + comment, live on the server" value="5 s" note="median, p95 6 s, n = 12 on the test repo via signed webhook · rule: median ≤ 30 s" tone="good" />
     <Stat label="Writes to repositories the owner doesn't own" value="0" note="allowlist + owner check in code; 15 tests incl. godotengine/godot; Godot is shadow-only" tone="good" />
+    <Stat label="Issues with one complete trace, webhook → GitHub write" value="13 of 13" note="18 to 19 spans across api and worker · OpenTelemetry + Tempo" tone="good" />
+    <Stat label="Stopped worker → alert in Alertmanager" value="80 s" note="rule: within 3 min · firing and resolved messages received on Discord" tone="good" />
+    <Stat label="Tracing overhead on job time (official run)" value="+9.2%" note="rule ≤ 5% NOT met; repeats −4.8% and +4.9%: noise as large as the effect" tone="bad" />
   </div>
 
   <h2 id="scoreboard">The scoreboard: rules fixed before the results</h2>
