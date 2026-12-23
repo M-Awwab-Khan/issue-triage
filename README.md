@@ -2,7 +2,7 @@
 
 An end-to-end ML system that triages GitHub issues. It reads issues from a large open-source repository (`godotengine/godot`) and tries to: label them, extract version and system fields, find similar earlier issues, summarise long threads, and answer how-to questions from the docs with citations. It is a portfolio project, built phase by phase, with every result written down together with its limits.
 
-It is not a product and it is not deployed. It runs locally, in shadow mode: it never writes to GitHub.
+It is not a product. It runs in shadow mode on a small server: it reads `godotengine/godot` read-only and never writes to it. It writes labels and comments only to a sandbox repository owned by the author, where a signed webhook and a poller trigger it.
 
 ## What is in here
 
@@ -13,9 +13,12 @@ It is not a product and it is not deployed. It runs locally, in shadow mode: it 
 | 2 | A multi-head ModernBERT (area, type, flags) trained on Kaggle GPUs, LoRA comparison, ONNX export, calibration | `docs/results.md`, `docs/model-cards/` |
 | 3 | Duplicate detection (fine-tuned MiniLM), field extraction (rules versus a trained tagger), thread summarisation with a judge | `docs/results.md` ("Phase 3 CLOSED") |
 | 4 | Retrieval over the Godot docs, grounded answers with citations and an abstain gate, an agent (evaluated and rejected), a FastAPI service with Postgres memory and SSE events, an MCP server | `docs/results.md` ("Phase 4 CLOSED") |
-| 5 | An evaluation system: golden sets, a metric gate with written tolerances, prompt versioning (in progress) | `docs/results.md`, `docs/decisions.md` |
+| 5 | An evaluation system: golden sets, a metric gate with written tolerances, prompt versioning; CI blocks a merge that fails it | `docs/results.md`, `docs/decisions.md` |
+| 6 | A service (queue, worker, poller, signed webhook, shadow results table), a Docker image built by CI and deployed on an Oracle arm64 server | `docs/results.md` (Phase 6 entries), `docs/oracle-server.md` |
+| 7 | Observability: traces, metrics, logs, four dashboards, alerts delivered to a chat channel | `docs/results.md` ("Phase 7 roll-up") |
+| 8 | Live quality scoring, drift checks, a burst alert, a feedback page with a blind rating, one retraining cycle | `docs/results.md` ("Phase 8 roll-up") |
 
-Phases 6 and later in `docs/PLAN.md` (deployment, observability, monitoring, a feedback loop) are not built.
+The last open item in `docs/PLAN.md` is the write-up (Phase 9), which this README is part of.
 
 ## Results in short
 
@@ -29,6 +32,13 @@ Every number below comes from `docs/results.md`, which also records the split, d
 - **An agent was built and rejected:** a LangGraph planner with tools was worse than the plain pipeline (answer rate 0.687 against 0.755) and about 9 times slower, so it is not used.
 - **Service and tools:** follow-up questions rewritten with conversation memory find the right source far more often (0.833 against 0.133, 30 held-out follow-ups). The MCP server exposes five read-only tools and matched the project's own model code on 100 of 100 issues.
 - **Prompt injection** was tested at four layers (answers, the agent, stored conversation history, the summary tool). Counts and upper bounds are in `docs/results.md`; with samples of 10 to 40 an observed zero still leaves an upper bound of about 7% to 26%, and a guard test with a model that obeys every instruction shows real gaps (11 of 40 attacks get through a rule-based guard).
+
+- **Deployment (Phase 6):** on the sandbox repository, a new issue was triaged in a median of 5 s through the signed webhook (p95 6 s, max 11 s, 12 of 12 triaged; synthetic issues from one author). There is **no latency number for Godot yet**. A push to `main` builds an arm64 image and deploys it; the automatic restore after a failed deploy was shown on local Docker only, not on the real server.
+- **Observability (Phase 7):** a trace runs from the webhook to the GitHub write (13 of 13 complete traces); no issue text was found in traces, metrics or logs in the canary runs. Stopping the worker produced an alert in the chat channel after 80 s. The tracing-overhead rule was **not met** in its official run (+9.2%; later runs -4.8% and +4.9%, noise as large as the effect).
+- **Live quality (Phase 8):** the live scoring code reproduces the offline scores exactly (difference 0.0 on 9,034 area-labelled test issues). On a replay of 939 recent Godot issues, the 30-day area macro-F1 is 0.6715 [0.559, 0.706] (181 issues), inside the range the model had on same-size offline windows (0.614 to 0.755). This is a replay, not live traffic: the first live scores arrive from 2026-12-26.
+- **Drift and bursts (Phase 8):** body length of incoming issues drifted from 2026-09 (population stability index 0.27 to 0.33) with no visible loss of quality. The drift test fails one power check (a surge in one rare area is mostly missed). A plain "28-day mean + 2 sd" burst alert caught 7 of 7 real events in 2025-2026 with 1.28 false alarms a month; no learned detector beat it, so that is what runs. None of these alerts has fired live yet.
+- **Label correctness (Phase 8):** the owner labelled 100 issues blind. The model and the maintainers disagree with the owner by similar amounts (area micro-F1 0.752 [0.701, 0.806] for the model, 0.775 [0.729, 0.818] for the maintainers), so some of the offline error is label noise.
+- **Retraining (Phase 8):** one cycle trained a challenger on issues to 2026-09-30 and compared it with the served model on 797 later issues. Area macro-F1 +0.014 [-0.011, +0.035], type macro-F1 -0.029 [-0.099, +0.011]: the promotion rule was not met, so it was **not promoted**. Its area precision@1 and micro-F1 were higher (not part of the rule, so not used to override it). The pipeline is scripts and a runbook, not a scheduler.
 
 Negative results are kept next to their baselines on purpose. The full list of rules that were not met is in the "Phase 4 CLOSED" entry.
 
@@ -49,6 +59,13 @@ GitHub issues ──> Postgres ──> DVC dataset (raw, processed; private, not
                                                     Postgres conversation memory (30-day retention)
 
 evaluation system (Phase 5): golden sets ─ suites ─ report with provenance ─ metric gate
+
+serving (Phases 6-8), shadow mode:
+  GitHub webhook (signed) + poller ─> Redis queue ─> worker (triage pipeline) ─> Postgres results
+                                                          │                          │
+        OpenTelemetry ─> Tempo / Prometheus / Loki ─> Grafana, Alertmanager ─> chat  │
+        monitor: live scoring, drift, burst watch <───────────────────────────────────┘
+        feedback page (SSH tunnel only): review and blind rating
 ```
 
 ## Quick start
@@ -92,9 +109,11 @@ src/triage/
   nn/ dedup/ ner/ threads/                            Phase 2 and 3 models and tools
   rag/ agent/ serve/ mcp_server/                      Phase 4: answers, agent, service, MCP
   evalsys/ prompts.py                                 Phase 5: suites, gate, prompt registry
+  service/ monitor/ feedback/                         Phases 6-8: queue and worker, live quality, drift, feedback page
 configs/            label mapping, training and evaluation settings
 eval/               golden sets, tolerances, release baseline, prompt record
-scripts/            one script per experiment step (phase0 ... phase5)
+deploy/             Compose stack, observability config (rules, dashboards), server scripts
+scripts/            one script per experiment step (phase0 ... phase8)
 notebooks/          the Kaggle training notebooks
 docs/               PLAN.md, decisions.md, results.md, model cards, setup pages
 showcase/           a static site that explains the project (not deployed; see showcase/README.md)
@@ -111,7 +130,10 @@ The raw issue data is public text from GitHub but contains usernames, emails and
 - The model judge was not shown to agree with human ratings on faithfulness, so judged scores are advisory.
 - Small samples: many injection and follow-up tests have 10 to 40 cases.
 - Third-party model and service terms (the language model service, Azure embeddings, the base models) have not been reviewed for any use beyond evaluation; check them before reusing this work. Summaries of such terms in the docs were produced by an AI assistant.
-- CI (GitHub Actions) runs lint, tests and the tier 1 evaluation gate on every pull request; there is no deployment, authentication or monitoring yet (Phase 6).
+- CI (GitHub Actions) runs lint, tests and the tier 1 evaluation gate on every pull request; a change to a watched model path also needs a refreshed tier 2 report made locally, because CI has no private data.
+- One server, one author, one target repository. The system has only triaged the sandbox repository and a replay of Godot issues; it has no prospective quality number on Godot yet.
+- No authentication beyond the webhook signature and the SSH tunnel to the dashboards and the feedback page; there is no user-facing traffic.
+- Label correctness was rated by one person on 100 issues; the drift and burst alerts are tested on history and replays, not seen firing live.
 
 ## Documents
 
@@ -119,6 +141,7 @@ The raw issue data is public text from GitHub but contains usernames, emails and
 - `docs/decisions.md`: every decision that changed the plan, newest first, with reasons and alternatives
 - `docs/results.md`: every result with its split, hashes and limits
 - `docs/mcp.md`: setting up the MCP server
+- `docs/oracle-server.md`: the server, the deploy, the dashboards and how to reach them
 - `docs/dvc-remote.md`: the DVC remote
 - `docs/model-cards/`: the model card of the ModernBERT classifier
 
