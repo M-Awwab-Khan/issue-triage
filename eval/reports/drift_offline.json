@@ -1,0 +1,839 @@
+{
+ "dataset_md5_of_file": "fb077d8721b1db4a1952a95969b7414f",
+ "features": [
+  "title_chars",
+  "body_chars",
+  "code_blocks",
+  "lines",
+  "links",
+  "template"
+ ],
+ "n_reference_2024": 6841,
+ "psi_flag": 0.2,
+ "share_flag": 0.15,
+ "v2": {
+  "null_false_alarm_rate": 0.0,
+  "null_pass_le_0.05": true,
+  "body_halved_detect_rate": 1.0,
+  "body_halved_pass_ge_0.90": true,
+  "old_issues_40pct_detect_rate": 1.0,
+  "old_issues_40pct_pass_ge_0.90": true,
+  "repetitions": 200,
+  "window": 180
+ },
+ "v3_monthly_vs_2024": [
+  {
+   "month": "2025-01",
+   "n": 619,
+   "dataset_drift": false,
+   "flagged": [],
+   "share": 0.0,
+   "psi": {
+    "title_chars": 0.008,
+    "body_chars": 0.014,
+    "code_blocks": 0.005,
+    "lines": 0.022,
+    "links": 0.006,
+    "template": 0.003
+   }
+  },
+  {
+   "month": "2025-02",
+   "n": 588,
+   "dataset_drift": false,
+   "flagged": [],
+   "share": 0.0,
+   "psi": {
+    "title_chars": 0.014,
+    "body_chars": 0.018,
+    "code_blocks": 0.003,
+    "lines": 0.029,
+    "links": 0.003,
+    "template": 0.001
+   }
+  },
+  {
+   "month": "2025-03",
+   "n": 719,
+   "dataset_drift": false,
+   "flagged": [],
+   "share": 0.0,
+   "psi": {
+    "title_chars": 0.008,
+    "body_chars": 0.014,
+    "code_blocks": 0.009,
+    "lines": 0.043,
+    "links": 0.01,
+    "template": 0.001
+   }
+  },
+  {
+   "month": "2025-04",
+   "n": 446,
+   "dataset_drift": false,
+   "flagged": [],
+   "share": 0.0,
+   "psi": {
+    "title_chars": 0.011,
+    "body_chars": 0.044,
+    "code_blocks": 0.005,
+    "lines": 0.014,
+    "links": 0.006,
+    "template": 0.0
+   }
+  },
+  {
+   "month": "2025-05",
+   "n": 418,
+   "dataset_drift": false,
+   "flagged": [],
+   "share": 0.0,
+   "psi": {
+    "title_chars": 0.019,
+    "body_chars": 0.045,
+    "code_blocks": 0.002,
+    "lines": 0.035,
+    "links": 0.007,
+    "template": 0.006
+   }
+  },
+  {
+   "month": "2025-06",
+   "n": 450,
+   "dataset_drift": false,
+   "flagged": [],
+   "share": 0.0,
+   "psi": {
+    "title_chars": 0.032,
+    "body_chars": 0.068,
+    "code_blocks": 0.007,
+    "lines": 0.044,
+    "links": 0.012,
+    "template": 0.001
+   }
+  },
+  {
+   "month": "2025-07",
+   "n": 486,
+   "dataset_drift": false,
+   "flagged": [],
+   "share": 0.0,
+   "psi": {
+    "title_chars": 0.026,
+    "body_chars": 0.024,
+    "code_blocks": 0.002,
+    "lines": 0.01,
+    "links": 0.002,
+    "template": 0.005
+   }
+  },
+  {
+   "month": "2025-08",
+   "n": 455,
+   "dataset_drift": false,
+   "flagged": [],
+   "share": 0.0,
+   "psi": {
+    "title_chars": 0.021,
+    "body_chars": 0.023,
+    "code_blocks": 0.005,
+    "lines": 0.057,
+    "links": 0.007,
+    "template": 0.0
+   }
+  },
+  {
+   "month": "2025-09",
+   "n": 439,
+   "dataset_drift": false,
+   "flagged": [],
+   "share": 0.0,
+   "psi": {
+    "title_chars": 0.012,
+    "body_chars": 0.013,
+    "code_blocks": 0.008,
+    "lines": 0.037,
+    "links": 0.011,
+    "template": 0.001
+   }
+  },
+  {
+   "month": "2025-10",
+   "n": 469,
+   "dataset_drift": false,
+   "flagged": [],
+   "share": 0.0,
+   "psi": {
+    "title_chars": 0.014,
+    "body_chars": 0.041,
+    "code_blocks": 0.002,
+    "lines": 0.029,
+    "links": 0.031,
+    "template": 0.0
+   }
+  },
+  {
+   "month": "2025-11",
+   "n": 496,
+   "dataset_drift": false,
+   "flagged": [],
+   "share": 0.0,
+   "psi": {
+    "title_chars": 0.018,
+    "body_chars": 0.025,
+    "code_blocks": 0.012,
+    "lines": 0.032,
+    "links": 0.041,
+    "template": 0.0
+   }
+  },
+  {
+   "month": "2025-12",
+   "n": 480,
+   "dataset_drift": false,
+   "flagged": [],
+   "share": 0.0,
+   "psi": {
+    "title_chars": 0.038,
+    "body_chars": 0.022,
+    "code_blocks": 0.01,
+    "lines": 0.019,
+    "links": 0.021,
+    "template": 0.003
+   }
+  },
+  {
+   "month": "2026-01",
+   "n": 549,
+   "dataset_drift": false,
+   "flagged": [],
+   "share": 0.0,
+   "psi": {
+    "title_chars": 0.028,
+    "body_chars": 0.024,
+    "code_blocks": 0.003,
+    "lines": 0.015,
+    "links": 0.004,
+    "template": 0.0
+   }
+  },
+  {
+   "month": "2026-02",
+   "n": 533,
+   "dataset_drift": false,
+   "flagged": [],
+   "share": 0.0,
+   "psi": {
+    "title_chars": 0.016,
+    "body_chars": 0.014,
+    "code_blocks": 0.005,
+    "lines": 0.008,
+    "links": 0.014,
+    "template": 0.002
+   }
+  },
+  {
+   "month": "2026-03",
+   "n": 432,
+   "dataset_drift": false,
+   "flagged": [],
+   "share": 0.0,
+   "psi": {
+    "title_chars": 0.014,
+    "body_chars": 0.065,
+    "code_blocks": 0.002,
+    "lines": 0.058,
+    "links": 0.026,
+    "template": 0.019
+   }
+  },
+  {
+   "month": "2026-04",
+   "n": 428,
+   "dataset_drift": false,
+   "flagged": [],
+   "share": 0.0,
+   "psi": {
+    "title_chars": 0.049,
+    "body_chars": 0.044,
+    "code_blocks": 0.004,
+    "lines": 0.037,
+    "links": 0.065,
+    "template": 0.068
+   }
+  },
+  {
+   "month": "2026-05",
+   "n": 322,
+   "dataset_drift": false,
+   "flagged": [],
+   "share": 0.0,
+   "psi": {
+    "title_chars": 0.053,
+    "body_chars": 0.094,
+    "code_blocks": 0.001,
+    "lines": 0.061,
+    "links": 0.02,
+    "template": 0.035
+   }
+  },
+  {
+   "month": "2026-06",
+   "n": 366,
+   "dataset_drift": false,
+   "flagged": [],
+   "share": 0.0,
+   "psi": {
+    "title_chars": 0.024,
+    "body_chars": 0.042,
+    "code_blocks": 0.003,
+    "lines": 0.027,
+    "links": 0.01,
+    "template": 0.007
+   }
+  },
+  {
+   "month": "2026-07",
+   "n": 423,
+   "dataset_drift": false,
+   "flagged": [],
+   "share": 0.0,
+   "psi": {
+    "title_chars": 0.037,
+    "body_chars": 0.156,
+    "code_blocks": 0.005,
+    "lines": 0.067,
+    "links": 0.003,
+    "template": 0.019
+   }
+  },
+  {
+   "month": "2026-08",
+   "n": 378,
+   "dataset_drift": false,
+   "flagged": [],
+   "share": 0.0,
+   "psi": {
+    "title_chars": 0.027,
+    "body_chars": 0.196,
+    "code_blocks": 0.023,
+    "lines": 0.131,
+    "links": 0.004,
+    "template": 0.015
+   }
+  },
+  {
+   "month": "2026-09",
+   "n": 367,
+   "dataset_drift": true,
+   "flagged": [
+    "body_chars"
+   ],
+   "share": 0.16666666666666666,
+   "psi": {
+    "title_chars": 0.099,
+    "body_chars": 0.249,
+    "code_blocks": 0.036,
+    "lines": 0.165,
+    "links": 0.035,
+    "template": 0.027
+   }
+  },
+  {
+   "month": "2026-10",
+   "n": 387,
+   "dataset_drift": true,
+   "flagged": [
+    "body_chars"
+   ],
+   "share": 0.16666666666666666,
+   "psi": {
+    "title_chars": 0.187,
+    "body_chars": 0.235,
+    "code_blocks": 0.059,
+    "lines": 0.107,
+    "links": 0.044,
+    "template": 0.041
+   }
+  },
+  {
+   "month": "2026-11",
+   "n": 340,
+   "dataset_drift": true,
+   "flagged": [
+    "body_chars"
+   ],
+   "share": 0.16666666666666666,
+   "psi": {
+    "title_chars": 0.198,
+    "body_chars": 0.38,
+    "code_blocks": 0.069,
+    "lines": 0.197,
+    "links": 0.048,
+    "template": 0.045
+   }
+  }
+ ],
+ "v3_monthly_vs_all_training_years": [
+  {
+   "month": "2025-01",
+   "n": 619,
+   "dataset_drift": true,
+   "flagged": [
+    "body_chars",
+    "lines",
+    "template"
+   ],
+   "share": 0.5,
+   "psi": {
+    "title_chars": 0.118,
+    "body_chars": 0.369,
+    "code_blocks": 0.016,
+    "lines": 1.073,
+    "links": 0.08,
+    "template": 5.193
+   }
+  },
+  {
+   "month": "2025-02",
+   "n": 588,
+   "dataset_drift": true,
+   "flagged": [
+    "body_chars",
+    "lines",
+    "template"
+   ],
+   "share": 0.5,
+   "psi": {
+    "title_chars": 0.091,
+    "body_chars": 0.291,
+    "code_blocks": 0.002,
+    "lines": 1.055,
+    "links": 0.068,
+    "template": 5.413
+   }
+  },
+  {
+   "month": "2025-03",
+   "n": 719,
+   "dataset_drift": true,
+   "flagged": [
+    "body_chars",
+    "lines",
+    "template"
+   ],
+   "share": 0.5,
+   "psi": {
+    "title_chars": 0.135,
+    "body_chars": 0.244,
+    "code_blocks": 0.001,
+    "lines": 0.747,
+    "links": 0.049,
+    "template": 5.456
+   }
+  },
+  {
+   "month": "2025-04",
+   "n": 446,
+   "dataset_drift": true,
+   "flagged": [
+    "body_chars",
+    "lines",
+    "template"
+   ],
+   "share": 0.5,
+   "psi": {
+    "title_chars": 0.138,
+    "body_chars": 0.293,
+    "code_blocks": 0.03,
+    "lines": 1.154,
+    "links": 0.049,
+    "template": 5.793
+   }
+  },
+  {
+   "month": "2025-05",
+   "n": 418,
+   "dataset_drift": true,
+   "flagged": [
+    "body_chars",
+    "lines",
+    "template"
+   ],
+   "share": 0.5,
+   "psi": {
+    "title_chars": 0.133,
+    "body_chars": 0.376,
+    "code_blocks": 0.005,
+    "lines": 1.419,
+    "links": 0.031,
+    "template": 6.712
+   }
+  },
+  {
+   "month": "2025-06",
+   "n": 450,
+   "dataset_drift": true,
+   "flagged": [
+    "body_chars",
+    "lines",
+    "template"
+   ],
+   "share": 0.5,
+   "psi": {
+    "title_chars": 0.127,
+    "body_chars": 0.433,
+    "code_blocks": 0.026,
+    "lines": 1.177,
+    "links": 0.107,
+    "template": 6.165
+   }
+  },
+  {
+   "month": "2025-07",
+   "n": 486,
+   "dataset_drift": true,
+   "flagged": [
+    "body_chars",
+    "lines",
+    "template"
+   ],
+   "share": 0.5,
+   "psi": {
+    "title_chars": 0.164,
+    "body_chars": 0.405,
+    "code_blocks": 0.007,
+    "lines": 0.708,
+    "links": 0.062,
+    "template": 5.092
+   }
+  },
+  {
+   "month": "2025-08",
+   "n": 455,
+   "dataset_drift": true,
+   "flagged": [
+    "body_chars",
+    "lines",
+    "template"
+   ],
+   "share": 0.5,
+   "psi": {
+    "title_chars": 0.135,
+    "body_chars": 0.4,
+    "code_blocks": 0.029,
+    "lines": 1.015,
+    "links": 0.036,
+    "template": 5.811
+   }
+  },
+  {
+   "month": "2025-09",
+   "n": 439,
+   "dataset_drift": true,
+   "flagged": [
+    "body_chars",
+    "lines",
+    "template"
+   ],
+   "share": 0.5,
+   "psi": {
+    "title_chars": 0.124,
+    "body_chars": 0.339,
+    "code_blocks": 0.032,
+    "lines": 1.152,
+    "links": 0.055,
+    "template": 6.143
+   }
+  },
+  {
+   "month": "2025-10",
+   "n": 469,
+   "dataset_drift": true,
+   "flagged": [
+    "body_chars",
+    "lines",
+    "template"
+   ],
+   "share": 0.5,
+   "psi": {
+    "title_chars": 0.058,
+    "body_chars": 0.39,
+    "code_blocks": 0.015,
+    "lines": 0.877,
+    "links": 0.016,
+    "template": 5.578
+   }
+  },
+  {
+   "month": "2025-11",
+   "n": 496,
+   "dataset_drift": true,
+   "flagged": [
+    "lines",
+    "template"
+   ],
+   "share": 0.3333333333333333,
+   "psi": {
+    "title_chars": 0.092,
+    "body_chars": 0.176,
+    "code_blocks": 0.0,
+    "lines": 1.432,
+    "links": 0.14,
+    "template": 5.629
+   }
+  },
+  {
+   "month": "2025-12",
+   "n": 480,
+   "dataset_drift": true,
+   "flagged": [
+    "body_chars",
+    "lines",
+    "template"
+   ],
+   "share": 0.5,
+   "psi": {
+    "title_chars": 0.06,
+    "body_chars": 0.287,
+    "code_blocks": 0.002,
+    "lines": 0.845,
+    "links": 0.058,
+    "template": 5.225
+   }
+  },
+  {
+   "month": "2026-01",
+   "n": 549,
+   "dataset_drift": true,
+   "flagged": [
+    "body_chars",
+    "lines",
+    "template"
+   ],
+   "share": 0.5,
+   "psi": {
+    "title_chars": 0.136,
+    "body_chars": 0.257,
+    "code_blocks": 0.004,
+    "lines": 1.112,
+    "links": 0.048,
+    "template": 5.517
+   }
+  },
+  {
+   "month": "2026-02",
+   "n": 533,
+   "dataset_drift": true,
+   "flagged": [
+    "body_chars",
+    "lines",
+    "template"
+   ],
+   "share": 0.5,
+   "psi": {
+    "title_chars": 0.09,
+    "body_chars": 0.345,
+    "code_blocks": 0.002,
+    "lines": 1.205,
+    "links": 0.037,
+    "template": 5.322
+   }
+  },
+  {
+   "month": "2026-03",
+   "n": 432,
+   "dataset_drift": true,
+   "flagged": [
+    "body_chars",
+    "lines",
+    "template"
+   ],
+   "share": 0.5,
+   "psi": {
+    "title_chars": 0.092,
+    "body_chars": 0.516,
+    "code_blocks": 0.016,
+    "lines": 1.477,
+    "links": 0.038,
+    "template": 4.635
+   }
+  },
+  {
+   "month": "2026-04",
+   "n": 428,
+   "dataset_drift": true,
+   "flagged": [
+    "title_chars",
+    "body_chars",
+    "lines",
+    "template"
+   ],
+   "share": 0.6666666666666666,
+   "psi": {
+    "title_chars": 0.251,
+    "body_chars": 0.453,
+    "code_blocks": 0.027,
+    "lines": 0.714,
+    "links": 0.0,
+    "template": 3.969
+   }
+  },
+  {
+   "month": "2026-05",
+   "n": 322,
+   "dataset_drift": true,
+   "flagged": [
+    "title_chars",
+    "body_chars",
+    "lines",
+    "template"
+   ],
+   "share": 0.6666666666666666,
+   "psi": {
+    "title_chars": 0.2,
+    "body_chars": 0.52,
+    "code_blocks": 0.006,
+    "lines": 0.738,
+    "links": 0.045,
+    "template": 4.341
+   }
+  },
+  {
+   "month": "2026-06",
+   "n": 366,
+   "dataset_drift": true,
+   "flagged": [
+    "body_chars",
+    "lines",
+    "template"
+   ],
+   "share": 0.5,
+   "psi": {
+    "title_chars": 0.152,
+    "body_chars": 0.338,
+    "code_blocks": 0.003,
+    "lines": 1.039,
+    "links": 0.057,
+    "template": 4.969
+   }
+  },
+  {
+   "month": "2026-07",
+   "n": 423,
+   "dataset_drift": true,
+   "flagged": [
+    "title_chars",
+    "body_chars",
+    "lines",
+    "template"
+   ],
+   "share": 0.6666666666666666,
+   "psi": {
+    "title_chars": 0.233,
+    "body_chars": 0.49,
+    "code_blocks": 0.03,
+    "lines": 0.781,
+    "links": 0.071,
+    "template": 4.614
+   }
+  },
+  {
+   "month": "2026-08",
+   "n": 378,
+   "dataset_drift": true,
+   "flagged": [
+    "title_chars",
+    "body_chars",
+    "lines",
+    "template"
+   ],
+   "share": 0.6666666666666666,
+   "psi": {
+    "title_chars": 0.225,
+    "body_chars": 0.553,
+    "code_blocks": 0.057,
+    "lines": 0.867,
+    "links": 0.065,
+    "template": 4.723
+   }
+  },
+  {
+   "month": "2026-09",
+   "n": 367,
+   "dataset_drift": true,
+   "flagged": [
+    "title_chars",
+    "body_chars",
+    "lines",
+    "template"
+   ],
+   "share": 0.6666666666666666,
+   "psi": {
+    "title_chars": 0.362,
+    "body_chars": 0.741,
+    "code_blocks": 0.082,
+    "lines": 1.277,
+    "links": 0.033,
+    "template": 4.473
+   }
+  },
+  {
+   "month": "2026-10",
+   "n": 387,
+   "dataset_drift": true,
+   "flagged": [
+    "title_chars",
+    "body_chars",
+    "lines",
+    "template"
+   ],
+   "share": 0.6666666666666666,
+   "psi": {
+    "title_chars": 0.547,
+    "body_chars": 0.707,
+    "code_blocks": 0.108,
+    "lines": 1.201,
+    "links": 0.022,
+    "template": 4.261
+   }
+  },
+  {
+   "month": "2026-11",
+   "n": 340,
+   "dataset_drift": true,
+   "flagged": [
+    "title_chars",
+    "body_chars",
+    "lines",
+    "template"
+   ],
+   "share": 0.6666666666666666,
+   "psi": {
+    "title_chars": 0.673,
+    "body_chars": 0.988,
+    "code_blocks": 0.13,
+    "lines": 0.973,
+    "links": 0.008,
+    "template": 4.21
+   }
+  }
+ ],
+ "godot_4_0_release_2023_03_vs_2022": [
+  {
+   "month": "2023-03",
+   "n": 914,
+   "dataset_drift": false,
+   "flagged": [],
+   "share": 0.0,
+   "psi": {
+    "title_chars": 0.011,
+    "body_chars": 0.016,
+    "code_blocks": 0.019,
+    "lines": 0.024,
+    "links": 0.01,
+    "template": 0.0
+   }
+  }
+ ]
+}
