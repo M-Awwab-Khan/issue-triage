@@ -14,6 +14,21 @@ Format:
 
 ---
 
+## 2026-12-23 · Phase 8.4a · burst detection offline: no method passes the adoption rule; the baseline M0 is what would ship
+- What: three causal detectors on the repository's daily issue counts (M0 rolling mean + k sd of 28 days; M1 robust seasonal z; M2 Isolation Forest), tuned on 2014-2024 and scored once on the held-out period 2025-01-01 to 2026-12-12 (710 days, 23.3 months). Events written first (`eval/anomaly_events.yaml`, commit bc0b3c1): 20 stable releases (3-day windows) and 7 duplicate bursts (at least 8 issues, similarity at least 0.85 on bge-base vectors, within 48 h); held-out real events: **7** (5 releases, 2 bursts). Code `src/triage/monitor/anomaly.py`, `scripts/phase8/anomaly_eval.py`; outputs `eval/reports/anomaly_params.json`, `anomaly_held.json`. Commit: the commit of this PR.
+- Development tuning (20 events): at most 2 false alarms a month; chosen M0 k=2.0 (recall 0.55), M1 k=2.0 (0.60), M2 contamination 0.1 (0.55).
+- **Held-out result** (alerts outside event windows are false alarms):
+
+| Method | Real events caught | False alarms / month | 2x bursts | 3x bursts | 5x bursts |
+|---|---|---|---|---|---|
+| M0 baseline (k=2) | 7 / 7 | 1.28 | 0.71 (10/14) | 1.00 (13/13) | 0.92 (12/13) |
+| M1 seasonal z (k=2) | 7 / 7 | 1.16 | 0.86 (12/14) | 0.92 (12/13) | 0.92 (12/13) |
+| M2 Isolation Forest | 6 / 7 | 0.90 | 0.64 (9/14) | 1.00 (13/13) | 0.92 (12/13) |
+
+- **Adoption rule A3 (at least 60% of real events, at most 2 false alarms a month, and at least 15 points more recall than M0 at 3x): not met by M1 or M2.** All meet the first two, but M0 already catches 13 of 13 injected 3x bursts, so no method can beat it by 15 points (M1 is 8 points lower, M2 equal). **Decision per the rule: the live job ships M0, labelled as the baseline, not a learned detector.**
+- What this does not show: (1) seven real events cannot support a confidence claim, and with about 1.3 false alarms a month a 3-day release window is hit by chance roughly one time in eight, so catching 7 of 7 is encouraging, not proof; (2) 13 to 14 bursts per cell, so each recall has an uncertainty of about 10 to 25 points; (3) the 3x and 5x bursts I injected are bursts of the size the detectors were designed for, real duplicate bursts in this data are small (8 to 34 issues) next to a daily mean of 13; (4) the held-out false alarms (dates in the JSON) have NOT been inspected, so I cannot say how many were real unlisted bursts; (5) the held-out stage was run twice with identical numbers (the second after removing a numpy warning); parameters were never changed after it; (6) per-area detection is not evaluated.
+- Next: 8.4b the live job with M0 and the A4 message, together with 8.3b, in one server release.
+
 ## 2026-12-23 · Phase 8.3a · input-structure drift: V2 passes after one threshold change; real history shows body-length drift from 2026-07, with no loss of quality
 - What: `triage.monitor.drift` (PSI on reference-decile bins, KS, verdict) on six features computed from title and body (title length, body length, code blocks, lines, links, template use; counts only). Reference: the 6,841 issues of 2024. Script `scripts/phase8/drift_offline.py`, output `eval/reports/drift_offline.json` (aggregates only), dataset `data/processed/issues.parquet` (md5 fb077d8721b1db4a1952a95969b7414f for the dataset; the processed file's md5 is in the JSON). Commit: the commit of this PR. Prediction-side features, V4 and V5 are 8.3b (decisions.md, amendment 8.3).
 - **V2 (200 repetitions, window 180):** first run with a 30% share (two of six features): null false alarms 0/200, 40% old issues (2016-2018) detected 200/200, **body length halved detected 0/200, fail**. The threshold was changed once, as the rule allowed, to one flagged feature of six (share 0.15; PSI 0.2 per feature unchanged). Second run: null 0/200, body halved 200/200, old issues 200/200: **V2 (a) and (b) pass for two of the three shifts; the third shift (predicted-area shares) needs the prediction features and is not tested yet.** The threshold was fitted on these synthetic shifts, so the passes are not independent evidence of sensitivity to real drift.
