@@ -14,6 +14,7 @@ tldr:
 import Callout from "../components/Callout.astro";
 import Verdict from "../components/Verdict.astro";
 import Source from "../components/Source.astro";
+import Screenshot from "../components/Screenshot.astro";
 
 export const lines = [
   {
@@ -131,6 +132,17 @@ export const lines = [
 <Callout kind="caveat" title="What this site does not know">
 The vault note and the posts may exist elsewhere, but nothing in this repository records them, so this site says nothing about them. The same rule as everywhere else applies: no claim without a record.
 </Callout>
+
+## What the README shows (step 9.3)
+
+The README now carries real screenshots of the running system, taken by the owner (commit bada6b2): one trace from the webhook to the GitHub write, the four Grafana dashboards and the feedback page. Each one appears on this site next to the step it belongs to: the trace and the service, ingest and model dashboards in <a href="/phase-7-observability/">Phase 7</a>, the quality dashboard and the feedback page in <a href="/phase-8-monitoring/">Phase 8</a>. They show that the parts exist and run; they are not used as a source of numbers.
+
+<div class="grid-2">
+<Screenshot src="trace-webhook-to-github.png" alt="Grafana trace of one webhook request across triage-api and triage-worker" caption="One trace, webhook to GitHub write (Phase 7)." />
+<Screenshot src="grafana-quality.png" alt="Grafana quality dashboard with replay macro-F1 and the offline range" caption="Live-quality dashboard, replay source (Phase 8)." />
+<Screenshot src="grafana-ingest.png" alt="Grafana ingest dashboard with queue, jobs and poller panels" caption="Ingest and queue dashboard (Phase 7)." />
+<Screenshot src="feedback-review.png" alt="Feedback review page with the model's type and areas pre-filled" caption="Feedback page, titles hidden (Phase 8)." />
+</div>
 
 ## The twelve CV lines
 

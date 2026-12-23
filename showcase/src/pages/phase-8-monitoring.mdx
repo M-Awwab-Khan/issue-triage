@@ -34,6 +34,7 @@ import driftOff from "../data/generated/mon_drift_offline.json";
 import anomaly from "../data/generated/mon_anomaly_held.json";
 import burst from "../data/generated/mon_burst_replay.json";
 import cycle from "../data/generated/mon_cycle1.json";
+import Screenshot from "../components/Screenshot.astro";
 
 export const MONTHS = Array.from({ length: 24 }, (_, i) => `${2025 + Math.floor(i / 12)}-${String((i % 12) + 1).padStart(2, "0")}`);
 export const monthIdx = (m) => MONTHS.indexOf(m) + 1;
@@ -137,6 +138,8 @@ The replay's model outputs were computed after the fact, on issues that already 
 </Callout>
 
 <Source entry="Phase 8.2 (part 3) · deployed; first replay of 939 recent Godot issues (replay, not live)" />
+
+<Screenshot src="grafana-quality.png" alt="Grafana quality dashboard: area and type macro-F1 over 30 and 7 days for the replay source against the offline value and the same-size offline 2.5th and 97.5th percentiles; issues scored and label coverage; area precision at 1; per-class F1; empty input-drift panels; issues created today against the burst threshold" caption="Quality dashboard: the 30-day replay macro-F1 drawn inside the same-size offline range, label coverage, per-class F1, the input-drift panels (empty: the drift window had not reached 100 issues), and today's issue count against the M0 burst threshold." note="Every series here is source=replay or offline; there is no live line yet, which is exactly the caveat in the text. Values in the picture are not quoted as results." />
 
 ## Step 8.3: drift (are the issues changing?)
 
@@ -276,6 +279,8 @@ Limits: one rater who knows the model; only issues a maintainer already labelled
 </Callout>
 
 <Source entry="Phase 8.5 · blind rating of 100 Godot issues: the model agrees with the owner about as well as the maintainers do" />
+
+<Screenshot src="feedback-review.png" alt="The feedback review page for godotengine/godot: each recent issue shows its number with the title hidden for the screenshot, the model's type and areas, radio buttons for the type, checkboxes for the 28 areas, and Approve, Save my correction and Flag buttons" caption="The feedback page (plain HTML forms, reached only through the SSH tunnel): the model's type and areas pre-filled, the owner approves, corrects or flags. Titles were hidden for the screenshot." />
 
 ## Step 8.6: one champion/challenger retraining cycle
 

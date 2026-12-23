@@ -31,6 +31,7 @@ import { RULES } from "../data/rules";
 import o1 from "../data/generated/obs_o1_server_run.json";
 import o4 from "../data/generated/obs_o4_server_run.json";
 import o9 from "../data/generated/obs_o9_logs_run.json";
+import Screenshot from "../components/Screenshot.astro";
 
 ## The problem
 
@@ -205,6 +206,14 @@ The end-to-end latency on the test repository across the three Phase 7 server ru
   { name: "7.3 run", color: "s1", points: o1.rows.map((r, i) => ({ x: i + 1, y: r.latency_s })) },
   { name: "7.5 run", color: "s3", points: o9.rows.map((r, i) => ({ x: i + 1, y: r.latency_s })) },
 ]} yDigits={0} xLabel="issue (creation order)" hline={{ y: 30, label: "D5: median must be ≤ 30 s" }} note="Medians 6 s, 5.5 s and 5 s. The first issue of a run is often the slowest (an idle worker). All runs are synthetic issues from one author." />
+
+### What the dashboards look like on the server
+
+<Screenshot src="grafana-service.png" alt="Grafana service dashboard: targets up for alertmanager, api, prometheus, loki, monitor, otel-collector, poller, tempo and worker; API requests per minute by path; API latency p95 by path; webhook deliveries and refusals; an empty warnings-and-errors log panel" caption="Service dashboard: every scrape target up, API traffic and p95 latency by path, webhook refusals, and the warnings-and-errors log panel (empty in this window)." note="A real screenshot of the server Grafana, taken by the owner for the README (Phase 9.3). Values in the picture are not quoted as results; the numbers on this site come from results.md." />
+
+<Screenshot src="grafana-ingest.png" alt="Grafana ingest dashboard: queue depth, seconds since the last job finished, jobs per outcome, job duration p50 and p95, issue created to result stored by repository, age of the newest issue seen, polls per outcome, and the worker and poller log with trace ids and 304 Not Modified responses" caption="Ingest dashboard: queue depth (dead, pending, stream), job outcomes and duration, time from issue creation to stored result per repository, the poller's 304s, and the worker and poller log lines with their trace_id field." note="The Godot curve in the 'issue created to result stored' panel is not a recorded result: results.md still has no Godot end-to-end latency, so this site quotes none." />
+
+<Screenshot src="grafana-model.png" alt="Grafana model dashboard: suggested areas and predicted type over the last six hours, confidence p10, p50 and p90 for area and type, and issues with no suggested area" caption="Model dashboard: which areas and types the model suggests, its confidence percentiles, and how often it abstains from suggesting an area." note="A real screenshot of the server Grafana, taken by the owner for the README (Phase 9.3). Values in the picture are not quoted as results; the numbers on this site come from results.md." />
 
 ## Alerts that reach a human
 
