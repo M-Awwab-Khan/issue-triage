@@ -1,0 +1,24 @@
+---
+// A real screenshot from the running system, shown with a caption that states what it is
+// and what it is NOT evidence for. Images live in public/figures/ (copied from docs/img/).
+import { url } from "../data/nav";
+interface Props { src: string; alt: string; caption: string; note?: string }
+const { src, alt, caption, note } = Astro.props;
+---
+<figure class="shot">
+  <a href={url(`/figures/${src}`)} target="_blank" rel="noopener" title="Open full size">
+    <img src={url(`/figures/${src}`)} alt={alt} loading="lazy" />
+  </a>
+  <figcaption>
+    <span class="cap">{caption}</span>
+    {note && <span class="note">{note}</span>}
+  </figcaption>
+</figure>
+
+<style>
+  .shot { margin: 0 0 1.6rem; background: var(--surface); border: 1px solid var(--rule); border-radius: var(--radius); padding: 0.6rem; box-shadow: var(--shadow); }
+  .shot img { display: block; width: 100%; height: auto; border-radius: 6px; border: 1px solid var(--rule); }
+  figcaption { display: flex; flex-direction: column; gap: 0.2rem; padding: 0.55rem 0.3rem 0.1rem; }
+  .cap { font-size: 0.86rem; color: var(--ink-2); }
+  .note { font-size: 0.76rem; color: var(--muted); font-style: italic; }
+</style>

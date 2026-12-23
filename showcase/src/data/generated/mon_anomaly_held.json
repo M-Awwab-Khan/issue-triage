@@ -1,0 +1,359 @@
+{
+ "params": {
+  "dev_table": [
+   {
+    "method": "M0",
+    "param": 1.0,
+    "recall": 0.75,
+    "caught": 15,
+    "false_alarms_per_month": 5.074209788427224
+   },
+   {
+    "method": "M0",
+    "param": 1.5,
+    "recall": 0.55,
+    "caught": 11,
+    "false_alarms_per_month": 2.738831888860566
+   },
+   {
+    "method": "M0",
+    "param": 2.0,
+    "recall": 0.55,
+    "caught": 11,
+    "false_alarms_per_month": 1.4664000764720877
+   },
+   {
+    "method": "M0",
+    "param": 2.5,
+    "recall": 0.45,
+    "caught": 9,
+    "false_alarms_per_month": 0.7370794035177161
+   },
+   {
+    "method": "M0",
+    "param": 3.0,
+    "recall": 0.3,
+    "caught": 6,
+    "false_alarms_per_month": 0.4267301809839409
+   },
+   {
+    "method": "M0",
+    "param": 3.5,
+    "recall": 0.15,
+    "caught": 3,
+    "false_alarms_per_month": 0.2560381085903645
+   },
+   {
+    "method": "M0",
+    "param": 4.0,
+    "recall": 0.1,
+    "caught": 2,
+    "false_alarms_per_month": 0.11638095845016569
+   },
+   {
+    "method": "M0",
+    "param": 5.0,
+    "recall": 0.0,
+    "caught": 0,
+    "false_alarms_per_month": 0.054311113943410656
+   },
+   {
+    "method": "M0",
+    "param": 6.0,
+    "recall": 0.0,
+    "caught": 0,
+    "false_alarms_per_month": 0.031034922253377516
+   },
+   {
+    "method": "M0",
+    "param": 8.0,
+    "recall": 0.0,
+    "caught": 0,
+    "false_alarms_per_month": 0.007758730563344379
+   },
+   {
+    "method": "M1",
+    "param": 1.0,
+    "recall": 0.9,
+    "caught": 18,
+    "false_alarms_per_month": 5.648355850114708
+   },
+   {
+    "method": "M1",
+    "param": 1.5,
+    "recall": 0.8,
+    "caught": 16,
+    "false_alarms_per_month": 3.126768417027785
+   },
+   {
+    "method": "M1",
+    "param": 2.0,
+    "recall": 0.6,
+    "caught": 12,
+    "false_alarms_per_month": 1.8543366046393066
+   },
+   {
+    "method": "M1",
+    "param": 2.5,
+    "recall": 0.35,
+    "caught": 7,
+    "false_alarms_per_month": 0.8689778230945705
+   },
+   {
+    "method": "M1",
+    "param": 3.0,
+    "recall": 0.15,
+    "caught": 3,
+    "false_alarms_per_month": 0.48104129492735154
+   },
+   {
+    "method": "M1",
+    "param": 3.5,
+    "recall": 0.15,
+    "caught": 3,
+    "false_alarms_per_month": 0.2637968391537089
+   },
+   {
+    "method": "M1",
+    "param": 4.0,
+    "recall": 0.1,
+    "caught": 2,
+    "false_alarms_per_month": 0.1862095335202651
+   },
+   {
+    "method": "M1",
+    "param": 5.0,
+    "recall": 0.05,
+    "caught": 1,
+    "false_alarms_per_month": 0.04655238338006627
+   },
+   {
+    "method": "M1",
+    "param": 6.0,
+    "recall": 0.0,
+    "caught": 0,
+    "false_alarms_per_month": 0.007758730563344379
+   },
+   {
+    "method": "M1",
+    "param": 8.0,
+    "recall": 0.0,
+    "caught": 0,
+    "false_alarms_per_month": 0.0
+   },
+   {
+    "method": "M2",
+    "param": 0.005,
+    "recall": 0.0,
+    "caught": 0,
+    "false_alarms_per_month": 0.1474158807035432
+   },
+   {
+    "method": "M2",
+    "param": 0.01,
+    "recall": 0.0,
+    "caught": 0,
+    "false_alarms_per_month": 0.2637968391537089
+   },
+   {
+    "method": "M2",
+    "param": 0.02,
+    "recall": 0.05,
+    "caught": 1,
+    "false_alarms_per_month": 0.4888000254906959
+   },
+   {
+    "method": "M2",
+    "param": 0.03,
+    "recall": 0.15,
+    "caught": 3,
+    "false_alarms_per_month": 0.675009559010961
+   },
+   {
+    "method": "M2",
+    "param": 0.05,
+    "recall": 0.3,
+    "caught": 6,
+    "false_alarms_per_month": 1.039669895488147
+   },
+   {
+    "method": "M2",
+    "param": 0.08,
+    "recall": 0.45,
+    "caught": 9,
+    "false_alarms_per_month": 1.575022304358909
+   },
+   {
+    "method": "M2",
+    "param": 0.1,
+    "recall": 0.55,
+    "caught": 11,
+    "false_alarms_per_month": 1.9552001019627836
+   },
+   {
+    "method": "M2",
+    "param": 0.15,
+    "recall": 0.6,
+    "caught": 12,
+    "false_alarms_per_month": 2.862971577874076
+   }
+  ],
+  "m0_k": 2.0,
+  "m1_k": 2.0,
+  "m2_contamination": 0.1,
+  "dev_months": 128.8870636550308
+ },
+ "held_out_from": "2025-01-01",
+ "held_out_to": "2026-12-12",
+ "real_events": {
+  "M0": {
+   "n_events": 7,
+   "caught": 7,
+   "recall": 1.0,
+   "false_alarms": 30,
+   "false_alarms_per_month": 1.284282700421941,
+   "false_alarm_dates": [
+    "2025-01-07",
+    "2025-01-08",
+    "2025-01-17",
+    "2025-01-30",
+    "2025-02-22",
+    "2025-03-06",
+    "2025-05-14",
+    "2025-05-16",
+    "2025-06-19",
+    "2025-08-22",
+    "2025-10-16",
+    "2025-10-24",
+    "2025-11-29",
+    "2025-12-02",
+    "2025-12-04",
+    "2026-01-08",
+    "2026-01-15",
+    "2026-01-22",
+    "2026-04-12",
+    "2026-06-09",
+    "2026-06-10",
+    "2026-06-11",
+    "2026-07-11",
+    "2026-08-13",
+    "2026-08-18",
+    "2026-08-20",
+    "2026-08-28",
+    "2026-11-02",
+    "2026-12-03",
+    "2026-12-08"
+   ]
+  },
+  "M1": {
+   "n_events": 7,
+   "caught": 7,
+   "recall": 1.0,
+   "false_alarms": 27,
+   "false_alarms_per_month": 1.1558544303797469,
+   "false_alarm_dates": [
+    "2025-01-17",
+    "2025-01-30",
+    "2025-02-11",
+    "2025-02-22",
+    "2025-03-06",
+    "2025-06-19",
+    "2025-08-22",
+    "2025-09-09",
+    "2025-09-18",
+    "2025-09-23",
+    "2025-10-16",
+    "2025-10-24",
+    "2025-10-27",
+    "2025-11-29",
+    "2025-12-02",
+    "2025-12-04",
+    "2026-01-08",
+    "2026-01-15",
+    "2026-02-03",
+    "2026-04-12",
+    "2026-06-10",
+    "2026-06-11",
+    "2026-07-11",
+    "2026-08-20",
+    "2026-08-28",
+    "2026-11-02",
+    "2026-12-08"
+   ]
+  },
+  "M2": {
+   "n_events": 7,
+   "caught": 6,
+   "recall": 0.8571428571428571,
+   "false_alarms": 21,
+   "false_alarms_per_month": 0.8989978902953587,
+   "false_alarm_dates": [
+    "2025-01-17",
+    "2025-01-18",
+    "2025-01-22",
+    "2025-01-30",
+    "2025-02-22",
+    "2025-03-06",
+    "2025-03-08",
+    "2025-03-10",
+    "2025-08-22",
+    "2025-09-23",
+    "2025-11-29",
+    "2025-12-04",
+    "2026-01-15",
+    "2026-01-22",
+    "2026-01-29",
+    "2026-02-03",
+    "2026-04-12",
+    "2026-06-10",
+    "2026-06-11",
+    "2026-08-20",
+    "2026-12-08"
+   ]
+  }
+ },
+ "synthetic_bursts": {
+  "M0": {
+   "2x": {
+    "n": 14,
+    "recall": 0.7142857142857143
+   },
+   "3x": {
+    "n": 13,
+    "recall": 1.0
+   },
+   "5x": {
+    "n": 13,
+    "recall": 0.9230769230769231
+   }
+  },
+  "M1": {
+   "2x": {
+    "n": 14,
+    "recall": 0.8571428571428571
+   },
+   "3x": {
+    "n": 13,
+    "recall": 0.9230769230769231
+   },
+   "5x": {
+    "n": 13,
+    "recall": 0.9230769230769231
+   }
+  },
+  "M2": {
+   "2x": {
+    "n": 14,
+    "recall": 0.6428571428571429
+   },
+   "3x": {
+    "n": 13,
+    "recall": 1.0
+   },
+   "5x": {
+    "n": 13,
+    "recall": 0.9230769230769231
+   }
+  }
+ }
+}

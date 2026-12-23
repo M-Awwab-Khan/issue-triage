@@ -14,6 +14,7 @@ const PAGES = [
   { href: "/concepts/llm-systems-and-safety/", tag: "C6", title: "LLM systems & safety", blurb: "Using an LLM inside a product without trusting it: structure, grounding, judging and defending.", items: ["structured output", "RAG with an abstain gate", "code-level citation checks", "LLM-as-judge & its validation", "prompt injection (direct, indirect, stored)", "defences & least privilege", "PII scrubbing", "agents, MCP, SSE, memory"] },
   { href: "/concepts/mlops-and-deployment/", tag: "C7", title: "MLOps, serving & deployment", blurb: "Keeping quality from slipping and running the system safely: eval gates, queues, webhooks, containers, deploys.", items: ["golden sets & eval tiers", "tolerance gates & branch protection", "prompt versioning", "containers & health checks", "queues, retries, dead-letter", "idempotency keys", "signed webhooks & ETag polling", "least-privilege writes", "health-gated deploy & rollback"] },
   { href: "/concepts/observability/", tag: "C8", title: "Observability & monitoring", blurb: "Seeing what the running system does: one trace per issue, metrics with cost, logs, dashboards and alerts.", items: ["traces, metrics, logs", "OpenTelemetry & context propagation", "histograms & PromQL", "label cardinality", "logs with trace ids", "dashboards as code", "alert rules & testing", "measuring overhead", "privacy canaries"] },
+  { href: "/concepts/ml-monitoring/", tag: "C9", title: "ML in production", blurb: "Knowing when the model gets worse when labels arrive late: live quality, drift, bursts, feedback and retraining.", items: ["delayed labels", "live vs offline parity", "small-sample intervals", "input vs concept drift", "PSI & KS", "validating a drift detector", "anomaly baselines", "blind rating & label noise", "champion/challenger"] },
 ];
 
 type Row = { tech: string; page: string; where: string; bought: string; v: VerdictKind };
@@ -54,6 +55,11 @@ const ROWS: Row[] = [
   { tech: "Tracing overhead budget", page: "C8", where: "Phase 7", bought: "Official run +9.2% against a 5% rule; repeats −4.8% and +4.9%. Not met: the noise is as large as the effect.", v: "not-met" },
   { tech: "Alert rules + Alertmanager", page: "C8", where: "Phase 7", bought: "A stopped worker reached Alertmanager in 80 s; firing and resolved messages received on Discord.", v: "adopted" },
   { tech: "Canary privacy checks on telemetry", page: "C8", where: "Phase 7", bought: "0 hits across 80 traces, 849 label values, 135 Loki lines and all container logs.", v: "adopted" },
+  { tech: "Live quality from delayed labels", page: "C9", where: "Phase 8", bought: "Live scoring reproduces the offline score exactly (difference 0.0 on 9,034 issues); the panel shows a replay, not yet prospective scores.", v: "adopted" },
+  { tech: "Drift checks (PSI / KS on ten features)", page: "C9", where: "Phase 8", bought: "Found real body-length drift with no quality loss; failed one power check (0.56 against 0.90), so a surge in one rare area is missed.", v: "not-met" },
+  { tech: "Burst detection baseline vs learned detectors", page: "C9", where: "Phase 8", bought: "The 28-day mean + 2 sd baseline caught 7 of 7 real events at 1.28 false alarms a month; Isolation Forest and a seasonal z did not beat it.", v: "kept" },
+  { tech: "Blind human rating", page: "C9", where: "Phase 8", bought: "100 issues: owner vs model 0.752, owner vs maintainers 0.775, so part of the offline error is label noise.", v: "adopted" },
+  { tech: "Champion/challenger with a fixed promotion rule", page: "C9", where: "Phase 8", bought: "Challenger +0.014 [-0.011, +0.035] area macro-F1: not promoted. The rule stopped a change the data could not support.", v: "not-met" },
 ];
 const tagHref = Object.fromEntries(PAGES.map((p) => [p.tag, p.href]));
 ---

@@ -6,7 +6,7 @@ lede: The questions this project should be able to answer, each with a model ans
 tldr:
   - "Start with the <a href=\"#the-2-minute-pitch\">2-minute pitch</a> and the <a href=\"#the-whiteboard-walkthrough\">whiteboard walkthrough</a>."
   - "Then go through the <a href=\"#questions-by-phase\">questions by phase</a>. Click one to see the answer."
-  - "Before writing a CV line, check <a href=\"#claims-you-may-and-may-not-make\">what you may and may not claim</a>."
+  - "Before writing a CV line, check <a href=\"#claims-you-may-and-may-not-make\">what you may and may not claim</a>, and use the <a href=\"/phase-9-write-up/\">CV lines you may use</a>, each with its caveat."
 ---
 import Callout from "../components/Callout.astro";
 import Verdict from "../components/Verdict.astro";
@@ -39,6 +39,8 @@ import Verdict from "../components/Verdict.astro";
 >
 > **Then I made it observable.** Every issue produces one OpenTelemetry trace from the webhook through the Redis queue to the GitHub write, across two services, and every log line carries that trace id. Prometheus, Loki, Tempo and Grafana run on the server, private behind an SSH tunnel. I planted a canary string in a test issue and found it zero times in traces, metrics and logs. I stopped the worker on purpose: the alert reached Discord after 80 seconds. And I report that my tracing-overhead rule failed in its official run at +9.2%, because the noise between identical runs was as large as the effect.
 >
+> **Finally, I closed the loop.** Maintainers label issues days later, so the service scores itself against those labels once they settle. The live scoring code reproduces the offline score exactly on 9,034 issues, and a replay of 939 recent Godot issues lands at area macro-F1 0.6715, inside the range the model showed offline. Drift checks found that issues got longer from 2026-09 with no loss of quality. For bursts of new issues, a plain 28-day mean + 2 sd rule caught 7 of 7 real events and no learned detector beat it. I blind-labelled 100 issues myself: the model agreed with me about as well as the maintainers did, so part of the offline error is label noise. And one retraining cycle ended with the challenger *not* promoted, because the interval of its gain included zero.
+>
 > What I'd point to is the discipline. I wrote every pass rule down before the run. Through Phase 3, six of eleven failed; Phase 4 failed several more, including the agent. The failures are in the record next to their baselines.
 
 ## The whiteboard walkthrough
@@ -54,7 +56,8 @@ Draw it left to right in this order, saying one sentence per box:
 7. **Evaluation in CI (Phase 5)**: golden sets → `triage eval` (tier 1 in CI, tiers 2–3 local) → metric gate with written tolerances, held to the base branch's baseline → branch protection on `main` (lint, tests, eval-gate required).
 8. **Serving (Phase 6)**: GitHub webhook (HMAC-verified) + poller (ETag, 30 s) → Redis Stream with a consumer group (ack, reclaim, backoff, dead-letter) → worker → `TriageEngine` → Postgres results (no issue text, 30-day purge) → writer (allowlist + owner check) → labels and one comment on the test repo only. Godot stays read-only. CI builds a commit-tagged image → GHCR → SSH deploy with rollback → arm64 server behind Caddy (only `/webhook/github` and `/health` public).
 9. **Observability (Phase 7)**: one trace per issue (`webhook.receive` → `queue.wait` via a `traceparent` in the job → `worker.job` → classify / extract / dup.search → `github.write`) → OTel collector → **Tempo**; `/metrics` with allowlisted labels → **Prometheus** (recording and alert rules) → **Alertmanager** → Discord; log lines with `trace_id` → **Loki**; four **Grafana** dashboards as JSON, all on 127.0.0.1 behind an SSH tunnel.
-10. **Planned (Phases 8–9)**: delayed-label live accuracy, drift, anomaly detection → feedback and champion/challenger retraining → write-up.
+10. **Monitoring and retraining (Phase 8)**: labels mature at day 3 → `live_scores` (`live` and `replay` sources, never mixed) → 30-day macro-F1 with a bootstrap interval against a same-size offline range → `LiveQualityDrop`; a ten-feature drift profile (PSI per feature, 14-day window, 100 issues minimum) → `InputDrift`; daily issue counts → the M0 burst rule → `IssueBurst` with issue links; a tunnel-only feedback page for blind rating; one champion/challenger cycle decided by rule R2.
+11. **Write-up (Phase 9)**: README and <a href="/phase-9-write-up/">CV lines</a>, each number traced to `results.md` and each with its caveat.
 
 Then circle the three things that make it trustworthy: **time splits**, **paired intervals** and **pre-registered rules**.
 
@@ -848,6 +851,140 @@ The monitoring stack takes about 1 GiB of the server's 11.7 GiB (2.1 GiB used in
 </div>
 </details>
 
+### Phase 8 · Monitoring, anomalies, feedback, retraining
+
+<details class="qa">
+<summary>How do you measure live accuracy when the labels arrive days later?</summary>
+<div>
+
+An issue is scored only once it is 3 days old, against the human labels it has at that moment (bots ignored), mapped with the same label mapping as offline. Rule L2 first said 7 days; amendment 8.2 changed it to 3, which is when Godot's labels settle. Scores go into `live_scores` with a `source` of `live` (triaged by the running service) or `replay` (run afterwards), and the two are never mixed. A 30-day macro-F1 is published only with at least 30 scored issues, with a bootstrap interval. On 2026-12-24 there were 939 replay rows and **0 live rows**; the first live scores are due from 2026-12-26.
+
+<a class="qa-link" href="/phase-8-monitoring/">→ Phase 8 · Monitoring</a>
+
+</div>
+</details>
+
+<details class="qa">
+<summary>How do you know the live scoring code is right?</summary>
+<div>
+
+Rule L1: feed it the offline test predictions and labels and it must reproduce the offline scores to 1e-9. On the full test period (9,034 area-labelled and 7,945 type-labelled issues) the difference was 0.0: area macro-F1 0.6697, micro-F1 0.7351, precision@1 0.7989 and type macro-F1 0.3709, the same 0.670 and 0.371 as Phase 2. What that doesn't cover is the reconstruction of labels from GitHub events on real live data; unit tests cover it, and the first live scores are the real test.
+
+<a class="qa-link" href="/phase-8-monitoring/">→ Phase 8 · Monitoring</a>
+
+</div>
+</details>
+
+<details class="qa">
+<summary>What is the replay number, and why isn't it a live number?</summary>
+<div>
+
+The served model was run on the 939 Godot issues created 2026-10-01 to 2026-12-15 and scored against their day-3 labels: 30-day area macro-F1 **0.6715 [0.559, 0.706]** on 181 issues, inside the same-size offline range of 0.614 to 0.755. It's a real model on real recent issues, but the outputs were computed afterwards, so it isn't prospective and it can't fire the quality alert. Type came out at 0.2407, just under the offline range's 2.5th percentile of 0.2455, and its 0.010-wide interval is unverified.
+
+<a class="qa-link" href="/phase-8-monitoring/">→ Phase 8 · Monitoring</a>
+
+</div>
+</details>
+
+<details class="qa">
+<summary>How did you pick the alert threshold for a quality drop?</summary>
+<div>
+
+From what the model does offline on windows of the same size. Over every 30-day window of the test period, area macro-F1 ranged from 0.614 to 0.755 (2.5th to 97.5th percentile, 99 windows). So `LiveQualityDrop` fires when the live 30-day interval's *upper* end is below 0.6136 − 0.02, held for 24 hours. I had first assumed small windows are biased low; they aren't (window means sit slightly above 0.670), the real property is a wide spread, and I recorded the correction. The alert is promtool-tested, including that a replayed series cannot fire it; it hasn't fired live because there is no live data yet.
+
+<a class="qa-link" href="/phase-8-monitoring/">→ Phase 8 · Monitoring</a>
+
+</div>
+</details>
+
+<details class="qa">
+<summary>How does the drift check work, and how good is it?</summary>
+<div>
+
+Ten features per issue: six structure counts (title and body length, code blocks, lines, links, template use) and four from the model (top type and area probabilities, predicted type, top area). A reference profile from 2025-01 to 2025-06 (3,240 issues, aggregates only), PSI per feature on reference-decile bins, a verdict on a 14-day window of at least 100 issues, and `InputDrift` after 3 flagged days. Power check (V2, 200 repetitions): null false alarms 0.01; halved body length and old-style issues detected 1.00; but moving 20% of top areas into one area only 0.56 against a 0.90 bar. So it's blind to a surge in one rare area, and I didn't tune the threshold after seeing that.
+
+<a class="qa-link" href="/phase-8-monitoring/">→ Phase 8 · Monitoring</a>
+
+</div>
+</details>
+
+<details class="qa">
+<summary>Did drift actually mean the model got worse?</summary>
+<div>
+
+No, and that's the point of measuring both. Body length drifted from 2026-09 (PSI 0.266, 0.221, 0.333 for September to November, 0.912 in December to the 13th), and in 2026-10 the top type probability shifted too. But monthly offline area macro-F1 over those months stayed at 0.69, 0.69, 0.70, and the Spearman correlation between body-length PSI and monthly macro-F1 over 23 months was −0.002. Input drift is a reason to look, not proof of a quality drop; only labelled data shows that.
+
+<a class="qa-link" href="/phase-8-monitoring/">→ Phase 8 · Monitoring</a>
+
+</div>
+</details>
+
+<details class="qa">
+<summary>Why didn't the drift reference use all the training years?</summary>
+<div>
+
+Because the issue template didn't exist in the early years. With 2016 to 2024 as the reference, every month from 2025-01 to 2026-11 was flagged (body length, lines, template use), so ordinary 2025 issues read as drift. A reference from the last training period describes what "normal" looks like now.
+
+<a class="qa-link" href="/phase-8-monitoring/">→ Phase 8 · Monitoring</a>
+
+</div>
+</details>
+
+<details class="qa">
+<summary>Which anomaly detector did you ship, and why the simplest one?</summary>
+<div>
+
+I wrote the events down first (20 releases and 7 duplicate bursts in `eval/anomaly_events.yaml`), tuned three detectors on 2014–2024 and scored them once on 2025-01-01 to 2026-12-12. M0 (28-day mean + 2 sd) caught 7 of 7 real events at 1.28 false alarms a month; M1 (robust seasonal z) 7 of 7 at 1.16; M2 (Isolation Forest) 6 of 7 at 0.90. The adoption rule A3 asked a learned method to beat M0 by 15 points of recall on 3x injected bursts, and M0 already caught 13 of 13, so nothing could. M0 ships, labelled as the baseline.
+
+<a class="qa-link" href="/phase-8-monitoring/">→ Phase 8 · Monitoring</a>
+
+</div>
+</details>
+
+<details class="qa">
+<summary>7 of 7 sounds perfect. Why won't you claim it's reliable?</summary>
+<div>
+
+Seven events can't support a confidence claim. With about 1.3 false alarms a month, a 3-day release window gets hit by chance roughly one time in eight, so some of those catches could be luck. The injected bursts are the size the detectors were designed for, while real duplicate bursts here are small (8 to 34 issues against a daily mean of 13). And I haven't inspected the held-out false alarms, so I can't say how many were real bursts nobody listed.
+
+<a class="qa-link" href="/phase-8-monitoring/">→ Phase 8 · Monitoring</a>
+
+</div>
+</details>
+
+<details class="qa">
+<summary>What did the blind rating tell you?</summary>
+<div>
+
+I labelled 100 Godot issues from the title and body only, before seeing any label. Area micro-F1: me against the maintainers 0.775 [0.729, 0.818], me against the model 0.752 [0.701, 0.806], the model against the maintainers 0.714 [0.640, 0.783]. People disagree with each other about as much as the model disagrees with them, so part of the offline "error" is label noise, not model failure. The limits: one rater (me, who knows the model), 100 issues, intervals about 10 points wide.
+
+<a class="qa-link" href="/phase-8-monitoring/">→ Phase 8 · Monitoring</a>
+
+</div>
+</details>
+
+<details class="qa">
+<summary>Walk me through the retraining cycle and why you didn't promote the challenger.</summary>
+<div>
+
+The challenger was the Phase 2 recipe trained on issues before 2026-10-01; both models were scored on 797 later issues. Rule R2, written first: area macro-F1 gain of at least +0.01 with the interval's lower bound above 0, and type at most 0.01 worse. Area came out +0.014 [−0.011, +0.035]: the gain was there, the lower bound wasn't. Type was −0.029. So it wasn't promoted, and the shadow run and registry change that would follow a promotion didn't run. The challenger probably ranks areas better (precision@1 +0.037 [+0.022, +0.051]), but switching to that metric after seeing it would be choosing whatever came out well.
+
+<a class="qa-link" href="/phase-8-monitoring/">→ Phase 8 · Monitoring</a>
+
+</div>
+</details>
+
+<details class="qa">
+<summary>Could that comparison have detected a real improvement at all?</summary>
+<div>
+
+Only a large one. With 681 area-labelled issues the intervals are about 0.10 wide, so the cycle can't resolve area macro-F1 differences below about 0.05. It's also one seed per model; Phase 2's seed-to-seed sd was 0.005, which the issue-only bootstrap doesn't include. The honest next step is a second cycle with a larger window and its rules written first.
+
+<a class="qa-link" href="/phase-8-monitoring/">→ Phase 8 · Monitoring</a>
+
+</div>
+</details>
+
 ### MLOps and judgement
 
 <details class="qa">
@@ -884,19 +1021,23 @@ Measure the random-split gap early, since it's the cheapest strong argument for 
 </details>
 
 <details class="qa">
-<summary>Why should we trust a project that's only through Phase 7?</summary>
+<summary>Why should we trust this project?</summary>
 <div>
 
-Because each finished part has the evidence an evaluation needs: a held-out split, a baseline, a paired interval, a pre-registered rule and a stated limit. The evaluation gate, the deployed service and its observability exist and are measured, with the open items stated as open (a live Godot latency number; the tracing-overhead rule that failed its official run). Live accuracy, drift, retraining and the write-up are designed in the plan but not built, and this site marks them as planned. I won't claim them until they exist.
+Because each part has the evidence an evaluation needs: a held-out split, a baseline, a paired interval, a pre-registered rule and a stated limit. All nine phases are built, and the open items are stated as open: no prospective live quality number yet (the first live scores are expected from 2026-12-26), no live drift verdict or live firing of the Phase 8 alerts, no live Godot latency number, and the tracing-overhead rule that failed its official run. I won't claim any of those until they are in the record.
 
-<a class="qa-link" href="/roadmap/">→ Roadmap</a>
+<a class="qa-link" href="/roadmap/">→ Open items and next steps</a>
 
 </div>
 </details>
 
 ## Claims you may and may not make
 
-These come from `results.md` ("Phase 7.6 and Phase 7 roll-up", "Phase 5 CLOSED", the Phase 6 entries 6.2 to 6.8 and the 7.3 deploy record, "Phase 4 CLOSED", "Phase 3 CLOSED", Phase 2 FINAL) and the decision log. Phase 6 has no "CLOSED" entry yet, so its rows below are taken conservatively from the individual entries. A claim not on the left side shouldn't go on a CV.
+<Callout kind="takeaway" title="CV lines you may use">
+The twelve CV lines in <a href="/phase-9-write-up/">Phase 9 · Write-up and CV lines</a> are the ready-to-use versions of the left column below, each with its source entry and the caveat to say out loud.
+</Callout>
+
+These come from `results.md` ("Phase 8 roll-up (8.7)", "Phase 7.6 and Phase 7 roll-up", "Phase 5 CLOSED", the Phase 6 entries 6.2 to 6.8 and the 7.3 deploy record, "Phase 4 CLOSED", "Phase 3 CLOSED", Phase 2 FINAL) and the decision log. Phase 6 has no "CLOSED" entry yet, so its rows below are taken conservatively from the individual entries. A claim not on the left side shouldn't go on a CV.
 
 <div class="table-wrap claims">
 <table>
@@ -930,7 +1071,14 @@ These come from `results.md` ("Phase 7.6 and Phase 7 roll-up", "Phase 5 CLOSED",
 <tr><td>Seven alert rules (five with promtool unit tests) through Alertmanager to Discord; a stopped worker alerted after 80 s and the LLM daily-cost alert fired in its test; 4 messages sent, 0 failed, all received (O6, 7.6).</td><td>That <code>QueueBacklog</code> was fired live (unit test only); that the thresholds are tuned on real traffic.</td></tr>
 <tr><td>LLM tokens and computed cost per call as metrics and span attributes: three <code>/ask</code> requests cost $0.00069 computed (O4, 7.4).</td><td>Billed cost (computed from list prices; the invoice was not compared).</td></tr>
 <tr><td>Tracing overhead measured honestly: the official run failed its 5% rule (+9.2%), repeats gave -4.8% and +4.9%, engine time unchanged within 17 ms (O3).</td><td><strong>That tracing overhead is under 5%</strong>; any live accuracy, drift or Godot end-to-end latency number.</td></tr>
-<tr><td>The classifier, retrieval, extraction, RAG answer pipeline, MCP server, evaluation gate, deployed service and its observability exist and are evaluated; Godot is watched in shadow mode by design.</td><td>Anything from Phases 8–9 (live accuracy, drift, anomaly detection, feedback, retraining): planned, not built.</td></tr>
+<tr><td>Live scoring that reproduces the offline score exactly: difference 0.0 on 9,034 area-labelled and 7,945 type-labelled test issues (L1, 8.2).</td><td><strong>A prospective live quality number</strong>: on 2026-12-24 the server held 939 replay rows and 0 live rows.</td></tr>
+<tr><td>A replay of 939 recent Godot issues: 30-day area macro-F1 0.6715 [0.559, 0.706] on 181 issues, inside the same-size offline range 0.614 to 0.755 (8.2).</td><td>The replay as live or prospective; the type figure's 0.010-wide interval (unverified).</td></tr>
+<tr><td>A plain 28-day mean + 2 sd burst rule caught 7 of 7 held-out real events at 1.28 false alarms a month, and no learned detector beat it, so the baseline ships (8.4a).</td><td>Confidence from seven events; that a learned detector (seasonal z, Isolation Forest) is what runs; that the held-out false alarms were inspected.</td></tr>
+<tr><td>Drift checks on ten features found body-length drift from 2026-09 with no loss of quality (Spearman −0.002 over 23 months) (8.3a, 8.3b).</td><td><strong>A live drift verdict or a live drift alert</strong> (InputDrift not seen firing); that drift would catch a surge in one rare area (detected 0.56 against a 0.90 bar).</td></tr>
+<tr><td>Three new alerts (LiveQualityDrop, InputDrift, IssueBurst) built and unit-tested with promtool; the burst message checked on replay with no title text (A4).</td><td><strong>Discord delivery of the new alerts</strong>, or any of them firing live: none had on 2026-12-24.</td></tr>
+<tr><td>A blind rating of 100 issues by the owner: the model and the maintainers each disagreed with the owner by similar amounts (area micro-F1 0.752 and 0.775) (8.5).</td><td>That labels are correct in general (one rater, 100 issues, intervals about 10 points wide).</td></tr>
+<tr><td>One champion/challenger cycle with the rule fixed beforehand; the challenger was not promoted (area macro-F1 +0.014 [−0.011, +0.035]) (8.6).</td><td>Automated retraining, a scheduler, a shadow or canary rollout (none built or run); resolving differences below about 0.05 on that sample.</td></tr>
+<tr><td>All nine phases are built and evaluated end to end, with every negative result kept next to its baseline.</td><td>Anything still listed as open on the <a href="/roadmap/">open items</a> page.</td></tr>
 </tbody>
 </table>
 </div>
