@@ -97,6 +97,36 @@ uv run uvicorn --factory triage.serve.app:default_app --host 127.0.0.1   # SSE s
 claude mcp add issue-triage --scope local -- <path-to-python> -X utf8 -m triage.mcp_server   # see docs/mcp.md
 ```
 
+## Screenshots
+
+Taken on 2026-12-24 from the running server (Grafana over an SSH tunnel, last 6 hours). They show what the system looks like; the numbers are in `docs/results.md`.
+
+**One trace from the webhook to the GitHub write** (sandbox repository; 18 spans, 2.95 s; the GitHub write is the longest bar):
+
+![A trace from the webhook to the GitHub write](docs/img/trace-webhook-to-github.png)
+
+**Live against offline quality.** The quality lines come from a replay of 939 recent Godot issues, not from live traffic; the two drift panels say "No data" because the 14-day window holds fewer than 100 issues so far:
+
+![Quality dashboard](docs/img/grafana-quality.png)
+
+**Service health** (every target scraped; the warnings panel is empty because nothing warned in that window):
+
+![Service dashboard](docs/img/grafana-service.png)
+
+**Queue, jobs and latency**, with the worker and poller log (the log shows repository names and HTTP status, no issue text):
+
+![Ingest dashboard](docs/img/grafana-ingest.png)
+
+**What the model predicts** (suggested areas, predicted type, confidence, abstentions):
+
+![Model dashboard](docs/img/grafana-model.png)
+
+**The feedback page** (reachable only through an SSH tunnel). The issue title and body are replaced by a placeholder in this image; the page itself shows them:
+
+![Feedback page](docs/img/feedback-review.png)
+
+Not shown: the LLM cost dashboard (it shows zero model calls in that window) and the alert messages in the chat channel.
+
 ## Evaluation system
 
 `triage eval` has three tiers. Tier 1 uses only public or synthetic inputs and is deterministic, so it can run on every pull request. Tier 2 (`triage eval all`) needs the private data and the models. Tier 3 (`triage eval live`) also calls the model service and costs money. A gate compares a report with the last release (`eval/release.json`) using written tolerances (`eval/tolerances.yaml`); a metric that drops beyond its tolerance, or a suite that is missing, fails. Model-judged metrics gate only if the judge has been shown to agree with human ratings, and today none has. Prompts are registered with a version and a hash (`eval/prompt_hashes.json`); changing a prompt without a new version fails the check. The design, the tolerances and the reasons are in `docs/decisions.md` ("Phase 5 design").
