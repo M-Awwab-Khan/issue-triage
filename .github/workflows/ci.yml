@@ -67,7 +67,7 @@ jobs:
       - run: uv sync --frozen --python 3.12 --no-group eda --group nn
       - run: uv run pytest -q
         env:
-          DATABASE_URL: postgresql://triage:ci-only-throwaway@127.0.0.1:5432/triage
+          DATABASE_URL: postgresql://triage:ci-only-throwaway@localhost:5432/triage
 
   eval-gate:
     runs-on: ubuntu-latest
