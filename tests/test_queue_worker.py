@@ -444,7 +444,9 @@ def test_a_crashed_worker_leaves_the_job_for_another_worker(client: redis.Redis,
         pass
 
     crashing = make_worker(q, reader, pg, "doomed")
-    crashing.engine = type("E", (), {"run": lambda s, t, b: (_ for _ in ()).throw(Crash())})()  # type: ignore[assignment]
+    crashing.engine = type(
+        "E", (), {"run": lambda s, t, b, n=None: (_ for _ in ()).throw(Crash())}
+    )()  # type: ignore[assignment]
     with pytest.raises(Crash):
         crashing.run_once(100)
     assert q.depth()["pending"] == 1
