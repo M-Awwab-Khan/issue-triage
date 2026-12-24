@@ -51,7 +51,7 @@ const phases = [
   </p>
   <div class="grid-3">
     <Stat label="Area classification, macro-F1 (TF-IDF LR → ModernBERT)" from="0.635" value="0.670" note="test 2025→, 9,034 issues · paired +0.035 [+0.025, +0.045]" tone="good" />
-    <Stat label="Duplicate retrieval, MRR (zero-shot → fine-tuned MiniLM)" from="0.416" value="0.496" note="700 test queries · paired +0.080 [0.058, 0.102] · BM25 0.299" tone="good" />
+    <Stat label="Duplicate retrieval, MRR (zero-shot → fine-tuned MiniLM)" from="0.416" value="0.496" note="700 test queries · paired +0.080 [0.058, 0.102] · BM25 0.299 · serves similar-issue suggestions since Dec 24" tone="good" />
     <Stat label="Entity extraction, exact micro-F1 (narrow → widened rules)" from="0.639" value="0.829" note="150 fresh issues, model-labelled gold · tagger: 0.776" tone="good" />
     <Stat label="Thread summaries, faithfulness (owner rating, 1–5)" value="4.63" note="n = 30 · coverage 4.90 · 1.2% of 641 findings unsupported" tone="good" />
     <Stat label="Type head calibration, ECE (raw → temperature-scaled)" from="0.090" value="0.016" note="T ≈ 4 · fitted out-of-block · decisions unchanged" tone="good" />
