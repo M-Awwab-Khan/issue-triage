@@ -90,6 +90,7 @@ The replay entry point, as it is in the repo:
 <tr><td>GPU</td><td>Kaggle T4 (free quota)</td><td>in use</td><td>The laptop has no GPU; runs are replayed locally.</td></tr>
 <tr><td>Tracking</td><td>MLflow 3.18.1 (SQLite, Docker Compose, localhost)</td><td>in use</td><td>Runs + model registry; moves to Postgres at deployment.</td></tr>
 <tr><td>Serving format</td><td>ONNX Runtime, dynamic int8</td><td>in use</td><td>4× smaller (151 MB vs 597 MB), about 1.6× faster on CPU.</td></tr>
+<tr><td>Similar issues</td><td>fine-tuned MiniLM (torch, CPU), exact search over a static index of 64,806 issues</td><td>in use (since 2026-12-24)</td><td>Replaced bge-base over the 4.4b index after rules S1 to S5 were met; p95 213 ms on the server.</td></tr>
 <tr><td>Vector search</td><td>pgvector (HNSW)</td><td>checked</td><td>Approximate search lost at most 0.003 recall@10 vs exact.</td></tr>
 <tr><td>LLM</td><td>Qwen4 35B-A3B via wiro.ai</td><td>in use</td><td>Cheap ($0.06 / $0.36 per M tokens); usernames scrubbed before anything is sent.</td></tr>
 <tr><td>Answers (RAG)</td><td>bge-base retrieval, abstain gate, Qwen with JSON output, code-level citation check</td><td>in use</td><td>Phase 4: BM25, Azure embeddings, RRF fusion and Postgres FTS were compared and not adopted.</td></tr>

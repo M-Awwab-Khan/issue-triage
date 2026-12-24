@@ -42,7 +42,7 @@ export const lines = [
     n: 4,
     text: "Fine-tuned a MiniLM first stage for duplicate-issue retrieval (MRR 0.416 to 0.496 on 700 held-out queries) and evaluated two zero-shot cross-encoder rerankers (ms-marco-MiniLM, bge-reranker-base), none of which improved MRR (paired differences from -0.165 to -0.004), so they were rejected.",
     source: "Phase 3 entries (duplicates, rerank test).",
-    caveat: "One repository, held-out 2025 queries; only marked duplicates are known, so recalls are lower bounds.",
+    caveat: "One repository, held-out 2025 queries; only marked duplicates are known, so recalls are lower bounds. The fine-tuned model has served the similar-issue suggestions since 2026-12-24 (p95 213 ms on the server), over a static index of issues up to 2026-12-13 that is rebuilt by hand. The +0.429 MRR against the old path is mostly an index effect: quote the model's own gain over bge-base on the same index, +0.076 [+0.054, +0.097].",
     href: "/phase-3-duplicates/",
   },
   {
@@ -206,7 +206,7 @@ Pick the lead line by the role. Keep the caveat ready as one sentence you can sa
 Gathered from every phase's "may not claim" side in `results.md` and the decision log. If a sentence below comes out of your mouth, correct it.
 
 - That the **ensemble** (0.684) is the deployed model's score, that **LoRA matches** full fine-tuning, or that the classifier runs at **interactive speed** (Phase 2).
-- Any **judge faithfulness score** as a quality number; NER numbers without "**model-labelled gold**"; any **duplicate recall as product accuracy**; that **reranking improved** retrieval (Phase 3).
+- Any **judge faithfulness score** as a quality number; NER numbers without "**model-labelled gold**"; any **duplicate recall as product accuracy**; that **reranking improved** retrieval; the **+0.429** served-path gain as the model's effect (it is mostly the index; the model's gain is +0.076) (Phase 3).
 - That RAG answers are **correct or useful as judged by a human**; that the **agent improves** answers; that **prompt injection is solved or rare** (Phase 4).
 - That tier 2 and 3 results are **verified by CI**; a **cost per live run** (Phase 5).
 - **Any latency for live Godot issues**; that the applied labels are **correct**; that the service is **production-hardened** or uses a **GitHub App** (Phase 6).
@@ -224,7 +224,7 @@ One headline per phase, each from the entry named next to it. These are the numb
 <tr><td><a href="/phase-0-data/">0 · Data</a></td><td>64,806 godotengine/godot issues kept in the cleaned, DVC-versioned layer</td><td>Phase 0 · cleaned layer built</td></tr>
 <tr><td><a href="/phase-1-baselines/">1 · Baselines</a></td><td>Balanced TF-IDF logistic regression, area macro-F1 0.635 [0.621, 0.646] on the test period</td><td>Phase 1 · TEST SET, area task</td></tr>
 <tr><td><a href="/phase-2-deep-learning/">2 · Fine-tuning</a></td><td>ModernBERT multi-head 0.670 [0.657, 0.680], paired +0.035 [+0.025, +0.045]</td><td>Phase 2 · FINAL</td></tr>
-<tr><td><a href="/phase-3-duplicates/">3 · NLP extras</a></td><td>Duplicate MRR 0.416 → 0.496; widened rules 0.829; summaries 4.63 faithful (owner, n = 30)</td><td>Phase 3 CLOSED</td></tr>
+<tr><td><a href="/phase-3-duplicates/">3 · NLP extras</a></td><td>Duplicate MRR 0.416 → 0.496 (serving since 2026-12-24); widened rules 0.829; summaries 4.63 faithful (owner, n = 30)</td><td>Phase 3 CLOSED</td></tr>
 <tr><td><a href="/phase-4-rag/">4 · RAG</a></td><td>Answered 0.755 of answerable, declined 0.986 of should-abstain (held-out)</td><td>Phase 4 CLOSED</td></tr>
 <tr><td><a href="/phase-5-evaluation/">5 · Evaluation</a></td><td>A deliberately worsened PR (#98) blocked by the gate; 18 gated metrics</td><td>Phase 5 CLOSED</td></tr>
 <tr><td><a href="/phase-6-serving/">6 · Serving</a></td><td>New issue to labels and comment: median 5 s, p95 6 s (n = 12, test repository)</td><td>Phase 6.8</td></tr>

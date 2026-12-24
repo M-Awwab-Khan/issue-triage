@@ -22,7 +22,7 @@ A compact history. Each row is what one phase passed to the next and what it lef
 
 | Phase | Handed over | Left open at the time | Closed later? |
 |---|---|---|---|
-| 3 · NLP extras | Fine-tuned MiniLM duplicate first stage (MRR 0.496); widened rule extractor (exact micro-F1 0.829); advisory summaries | ANN and CPU latency for the fine-tuned vectors; a human-labelled NER check; a fresh injection set | Injection was re-tested at four layers in Phase 4; the human NER check is still open |
+| 3 · NLP extras | Fine-tuned MiniLM duplicate first stage (MRR 0.496); widened rule extractor (exact micro-F1 0.829); advisory summaries | ANN and CPU latency for the fine-tuned vectors; a human-labelled NER check; a fresh injection set | Injection was re-tested at four layers in Phase 4; on 2026-12-24 the fine-tuned model went into the service with CPU latency measured on the server (p95 213 ms, exact search, ANN not re-measured); the human NER check is still open |
 | 4 · RAG, agent, MCP | The 4.5 answer pipeline (answered 0.755, declined 0.986); FastAPI with SSE and memory; read-only MCP server | A human rating of answers; deployment and login; an MCP check from Claude Code | Deployment done in Phase 6; the human answer rating is still open |
 | 5 · Evaluation | Three-tier eval with a release baseline of 18 gated metrics and a CI gate behind branch protection | The cost of a live tier-3 run; tier-2 and 3 reports are committed, not re-run by CI | Still open |
 | 6 · Serving | Queue-based service on an arm64 server, deployed by CI, writes only to the test repository | Push-triggered deploy; a live Godot latency number; backups; a GitHub App | Push-triggered deploy shown in 7.3 <Verdict v="met" size="sm" />; the rest still open |
@@ -50,6 +50,7 @@ Gathered from the roll-ups and later entries in `results.md`. Bold rows are the 
 | The poller trace path seen live | Phase 7.3 | Unit test only (the webhook won every race) |
 | Tracing overhead shown under 5% | Phase 7 (O3) | Not met in the official run (+9.2%); noise as large as the effect |
 | Two alerts fired in the two days before 2026-12-24 (`LlmDailyCost`, `ProcessDown` for the worker) | Phase 8 roll-up | Cause not traced in that step |
+| Freshness of the similar-issue index | Serving the fine-tuned duplicate model (2026-12-24) | Static: issues after 2026-12-13 can't be suggested until it is rebuilt and copied by hand; needs a retention decision |
 | Backups | Phase 6.8 limits | None exist |
 | A GitHub App instead of the fine-grained token | Phase 6.4 limits | Still a fine-grained token |
 | Image size | Phase 6.5 | 2970 MB; trimming not done |

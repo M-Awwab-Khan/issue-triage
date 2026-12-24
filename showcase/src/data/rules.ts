@@ -82,6 +82,17 @@ export const RULES: Rule[] = [
     source: "Phase 3.4 · duplicate detection: contrastive fine-tune of MiniLM (pass rule met)",
   },
   {
+    id: "S2",
+    phase: "Phase 3",
+    page: "/phase-3-duplicates/",
+    title: "Serve the fine-tuned duplicate model only if it beats what serves now",
+    rule: "On the 700 held-out queries (earlier issues only), new path minus current path MRR has a paired 95% week-bootstrap interval above 0, and recall@5 is not lower. Parity (S1), server p95 ≤ 300 ms (S3), no text in the index (S4) and a sandbox release check (S5) also required.",
+    outcome: "MRR +0.429 [+0.399, +0.459], recall@5 +0.551 [+0.514, +0.587]; S1, S3, S4, S5 met. Mostly an index effect: the model's own gain over bge-base on the same full index is +0.076 [+0.054, +0.097].",
+    verdict: "met",
+    date: "2026-12-24",
+    source: "The service now serves the fine-tuned duplicate model for similar-issue suggestions: S1 to S5 met, with limits",
+  },
+  {
     id: "3.7",
     phase: "Phase 3",
     page: "/phase-3-ner/",

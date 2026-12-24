@@ -3,12 +3,13 @@ layout: ../layouts/Chapter.astro
 title: "Phase 3 · Duplicate detection"
 eyebrow: "Phase 3a · retrieval, reranking, contrastive fine-tuning"
 lede: "Given a new issue, rank every earlier issue so that a known duplicate shows up near the top. BM25 → zero-shot embeddings → a contrastive fine-tune, with a reranker tried and rejected along the way."
-status: "Done 2026-12-18 · PRs 3.1 to 3.4"
+status: "Done 2026-12-18 · PRs 3.1 to 3.4 · served from 2026-12-24 (PRs #158, #159)"
 files: ["src/triage/dedup/", "scripts/phase3/dedup_*.py", "notebooks/15_dedup_finetune_kaggle.ipynb"]
 tldr:
   - "<strong>Task framed as retrieval</strong>: for each later issue of a known duplicate pair, search all <em>strictly earlier</em> issues; score recall@k and MRR on 700 test queries from 2025 on."
   - "<strong>BM25 MRR 0.299 → zero-shot MiniLM 0.416 → fine-tuned MiniLM 0.496</strong> [0.466, 0.526]; paired gain over zero-shot +0.080 [0.058, 0.102], pre-registered rule met, all 3 seeds agree."
   - "<strong>Two zero-shot cross-encoder rerankers made ranking worse</strong> (top-50 MRR −0.080 and −0.165) and cost 1,291 ms p50 for just 10 pairs on CPU, so there is no reranker."
+  - "<strong>Since 2026-12-24 the fine-tuned model serves</strong> the service's similar-issue suggestions: it reproduces the Phase 3 MRR exactly, and on the same full index it beats bge-base by +0.076 [+0.054, +0.097] (p95 213 ms on the server)."
   - "Every recall is a <strong>lower bound</strong>: only duplicates a maintainer marked are known, so a real but unmarked duplicate in the top 10 counts as a miss."
 ---
 import Callout from "../components/Callout.astro";
@@ -248,14 +249,63 @@ Two more checks: the seed-42 weights loaded on the laptop CPU reproduce Kaggle's
 
 ## What ships, and the limits
 
-**Carried forward:** the fine-tuned MiniLM (seed 42) is the duplicate first stage. There is **no reranker.** A deployed model would be retrained with the same recipe on all pairs up to the deployment date. The 2025-onward evaluation is evidence for the *recipe*, not for that later model.
+**Carried forward:** the fine-tuned MiniLM (seed 42) is the duplicate first stage. There is **no reranker.** Since **2026-12-24** this exact model serves the "similar earlier issues" suggestions in the deployed service (next section). It was not retrained on later pairs: the served weights are the seed-42 weights of the Phase 3 run.
 
 <Callout kind="caveat" title="Limits">
 <ul>
 <li>Only marked duplicates are known, so all recalls are lower bounds and not product accuracy.</li>
 <li>One configuration was tried, with no hyperparameter search, so there is no claim that it is the best possible.</li>
-<li>ANN behaviour and CPU latency were <strong>not re-measured for the fine-tuned vectors</strong> (same architecture and dimension as zero-shot MiniLM: about 75 ms p50 to embed, 4–7 ms to search). That is deferred to Phase 4/6.</li>
+<li>ANN behaviour was <strong>not re-measured for the fine-tuned vectors</strong>; the service uses exact search. CPU latency was measured when it shipped (p95 213 ms on the server, below).</li>
 <li>About a fifth of known duplicates (recall@50 0.820) are still outside the top 50 whatever is done after it.</li>
+</ul>
+</Callout>
+
+## From result to service: the fine-tuned model now serves (2026-12-24)
+
+For a while the Phase 3 result described a model that **did not serve**. The deployed worker's "similar earlier issues" line came from off-the-shelf **bge-base** over the Phase 4.4b index: 4,618 closed-as-completed Godot issues with a long maintainer reply. That index was built for a different job (earlier solved threads as a lead to a docs answer). The record said so plainly when the owner asked, and noted that no reason for the choice had been written down. The owner then asked to serve the fine-tuned model. "Better" was not assumed: five rules were written **before any measurement**.
+
+<div class="table-wrap"><table>
+<thead><tr><th>Path</th><th>Model</th><th>Index</th><th class="num">MRR (700 queries)</th><th class="num">recall@5</th></tr></thead>
+<tbody>
+<tr class="base"><td>Old served path</td><td>bge-base, no instruction, query = title + body cut to 2,000 chars</td><td>4.4b: 4,618 closed issues</td><td class="num">0.067 [0.049, 0.087]</td><td class="num">0.080</td></tr>
+<tr><td>Reported, not a rule</td><td>bge-base (Phase 3 vectors)</td><td>every earlier issue</td><td class="num">0.419 [0.388, 0.450]</td><td class="num">0.530</td></tr>
+<tr class="hl"><td>New served path</td><td>fine-tuned MiniLM s42, mean pooling, 256 tokens, CPU</td><td>every issue up to 2026-12-13 (64,806), earlier ones only</td><td class="num">0.496 [0.466, 0.526]</td><td class="num">0.631</td></tr>
+</tbody></table></div>
+
+<Forest client:load title="Paired MRR differences on the 700 held-out queries" subtitle="Week bootstrap, 1,000 resamples, seed 42. The first row is the release rule; the second is the model's own effect" rows={[
+  { label: "New − old path (S2)", diff: 0.429, lo: 0.399, hi: 0.459, note: "mostly the index: only 84 of 700 queries have a known duplicate in the old index" },
+  { label: "FT − bge-base, same index", diff: 0.076, lo: 0.054, hi: 0.097, note: "the paired test Phase 3 never ran" },
+]} />
+
+<RuleCard id="S2" title={rule("S2").title} verdict="met" rule={rule("S2").rule} outcome={rule("S2").outcome} date="2026-12-24" />
+
+<div class="table-wrap"><table>
+<thead><tr><th>Rule</th><th>What it required</th><th>Result</th></tr></thead>
+<tbody>
+<tr><td>S1a parity</td><td>CPU serving embedder reproduces the saved Kaggle vectors: cosine ≥ 0.999 on 200 seeded issues</td><td>minimum cosine 1.00000 · met</td></tr>
+<tr><td>S1b parity</td><td>The serving search on the 700 queries reproduces Phase 3: MRR within 0.005, recall@5 within 0.01</td><td>MRR 0.496, recall@5 0.631, difference 0.0 · met</td></tr>
+<tr><td>S2 better</td><td>New − current MRR interval above 0, recall@5 not lower</td><td>+0.429 [+0.399, +0.459] · met</td></tr>
+<tr><td>S3 time</td><td>On the server, embed + search p95 ≤ 300 ms (100 seeded Godot issues, first call excluded)</td><td>p50 160 ms, p95 213 ms (old path p95 1,726 ms) · met</td></tr>
+<tr><td>S4 data</td><td>Index holds vectors, issue numbers and creation times only; not in git; each stored result records the model and index</td><td>checked by tests, hashes match laptop and server · met</td></tr>
+<tr><td>S5 release</td><td>Normal pipeline; a new sandbox issue's stored result names the new model</td><td>sandbox issue stored with <code>similar_model</code> minilm-ft-s42, comment posted · met</td></tr>
+</tbody></table></div>
+
+<div class="grid-3">
+  <Stat label="Served MRR on the 700 queries" from="0.067" value="0.496" note="old served path → new · reproduces Phase 3 exactly" tone="good" />
+  <Stat label="Model effect, same index" value="+0.076" note="MRR [+0.054, +0.097] vs bge-base · recall@5 +0.101" tone="good" />
+  <Stat label="Embed + search, p95 on the server" value="213 ms" note="rule ≤ 300 ms · old path 1,726 ms · first call after restart 9.3 s" tone="good" />
+</div>
+<Source entry="The service now serves the fine-tuned duplicate model for similar-issue suggestions: S1 to S5 met, with limits" />
+
+<Callout kind="honest" title="Quote +0.076, not +0.429">
+The +0.429 passed the release rule, but most of it is the <strong>index</strong>, not the model: the old index simply did not hold most known duplicates, so it scored 0 on them. Measured on the same full index, the fine-tuned model beats bge-base by +0.076. That is the number about the model. A low duplicate score also doesn't make the old index bad at its own job, so the MCP <code>find_duplicates</code> tool and the agent keep the bge-base search.
+</Callout>
+
+<Callout kind="caveat" title="Limits of the served feature">
+<ul>
+<li>The index is <strong>static</strong> (the dataset of 2026-12-13). Newer issues can't be suggested until it is rebuilt and copied by hand, and duplicates of very recent issues matter most. Freshness is not solved and needs a retention decision.</li>
+<li>One fine-tuned seed. The queries are duplicate queries, not every use of "similar". One repository, and one sandbox issue for the live check.</li>
+<li>The first call after a restart loads the model (9.3 s in that run), so the first job after a restart is slower.</li>
 </ul>
 </Callout>
 
@@ -307,6 +357,13 @@ It's InfoNCE: for each query, a softmax over its similarity to every document in
 <summary>Why is a 97-query validation set a problem?</summary>
 
 Intervals are very wide (MiniLM validation MRR 0.364 [0.290, 0.435]). Small-model RRF fusion looked better on validation (0.382 vs 0.364) and was not better on test. So validation was used only for coarse choices (text mode) and for the rule written in advance. Everything else was fixed beforehand.
+
+</details>
+
+<details>
+<summary>Is the fine-tuned model actually deployed?</summary>
+
+Yes, since 2026-12-24, and I can say exactly what changed. Before that the service used off-the-shelf bge-base over a small index of 4,618 closed issues built for the docs-answer feature; I recorded that when it was noticed. To switch, I wrote five rules before measuring: CPU parity with the Kaggle vectors, beating the old path on the 700 held-out queries, p95 under 300 ms on the server, no text in the index, and a sandbox release check. All five were met: MRR 0.067 to 0.496, p95 213 ms. But most of that jump is the index, so the number I quote for the model is the paired gain over bge-base on the same full index: +0.076 [+0.054, +0.097]. The limit is freshness: the index is static and rebuilt by hand.
 
 </details>
 

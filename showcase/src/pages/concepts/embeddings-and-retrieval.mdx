@@ -174,8 +174,8 @@ On one docs question the server-side time was 9 ms with the HNSW index against 1
 
 <ConceptMeta
   oneLiner="Fine-tune a bi-encoder so each query's vector is closer to its known duplicate than to every other candidate in the batch, using a softmax over similarities."
-  used={[{ label: "Phase 3 · duplicates", href: "/phase-3-duplicates/" }]}
-  outcome="MRR 0.416 → 0.496 on 700 test queries (paired +0.080 [0.058, 0.102]); recall@50 0.724 → 0.820; robust over 3 seeds; gain holds on unseen duplicate groups (+0.079)."
+  used={[{ label: "Phase 3 · duplicates", href: "/phase-3-duplicates/" }, { label: "Phase 6 · service (since Dec 24)", href: "/phase-6-serving/" }]}
+  outcome="MRR 0.416 → 0.496 on 700 test queries (paired +0.080 [0.058, 0.102]); recall@50 0.724 → 0.820; robust over 3 seeds; gain holds on unseen duplicate groups (+0.079). Serves the similar-issue suggestions since 2026-12-24; +0.076 [+0.054, +0.097] over bge-base on the same index."
   verdict="met"
   code={["src/triage/dedup/finetune.py"]}
 />
@@ -212,6 +212,10 @@ The model was `all-MiniLM-L6-v2`, trained on the 998 (query, positive) pairs fro
 Seeds 43 and 44 gave +0.071 and +0.074, both intervals above 0. On the 653 test queries whose duplicate groups never appeared in training, the gain was +0.079 [0.055, 0.102]. So the model learned what makes two reports the same bug, not specific groups. The fine-tuned vectors are not collapsed (mean cosine to the zero-shot vectors 0.885).
 
 <Source entry="Phase 3.4 · duplicate detection: contrastive fine-tune of MiniLM (pass rule met)" />
+
+**In the service.** Since 2026-12-24 these seed-42 weights embed every new issue on the server's CPU (mean pooling, 256 tokens, as in training) and an exact search returns the five nearest earlier issues from a static index of 64,806. The serving path reproduces the Phase 3 test MRR exactly, and on the same full index it beats zero-shot bge-base by **+0.076 [+0.054, +0.097]** MRR, the paired test Phase 3 had not run. Embedding plus search takes p95 213 ms on the server.
+
+<Source entry="The service now serves the fine-tuned duplicate model for similar-issue suggestions: S1 to S5 met, with limits" />
 
 ### Pitfalls and interview angle
 

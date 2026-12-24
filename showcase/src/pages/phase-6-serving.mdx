@@ -69,7 +69,7 @@ The design was written down before any code, with eight pass rules D1 to D8 (dec
 
 ## Step 6.2: the triage core and what it stores
 
-`TriageEngine` takes a title and a body and runs three things from earlier phases: the Phase 2 ONNX label model, the Phase 3 widened field rules, and the Phase 4.4b similar-issue search. It returns **model outputs only**: areas with scores, the areas that pass the 0.5 rule, a type guess marked weak, flags, short scrubbed field spans, the five most similar issue numbers with their similarity, timings and model names.
+`TriageEngine` takes a title and a body and runs three things from earlier phases: the Phase 2 ONNX label model, the Phase 3 widened field rules, and a similar-issue search. At Phase 6 that search was the Phase 4.4b one (bge-base over 4,618 closed issues); since 2026-12-24 it is the **Phase 3 fine-tuned MiniLM over every earlier issue** (see [Duplicates](/phase-3-duplicates/)). It returns **model outputs only**: areas with scores, the areas that pass the 0.5 rule, a type guess marked weak, flags, short scrubbed field spans, the five most similar issue numbers with their similarity, timings and model names.
 
 <CodeExcerpt file="src/triage/service/core.py" symbol="TriageEngine.run" title="one triage: labels, fields, similar issues" />
 
@@ -190,7 +190,7 @@ D2 is covered by 15 tests with a fake GitHub that records every request. Writes 
 (1) <code>scipy</code> and <code>scikit-learn</code> were only in the training dependency group, but the similar-issue search imports them, so the first image crashed on start. (2) A fresh named volume at the model-cache path was created root-owned, so the non-root user couldn't download the embedder. Neither showed in unit tests. That is the reason D3 asks for the image to be run, not only built.
 </Callout>
 
-**Size: 2970 MB**, as `docker image inspect` counts it (`docker images` showed 597 MB before unpacking, which isn't the on-disk size), with 67,738 files. The image is big because the similar-issue search embeds with bge-base through torch. The design had hoped to drop torch from the API image; the 6.2 amendment records why that didn't happen. Trimming it is a later step.
+**Size: 2970 MB**, as `docker image inspect` counts it (`docker images` showed 597 MB before unpacking, which isn't the on-disk size), with 67,738 files. The image is big because the embedders run through torch (at the time the similar-issue search used bge-base; since 2026-12-24 it uses the fine-tuned MiniLM, still through torch, and the answer stage keeps bge-base). The design had hoped to drop torch from the API image; the 6.2 amendment records why that didn't happen. Trimming it is a later step.
 
 <Source entry="Phase 6.5 · Dockerfile and Compose stack · D3 met locally; the CI build comes in 6.6" />
 
@@ -362,7 +362,7 @@ The image holds code and dependencies only. Models and indexes are mounted read-
 <details>
 <summary>Your image is about 3 GB. Isn't that a problem?</summary>
 
-It's a known cost, and the record states it rather than hiding it. The similar-issue search embeds with bge-base through torch, so torch is in the image. The original design hoped to avoid that, and the 6.2 amendment says why it couldn't. The impact is slow cold builds and pushes, plus registry space. The fixes would be an ONNX export of the embedder, or splitting the search into its own service so the API image drops torch. Neither was needed to meet the Phase 6 rules, so it's a later step.
+It's a known cost, and the record states it rather than hiding it. The embedders (the similar-issue search, now the fine-tuned MiniLM, and bge-base for answers) run through torch, so torch is in the image. The original design hoped to avoid that, and the 6.2 amendment says why it couldn't. The impact is slow cold builds and pushes, plus registry space. The fixes would be an ONNX export of the embedder, or splitting the search into its own service so the API image drops torch. Neither was needed to meet the Phase 6 rules, so it's a later step.
 
 </details>
 
